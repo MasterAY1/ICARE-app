@@ -379,3 +379,130 @@ def test_onboarding_commit_unconditionally_provisions_bm_role_and_working_date()
     assert result["bm_provisioned"] is True
     assert result["bm_username"] == "BM_Sagamu_1"
     assert result["officer_usernames"] == ["SAG_CO1"]
+
+
+def test_co_dashboard_repayment_selects_reject_invalid_schema_columns_and_return_live_collections():
+    from services.dashboard_service import DashboardService
+
+    valid_repayment_cols = {
+        "id", "date", "loan_id", "client_id", "amount_paid", "officer_id",
+        "branch_id", "note", "transaction_type", "created_at",
+        "payment_status", "overdue_amount", "expected_amount", "idempotency_key",
+    }
+    valid_loan_cols = {
+        "loan_id", "client_id", "product_id", "branch_id", "officer_id",
+        "date", "loan_amount", "active_credit", "loan_repay", "total_due",
+        "status", "product_category", "disbursement_date", "start_date",
+        "expected_end_date", "version", "extra_fields", "currency_code",
+    }
+
+    repayments_rows = [
+        {
+            "id": "d63277c8-7094-5dac-8367-973bf9fe25dd",
+            "date": "2026-11-30 00:00:00+00",
+            "loan_id": "b849fdf2-4b83-45b0-952d-f4e3d21d4442",
+            "client_id": "c71495db-43b8-4eca-8aa6-a3b6abc2865d",
+            "amount_paid": 2000.0,
+            "officer_id": OFFICER_UUID,
+            "branch_id": BRANCH_UUID,
+            "note": "Daily Collection - Justice",
+            "transaction_type": "Loan",
+            "payment_status": "PAID",
+            "loans": {
+                "product_category": "Finance",
+                "loan_products": {"name": "Daily 60 Days", "repayment_cycle": "Daily", "installments": 60},
+            },
+        }
+    ]
+    loans_rows = [
+        {
+            "loan_id": "b849fdf2-4b83-45b0-952d-f4e3d21d4442",
+            "client_id": "c71495db-43b8-4eca-8aa6-a3b6abc2865d",
+            "status": "Active",
+            "loan_amount": 120000.0,
+            "active_credit": 120000.0,
+            "loan_repay": 2000.0,
+            "total_due": 60000.0,
+            "date": "2026-11-28",
+            "disbursement_date": "2026-11-28",
+            "start_date": "2026-11-28",
+            "extra_fields": {"is_legacy": True},
+            "clients": {"name": "Badmus Ridan", "client_code": "SAG-01-002"},
+            "loan_products": {"name": "Daily 60 Days", "repayment_cycle": "Daily", "installments": 60},
+        }
+    ]
+
+    class _SchemaCheckingChain(_ChainMock):
+        def __init__(self, table_name, data=None):
+            super().__init__(data)
+            self._table_name = table_name
+
+        def select(self, cols="*", *args, **kwargs):
+            import re
+            # Iteratively strip innermost relation(...) embeds to inspect top-level column tokens cleanly
+            stripped = cols
+            for _ in range(5):
+                nxt = re.sub(r"\b\w+\s*\([^()]*\)", "", stripped)
+                if nxt == stripped:
+                    break
+                stripped = nxt
+            top_cols = [t.strip() for t in stripped.split(",") if t.strip() and t.strip() != "*"]
+
+            if self._table_name == "repayments":
+                if "payment_mode" in cols or "savings_amount" in cols:
+                    raise RuntimeError(f"42703: invalid column in repayments.select({cols})")
+                if "loans(" in cols:
+                    inner = cols.split("loans(", 1)[1]
+                    top_level = inner.split("loan_products(")[0]
+                    for bad in ("duration", "repayment_cycle", "product_type"):
+                        if bad in top_level:
+                            raise RuntimeError(f"42703: invalid column loans.{bad} in select({cols})")
+                for token in top_cols:
+                    if "." not in token and token not in valid_repayment_cols:
+                        raise RuntimeError(f"42703: unknown repayments column {token}")
+            elif self._table_name == "loans":
+                for token in top_cols:
+                    if "." not in token and token not in valid_loan_cols:
+                        raise RuntimeError(f"42703: unknown loans column {token}")
+            return self
+
+    mock_uow = MagicMock()
+
+    def make_tbl(name):
+        if name == "repayments":
+            return _SchemaCheckingChain("repayments", repayments_rows)
+        if name == "loans":
+            return _SchemaCheckingChain("loans", loans_rows)
+        if name == "groups":
+            return _ChainMock([{"group_id": "g-j", "name": "Justice", "meeting_day": "Daily", "group_number": 1}])
+        if name == "client_memberships":
+            return _ChainMock([{"client_id": "c71495db-43b8-4eca-8aa6-a3b6abc2865d", "groups": {"group_id": "g-j", "name": "Justice", "meeting_day": "Daily", "group_number": 1}}])
+        if name == "individual_savings":
+            return _ChainMock([{"client_id": "c71495db-43b8-4eca-8aa6-a3b6abc2865d", "deposit_amount": 1000.0, "withdrawal_amount": 0.0, "reference": "", "remarks": "Daily Collection - Justice"}])
+        if name == "co_cashbooks":
+            return _ChainMock([{"opening_balance": 0.0, "total_inflows": 3000.0, "total_outflows": 0.0, "closing_balance": 3000.0}])
+        return _ChainMock([])
+
+    mock_uow.client.table.side_effect = make_tbl
+
+    with patch("services.dashboard_service.BusinessDateService.is_operational_open", return_value=(True, "Working Day")), \
+         patch("services.dashboard_service.CoCashbookProjectionBuilder.rebuild_co_projection", return_value={"opening_balance": 0.0, "total_inflows": 3000.0, "total_outflows": 0.0, "closing_balance": 3000.0}), \
+         patch("services.schedule_service.ScheduleService.get_loan_due_breakdown", return_value={"has_overdue": False, "overdue_arrears": 0.0, "current_installment": 2000.0, "total_due_today": 2000.0}):
+        dash = DashboardService.get_co_dashboard_data(
+            uow=mock_uow,
+            branch_name="Sagamu 1",
+            officer_name="SAG_CO1",
+            officer_id=OFFICER_UUID,
+            branch_id=BRANCH_UUID,
+            target_date=date(2026, 11, 30),
+        )
+
+    assert dash["repayment_summary"]["total_collected_today"] == 2000.0
+    assert dash["repayment_summary"]["rep_daily_amt"] == 2000.0
+    assert dash["repayment_summary"]["rep_daily_clients"] == 1
+    assert dash["repayment_status"]["normal_payment"]["count"] == 1
+    assert dash["repayment_status"]["normal_payment"]["amount"] == 2000.0
+    mp = dash["meeting_portfolio"].to_dict(orient="records")
+    assert len(mp) == 1
+    assert mp[0]["Collected"] == 2000.0
+    assert mp[0]["Compliance %"] == 100.0

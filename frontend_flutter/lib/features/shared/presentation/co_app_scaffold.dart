@@ -119,8 +119,6 @@ class CoAppScaffold extends ConsumerWidget {
       await ref.read(isOnlineProvider.notifier).refresh();
     } catch (_) {}
 
-    ref.read(globalRefreshSignalProvider.notifier).state++;
-
     switch (activePage) {
       case 'Dashboard':
         if (isProcurement) {
@@ -129,20 +127,38 @@ class CoAppScaffold extends ConsumerWidget {
           ref.invalidate(adminOperationsProvider);
           ref.invalidate(institutionPerformanceProvider);
           ref.invalidate(adminRiskHealthProvider);
+          ref.read(globalRefreshSignalProvider.notifier).state++;
         } else if (isAm) {
-          ref.invalidate(amDashboardDataProvider);
           ref.invalidate(amMonthlyWorkflowSubmissionsProvider);
+          ref.invalidate(amDashboardDataProvider);
+          try {
+            await ref.read(amDashboardDataProvider.future);
+          } catch (_) {}
         } else if (isBm || isAccountManager) {
-          ref.invalidate(bmDashboardDataProvider);
           ref.invalidate(masterDailyCashbookProvider);
           ref.invalidate(coAggregationProvider);
           ref.invalidate(monthlyLedgerProvider);
+          ref.invalidate(bmDashboardDataProvider);
+          try {
+            await ref.read(bmDashboardDataProvider.future);
+          } catch (_) {}
         } else {
           ref.invalidate(coDashboardProvider);
+          try {
+            await ref.read(coDashboardProvider.future);
+          } catch (_) {}
         }
         break;
       case 'Asset & Procurement':
         ref.read(procurementRefreshSignalProvider.notifier).state++;
+        break;
+      default:
+        ref.read(globalRefreshSignalProvider.notifier).state++;
+    }
+
+    switch (activePage) {
+      case 'Dashboard':
+      case 'Asset & Procurement':
         break;
       case 'Loan Origination':
         ref.invalidate(originationGroupsProvider);

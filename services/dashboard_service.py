@@ -11,10 +11,13 @@ Strictly adheres to the Presentation First Principle & Banking Operations Comple
 - Zero business/financial calculations in app.py
 - Bulletproof try-except error isolation across all service calls and metrics.
 """
+import logging
 from typing import Dict, Any, List, Optional
 from datetime import date, datetime
 from concurrent.futures import ThreadPoolExecutor
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 from interfaces.unit_of_work import UnitOfWork
 from services.business_date_service import BusinessDateService, get_nigerian_holidays
@@ -174,10 +177,10 @@ class DashboardService:
             pass
 
         s_d_str = f"{date_str}T00:00:00"
-        e_d_str = f"{date_str}T23:59:59"
+        e_d_str = f"{date_str}T23:59:59.999999"
         q_rep = (
             uow.client.table("repayments")
-            .select("loan_id, client_id, amount_paid, transaction_type, payment_mode, note")
+            .select("loan_id, client_id, amount_paid, transaction_type, payment_status, note")
             .gte("date", s_d_str)
             .lte("date", e_d_str)
         )
@@ -194,7 +197,8 @@ class DashboardService:
                 if str(r.get("transaction_type", "")).upper() != "ONBOARDING_LEGACY"
                 and str(r.get("note", "")).strip() != "Legacy Repayments Onboarded"
             ]
-        except Exception:
+        except Exception as exc_pb:
+            logger.warning("Failed querying repayments in _calculate_payment_breakdown: %s", exc_pb)
             reps = []
 
         rep_by_loan: Dict[str, float] = {}
@@ -452,10 +456,10 @@ class DashboardService:
         try:
             if officer_id:
                 s_d_str = f"{date_str}T00:00:00"
-                e_d_str = f"{date_str}T23:59:59"
+                e_d_str = f"{date_str}T23:59:59.999999"
                 q_rep = (
                     uow.client.table("repayments")
-                    .select("*, loans(duration, repayment_cycle, product_type, loan_products(name, repayment_cycle, installments))")
+                    .select("*, loans(product_category, loan_products(name, repayment_cycle, installments))")
                     .eq("officer_id", officer_id)
                     .gte("date", s_d_str)
                     .lte("date", e_d_str)
@@ -469,7 +473,8 @@ class DashboardService:
                     if str(r.get("transaction_type", "")).upper() != "ONBOARDING_LEGACY"
                     and str(r.get("note", "")).strip() != "Legacy Repayments Onboarded"
                 ]
-        except Exception:
+        except Exception as exc_rep:
+            logger.warning("Failed querying CO repayments in get_co_dashboard_data: %s", exc_rep)
             reps = []
 
         rep_12w_amt = 0.0
@@ -500,7 +505,7 @@ class DashboardService:
 
                 loan_meta = r.get("loans") or {}
                 lp_meta = loan_meta.get("loan_products") or {}
-                p_name = str(lp_meta.get("name") or loan_meta.get("product_type") or "")
+                p_name = str(lp_meta.get("name") or loan_meta.get("product_type") or loan_meta.get("product_category") or "")
                 p_cycle = str(lp_meta.get("repayment_cycle") or loan_meta.get("repayment_cycle") or "")
                 p_dur = int(loan_meta.get("duration") or lp_meta.get("installments") or 0)
                 bucket = CoCashbookProjectionBuilder._classify_loan_product(p_name, p_cycle, p_dur)
