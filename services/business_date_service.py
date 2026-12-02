@@ -296,37 +296,173 @@ class BusinessDateService:
         return cls.get_nigeria_now().date()
 
     @staticmethod
+    def _resolve_branch_id(uow: UnitOfWork, branch_name_or_id: Optional[str]) -> Optional[str]:
+        """Resolves a branch UUID from a branch name or UUID string."""
+        if not branch_name_or_id:
+            return None
+        b_str = str(branch_name_or_id).strip()
+        if len(b_str) == 36 and b_str.count("-") == 4:
+            return b_str
+        if not uow:
+            return None
+        try:
+            res_b = uow.client.table("branches").select("branch_id").eq("name", b_str).execute()
+            if res_b.data:
+                return res_b.data[0].get("branch_id")
+        except Exception:
+            pass
+        return None
+
+    @staticmethod
     def get_business_date(uow: UnitOfWork, branch_name_or_id: str) -> date:
         """
         Determines the active operational business date using Nigeria (Africa/Lagos, WAT) wall-clock time.
         Rules:
-        - Never returns a future calendar date (> today_wat).
-        - If today_wat is a non-working day (weekend, holiday, or branch closure), returns today_wat
-          so UI and API explicitly reflect the weekend/closed date with operations suspended.
-        - On working days, honors an unclosed earlier working date (within 30 days) or clamps pre-staged future dates to today_wat.
+        - Automatically aligns every branch to today's live Nigeria WAT date (today_wat) so a missed
+          prior-day EOD close never stalls subsequent working-day operations on a stale past date.
+        - On non-working days (weekends, holidays, or emergency closures) or after same-day EOD Close,
+          returns today_wat with is_operational_open() evaluating to False.
+        - Unclosed prior working days remain accessible for catch-up closing via get_unclosed_previous_dates().
         """
-        today_wat = BusinessDateService.get_nigeria_today()
-        closures = BusinessDateService.get_branch_closures(uow, branch_name_or_id) if uow else []
-        is_today_work, _ = BusinessDateService.is_working_day(today_wat, custom_closures=closures)
-        if not is_today_work:
-            return today_wat
+        return BusinessDateService.get_nigeria_today()
 
-        if branch_name_or_id and uow:
+    @staticmethod
+    def get_unclosed_previous_dates(
+        uow: UnitOfWork,
+        branch_name_or_id: str,
+        lookback_days: int = 30,
+    ) -> list[dict]:
+        """
+        Returns unclosed prior working days in master_cashbook with non-zero operational activity,
+        sorted chronologically ascending for Branch Manager Catch-Up Day Close.
+        Excludes Closed/Verified days, AREA_LOCKED days, non-working days, and zero-activity rows.
+        """
+        if not uow or not branch_name_or_id:
+            return []
+        try:
+            b_id = BusinessDateService._resolve_branch_id(uow, branch_name_or_id)
+            if not b_id:
+                return []
+
+            today_wat = BusinessDateService.get_nigeria_today()
+            today_str = today_wat.isoformat()
+            start_str = (today_wat - timedelta(days=lookback_days)).isoformat()
+            closures = BusinessDateService.get_branch_closures(uow, b_id)
+
+            res = (
+                uow.client.table("master_cashbook")
+                .select("date, status, opening_balance, total_inflows, total_outflows, closing_balance")
+                .eq("branch_id", b_id)
+                .gte("date", start_str)
+                .lt("date", today_str)
+                .order("date", desc=False)
+                .execute()
+            )
+            rows = res.data or []
+            if not rows:
+                return []
+
+            locked_dates: set[str] = set()
             try:
-                res = uow.client.table("branches").select("branch_id, cashbook_defaults").eq("name", branch_name_or_id).execute()
-                if not res.data:
-                    res = uow.client.table("branches").select("branch_id, cashbook_defaults").eq("branch_id", branch_name_or_id).execute()
-
-                if res.data:
-                    defaults = res.data[0].get("cashbook_defaults") or {}
-                    if isinstance(defaults, dict) and defaults.get("business_date"):
-                        stored_date = date.fromisoformat(str(defaults["business_date"])[:10])
-                        if (today_wat - timedelta(days=30)) <= stored_date <= today_wat:
-                            return stored_date
+                res_lock = (
+                    uow.client.table("area_eod_confirmations")
+                    .select("closure_date, status")
+                    .eq("branch_id", b_id)
+                    .gte("closure_date", start_str)
+                    .lt("closure_date", today_str)
+                    .execute()
+                )
+                for r in (res_lock.data or []):
+                    if str(r.get("status") or "") == "AREA_LOCKED" and r.get("closure_date"):
+                        locked_dates.add(str(r["closure_date"])[:10])
             except Exception:
                 pass
 
-        return today_wat
+            unclosed: list[dict] = []
+            for row in sorted(rows, key=lambda r: str(r.get("date") or "")[:10]):
+                d_str = str(row.get("date") or "")[:10]
+                if not d_str:
+                    continue
+                row_status = str(row.get("status") or "Open")
+                if row_status in ("Closed", "Verified") or d_str in locked_dates:
+                    continue
+                try:
+                    d_obj = date.fromisoformat(d_str)
+                except ValueError:
+                    continue
+                is_work, _ = BusinessDateService.is_working_day(d_obj, custom_closures=closures)
+                if not is_work:
+                    continue
+
+                op = float(row.get("opening_balance") or 0.0)
+                inf = float(row.get("total_inflows") or 0.0)
+                out = float(row.get("total_outflows") or 0.0)
+                cls_bal = float(row.get("closing_balance") or 0.0)
+                if abs(op) < 0.01 and abs(inf) < 0.01 and abs(out) < 0.01 and abs(cls_bal) < 0.01:
+                    continue
+
+                unclosed.append({
+                    "date": d_str,
+                    "closing_balance": round(cls_bal, 2),
+                    "total_inflows": round(inf, 2),
+                    "total_outflows": round(out, 2),
+                    "status": row_status,
+                })
+            return unclosed
+        except Exception:
+            return []
+
+    @staticmethod
+    def rebuild_subsequent_open_cashbooks(
+        uow: UnitOfWork,
+        branch_id: str,
+        after_date: date,
+    ) -> list[str]:
+        """
+        Rebuilds open working-day master_cashbook projections after after_date up through today_wat
+        in ascending chronological order so carry-forward opening balances cascade without wiping activity.
+        """
+        today_wat = BusinessDateService.get_nigeria_today()
+        if not uow or not branch_id or after_date >= today_wat:
+            return []
+        rebuilt: list[str] = []
+        try:
+            b_id = BusinessDateService._resolve_branch_id(uow, branch_id) or branch_id
+            closures = BusinessDateService.get_branch_closures(uow, b_id)
+            res = (
+                uow.client.table("master_cashbook")
+                .select("date, status")
+                .eq("branch_id", b_id)
+                .gt("date", after_date.isoformat())
+                .lte("date", today_wat.isoformat())
+                .order("date", desc=False)
+                .execute()
+            )
+            rows = sorted(res.data or [], key=lambda r: str(r.get("date") or "")[:10])
+            if not rows:
+                return []
+
+            from services.master_cashbook_projection_builder import MasterCashbookProjectionBuilder
+
+            for row in rows:
+                d_str = str(row.get("date") or "")[:10]
+                if not d_str or str(row.get("status") or "") in ("Closed", "Verified"):
+                    continue
+                try:
+                    d_obj = date.fromisoformat(d_str)
+                except ValueError:
+                    continue
+                is_work, _ = BusinessDateService.is_working_day(d_obj, custom_closures=closures)
+                if not is_work:
+                    continue
+                try:
+                    MasterCashbookProjectionBuilder.rebuild_master_projection(uow, b_id, d_obj)
+                    rebuilt.append(d_str)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        return rebuilt
 
     @staticmethod
     def set_business_date(uow: UnitOfWork, branch_name_or_id: str, new_date: date) -> bool:
@@ -361,14 +497,17 @@ class BusinessDateService:
         notes: Optional[str] = None
     ) -> bool:
         """
-        Executes Branch Day Close:
-        1. Freezes today's Master Cashbook & CO Cashbooks (status = 'Closed').
-        2. Carries forward closing balance as tomorrow's opening balance.
-        3. Advances branch business date to the next working day.
-        4. Auto-populates area_eod_confirmations with status = 'PENDING' for Area Manager sign-off.
+        Executes Branch Day Close (same-day or catch-up prior working day):
+        1. Freezes Master Cashbook & CO Cashbooks for posting_date (status = 'Closed').
+        2. Carries forward closing balance to next working day non-destructively, and cascades
+           subsequent open working-day projections through today_wat on catch-up closes.
+        3. Updates branch business date without rewinding behind today_wat.
+        4. Auto-populates area_eod_confirmations with posting_date-accurate Account 1000 vault cash.
         """
         p_date_str = posting_date.isoformat()
-        next_date = BusinessDateService.get_next_working_day(posting_date + timedelta(days=1))
+        today_wat = BusinessDateService.get_nigeria_today()
+        closures = BusinessDateService.get_branch_closures(uow, branch_id)
+        next_date = BusinessDateService.get_next_working_day(posting_date + timedelta(days=1), custom_closures=closures)
         next_date_str = next_date.isoformat()
         
         user_uuid = None
@@ -400,29 +539,52 @@ class BusinessDateService:
             # 2. Freeze CO Cashbooks
             uow.client.table("co_cashbooks").update({"status": "Closed"}).eq("branch_id", branch_id).eq("date", p_date_str).execute()
 
-            # 3. Initialize tomorrow's Master Cashbook with carried forward opening balance
-            uow.client.table("master_cashbook").upsert({
-                "date": next_date_str,
-                "branch_id": branch_id,
-                "opening_balance": closing_bal,
-                "total_inflows": closing_bal,
-                "total_outflows": 0.0,
-                "closing_balance": closing_bal,
-                "status": "Open",
-                "version": 1
-            }, on_conflict="date,branch_id").execute()
+            # 3. Initialize or safely cascade carried-forward opening balance to next working day & open days
+            res_next = (
+                uow.client.table("master_cashbook")
+                .select("date, status")
+                .eq("branch_id", branch_id)
+                .eq("date", next_date_str)
+                .execute()
+            )
+            next_row = (
+                res_next.data[0]
+                if res_next.data
+                and isinstance(res_next.data, list)
+                and str(res_next.data[0].get("date") or "")[:10] == next_date_str
+                else None
+            )
 
-            # 4. Advance Branch Business Date to next working day
-            BusinessDateService.set_business_date(uow, branch_id, next_date)
+            if not next_row:
+                uow.client.table("master_cashbook").upsert({
+                    "date": next_date_str,
+                    "branch_id": branch_id,
+                    "opening_balance": closing_bal,
+                    "total_inflows": closing_bal,
+                    "total_outflows": 0.0,
+                    "closing_balance": closing_bal,
+                    "status": "Open",
+                    "version": 1
+                }, on_conflict="date,branch_id").execute()
+            elif posting_date >= today_wat and str(next_row.get("status") or "") not in ("Closed", "Verified"):
+                from services.master_cashbook_projection_builder import MasterCashbookProjectionBuilder
+                MasterCashbookProjectionBuilder.rebuild_master_projection(uow, branch_id, next_date)
 
-            # 5. Derive Account 1000 vault cash as of closure date and auto-populate area_eod_confirmations
+            if posting_date < today_wat:
+                BusinessDateService.rebuild_subsequent_open_cashbooks(uow, branch_id, after_date=posting_date)
+
+            # 4. Advance Branch Business Date without rewinding behind active today_wat
+            target_biz_date = max(next_date, today_wat) if posting_date < today_wat else next_date
+            BusinessDateService.set_business_date(uow, branch_id, target_biz_date)
+
+            # 5. Derive Account 1000 vault cash as of closure posting_date and auto-populate area_eod_confirmations
             vault_cash = 0.0
             try:
                 res_leg = uow.client.table("financial_ledger_entries") \
-                    .select("amount, side") \
+                    .select("amount, side, financial_transactions!inner(posting_date)") \
                     .eq("branch_id", branch_id) \
                     .eq("account_code", "1000") \
-                    .lte("created_at", f"{p_date_str}T23:59:59") \
+                    .lte("financial_transactions.posting_date", p_date_str) \
                     .execute()
                 leg_rows = res_leg.data or []
                 deb = sum(float(r["amount"]) for r in leg_rows if r.get("side") == "Debit")
@@ -455,7 +617,7 @@ class BusinessDateService:
             except Exception as ex_eod:
                 print(f"[EOD BRIDGE] area_eod_confirmations upsert notice: {ex_eod}")
 
-            BusinessDateService.invalidate_operational_cache(target_date=posting_date)
+            BusinessDateService.invalidate_operational_cache()
             return True
         except Exception as ex:
             print("Error closing business date:", ex)

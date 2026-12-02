@@ -314,6 +314,33 @@ class MasterTreasuryTransactionData {
   }
 }
 
+class MasterUnclosedPreviousDateData {
+  final String date;
+  final double closingBalance;
+  final double totalInflows;
+  final double totalOutflows;
+  final String status;
+
+  const MasterUnclosedPreviousDateData({
+    required this.date,
+    this.closingBalance = 0.0,
+    this.totalInflows = 0.0,
+    this.totalOutflows = 0.0,
+    this.status = 'Open',
+  });
+
+  factory MasterUnclosedPreviousDateData.fromJson(Map<String, dynamic> json) {
+    double toD(dynamic val) => val == null ? 0.0 : (val as num).toDouble();
+    return MasterUnclosedPreviousDateData(
+      date: json['date']?.toString() ?? '',
+      closingBalance: toD(json['closing_balance']),
+      totalInflows: toD(json['total_inflows']),
+      totalOutflows: toD(json['total_outflows']),
+      status: json['status']?.toString() ?? 'Open',
+    );
+  }
+}
+
 class MasterCashbookDailyData {
   final String date;
   final String branch;
@@ -329,6 +356,7 @@ class MasterCashbookDailyData {
   final List<MasterPendingReversalData> pendingReversals;
   final List<MasterTreasuryTransactionData> treasuryTransactions;
   final String adjustmentReason;
+  final List<MasterUnclosedPreviousDateData> unclosedPreviousDates;
 
   const MasterCashbookDailyData({
     required this.date,
@@ -345,6 +373,7 @@ class MasterCashbookDailyData {
     this.pendingReversals = const [],
     this.treasuryTransactions = const [],
     this.adjustmentReason = '',
+    this.unclosedPreviousDates = const [],
   });
 
   factory MasterCashbookDailyData.fromJson(Map<String, dynamic> json) {
@@ -370,6 +399,10 @@ class MasterCashbookDailyData {
               .toList() ??
           [],
       adjustmentReason: json['adjustment_reason']?.toString() ?? '',
+      unclosedPreviousDates: (json['unclosed_previous_dates'] as List<dynamic>?)
+              ?.map((e) => MasterUnclosedPreviousDateData.fromJson(e as Map<String, dynamic>))
+              .toList() ??
+          [],
     );
   }
 }

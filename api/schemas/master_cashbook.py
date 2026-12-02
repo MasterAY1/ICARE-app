@@ -104,6 +104,14 @@ class TreasuryTransactionOption(BaseModel):
     label: str
 
 
+class UnclosedPreviousDateItem(BaseModel):
+    date: str
+    closing_balance: float = 0.0
+    total_inflows: float = 0.0
+    total_outflows: float = 0.0
+    status: str = "Open"
+
+
 class MasterCashbookDailyResponse(BaseModel):
     date: str
     branch: str
@@ -119,6 +127,7 @@ class MasterCashbookDailyResponse(BaseModel):
     pending_reversals: List[PendingReversalItem] = []
     treasury_transactions: List[TreasuryTransactionOption] = []
     adjustment_reason: Optional[str] = None
+    unclosed_previous_dates: List[UnclosedPreviousDateItem] = []
 
 
 class MasterCashbookManualInputsRequest(BaseModel):

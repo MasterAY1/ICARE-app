@@ -78,9 +78,9 @@ class TestBmEodReconciliation(unittest.TestCase):
         self.assertEqual(mc_upsert_args["opening_balance"], 250000.0)
         self.assertEqual(mc_upsert_args["status"], "Open")
 
-        # 4. Verify Account 1000 queried using created_at (not missing entry_date)
+        # 4. Verify Account 1000 queried using financial_transactions.posting_date (for catch-up accuracy)
         fle_builder = builders["financial_ledger_entries"]
-        fle_builder.lte.assert_called_with("created_at", "2026-11-02T23:59:59")
+        fle_builder.lte.assert_called_with("financial_transactions.posting_date", "2026-11-02")
         fle_builder.eq.assert_any_call("account_code", "1000")
 
         # 5. Verify area_eod_confirmations auto-populated with zero cash variance (250k - 250k = 0)
@@ -190,6 +190,122 @@ class TestBmEodReconciliation(unittest.TestCase):
                 uow=self.mock_uow
             )
         self.assertEqual(ctx.exception.status_code, 403)
+
+    def test_past_day_catch_up_close_preserves_existing_next_day_and_cascades_forward(self):
+        """Catch-up closing a past date must NOT overwrite existing next-day inflows/outflows, must cascade forward, and must not rewind business_date."""
+        friday_date = date(2026, 11, 27)
+        wednesday_today = date(2026, 12, 2)
+        mc_upserts = []
+        mc_updates = []
+        branch_updates = []
+        eod_upserts = []
+
+        class _SmartTable:
+            def __init__(self, table_name):
+                self._table_name = table_name
+                self._eq = {}
+                self._gt = {}
+                self._lte = {}
+                self._op = "select"
+                self._payload = None
+
+            def select(self, *args, **kwargs):
+                self._op = "select"
+                return self
+
+            def eq(self, k, v):
+                self._eq[k] = v
+                return self
+
+            def gt(self, k, v):
+                self._gt[k] = v
+                return self
+
+            def gte(self, *args, **kwargs):
+                return self
+
+            def lte(self, k, v):
+                self._lte[k] = v
+                return self
+
+            def order(self, *args, **kwargs):
+                return self
+
+            def is_(self, *args, **kwargs):
+                return self
+
+            def or_(self, *args, **kwargs):
+                return self
+
+            def update(self, payload):
+                self._op = "update"
+                self._payload = payload
+                return self
+
+            def upsert(self, payload, **kwargs):
+                self._op = "upsert"
+                self._payload = payload
+                return self
+
+            def execute(self):
+                if self._table_name == "app_users":
+                    return MagicMock(data=[{"id": "u_bm_uuid"}])
+                if self._table_name == "branches":
+                    if self._op == "update":
+                        branch_updates.append(self._payload)
+                        return MagicMock(data=[{"branch_id": self.branch_id if False else "b"}])
+                    return MagicMock(data=[{"branch_id": "00000000-0000-0000-0000-000000000001", "cashbook_defaults": {"business_date": "2026-11-27"}}])
+                if self._table_name == "master_cashbook":
+                    if self._op == "upsert":
+                        mc_upserts.append(self._payload)
+                        return MagicMock(data=[self._payload])
+                    if self._op == "update":
+                        mc_updates.append((dict(self._eq), self._payload))
+                        return MagicMock(data=[self._payload])
+                    if self._eq.get("date") == "2026-11-27":
+                        return MagicMock(data=[{"closing_balance": 9000.0}])
+                    if self._eq.get("date") == "2026-11-30":
+                        return MagicMock(data=[{"date": "2026-11-30", "status": "Open"}])
+                    if self._gt.get("date") == "2026-11-27":
+                        return MagicMock(data=[
+                            {"date": "2026-11-30", "status": "Open"},
+                            {"date": "2026-12-02", "status": "Open"},
+                        ])
+                    return MagicMock(data=[])
+                if self._table_name == "financial_ledger_entries":
+                    return MagicMock(data=[{"amount": 9000.0, "side": "Debit"}])
+                if self._table_name == "area_eod_confirmations":
+                    if self._op == "upsert":
+                        eod_upserts.append(self._payload)
+                    return MagicMock(data=[])
+                return MagicMock(data=[])
+
+        self.mock_uow.client.table.side_effect = lambda t: _SmartTable(t)
+
+        rebuilt_dates = []
+        with patch("services.business_date_service.BusinessDateService.get_nigeria_today", return_value=wednesday_today), \
+             patch(
+                 "services.master_cashbook_projection_builder.MasterCashbookProjectionBuilder.rebuild_master_projection",
+                 side_effect=lambda uow, b_id, d: rebuilt_dates.append(d) or {"closing_balance": 9000.0},
+             ):
+            success = BusinessDateService.close_business_date(
+                uow=self.mock_uow,
+                branch_id=self.branch_id,
+                posting_date=friday_date,
+                closed_by="bm_ikeja",
+                notes="Catch-up close",
+            )
+
+        self.assertTrue(success)
+        # 1. Existing 2026-11-30 row must NOT be wiped by blind zeroed upsert
+        self.assertEqual(mc_upserts, [])
+        # 2. Subsequent open working days must be rebuilt in chronological order
+        self.assertEqual(rebuilt_dates, [date(2026, 11, 30), date(2026, 12, 2)])
+        # 3. Business date must stay aligned with today_wat (2026-12-02), not rewind to 2026-11-30
+        self.assertTrue(any(u.get("cashbook_defaults", {}).get("business_date") == "2026-12-02" for u in branch_updates))
+        # 4. EOD confirmation recorded for the actual closed date (2026-11-27)
+        self.assertEqual(eod_upserts[0]["closure_date"], "2026-11-27")
+        self.assertEqual(eod_upserts[0]["acct_1000_balance"], 9000.0)
 
 
 if __name__ == "__main__":

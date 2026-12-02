@@ -16,6 +16,7 @@ import 'package:frontend_flutter/core/network/api_client.dart';
 import 'package:frontend_flutter/core/offline/connectivity_service.dart';
 import 'package:frontend_flutter/core/offline/offline_database_service.dart';
 import 'package:frontend_flutter/core/theme/icare_theme.dart';
+import 'package:frontend_flutter/core/theme/icare_theme_tokens.dart';
 import 'package:frontend_flutter/core/theme/theme_controller.dart';
 import 'package:frontend_flutter/core/widgets/icare_data_table.dart';
 import 'package:frontend_flutter/core/widgets/icare_status_badge.dart';
@@ -1249,6 +1250,87 @@ void main() {
         );
 
         _assertNoForbiddenText(tester);
+      },
+    );
+
+    testWidgets(
+      'Hero cards on CoDashboard, DailyCashbook, and PortfolioOverview adapt to Sapphire Dark theme and stay compact on 360px mobile',
+      (tester) async {
+        final expectedTokens = IcareSurfaceTokens.dark(IcareAccentPreset.sapphire);
+
+        Future<void> verifyScreen({
+          required Widget screen,
+          required String heroTitle,
+          required double maxHeight,
+        }) async {
+          tester.view.physicalSize = const Size(360, 1200);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.reset);
+          _installErrorCapture();
+
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: _buildOverrides(),
+              child: MaterialApp(
+                theme: IcareTheme.buildTheme(
+                  brightness: Brightness.light,
+                  accent: IcareAccentPreset.sapphire,
+                ),
+                darkTheme: IcareTheme.buildTheme(
+                  brightness: Brightness.dark,
+                  accent: IcareAccentPreset.sapphire,
+                ),
+                themeMode: ThemeMode.dark,
+                home: Scaffold(
+                  body: SingleChildScrollView(
+                    padding: const EdgeInsets.all(16),
+                    child: screen,
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(tester.takeException(), isNull);
+          final titleFinder = find.text(heroTitle);
+          expect(titleFinder, findsOneWidget);
+
+          final heroFinder = find.ancestor(
+            of: titleFinder,
+            matching: find.byWidgetPredicate(
+              (w) =>
+                  w is Container &&
+                  w.decoration is BoxDecoration &&
+                  (w.decoration as BoxDecoration).gradient is LinearGradient,
+            ),
+          ).first;
+
+          final heroContainer = tester.widget<Container>(heroFinder);
+          final grad = (heroContainer.decoration as BoxDecoration).gradient as LinearGradient;
+          expect(grad.colors, equals(expectedTokens.heroGradientColors));
+          expect(grad.colors.contains(const Color(0xFF064E3B)), isFalse);
+
+          final heroSize = tester.getSize(heroFinder);
+          expect(heroSize.height, lessThan(maxHeight));
+          _assertNoForbiddenText(tester);
+        }
+
+        await verifyScreen(
+          screen: const CoDashboardScreen(),
+          heroTitle: 'PRIMARY VAULT CASH',
+          maxHeight: 195.0,
+        );
+        await verifyScreen(
+          screen: const DailyCashbookScreen(),
+          heroTitle: 'PRIMARY VAULT CASH',
+          maxHeight: 195.0,
+        );
+        await verifyScreen(
+          screen: const PortfolioOverviewScreen(),
+          heroTitle: 'PORTFOLIO EXECUTIVE PULSE',
+          maxHeight: 165.0,
+        );
       },
     );
   });

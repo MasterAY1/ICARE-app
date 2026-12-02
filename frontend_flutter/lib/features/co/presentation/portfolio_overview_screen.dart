@@ -1278,325 +1278,167 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
   }
 
   Widget _buildMobileExecutiveHero(Map<String, dynamic> s) {
-
+    final tokens = IcareSurfaceTokens.of(context);
     final activeCred = (s['total_active_credit'] as num?)?.toDouble() ?? 0.0;
-
     final outBal = (s['total_outstanding_balance'] as num?)?.toDouble() ?? 0.0;
-
     final actualCol = (s['total_actual_collection'] ?? s['today_collection'] as num?)?.toDouble() ?? 0.0;
-
     final activeLoans = s['active_loans_count'] ?? 0;
-
     final parStr = s['par']?.toString().replaceAll('%', '') ?? '0.00';
-
     final parVal = double.tryParse(parStr) ?? 0.0;
-
     final overdueCount = (s['overdue']?['count'] as num?)?.toInt() ?? 0;
 
     return Container(
-
       width: double.infinity,
-
       decoration: BoxDecoration(
-
-        gradient: const LinearGradient(
-
-          colors: [
-
-            Color(0xFF022C22),
-
-            Color(0xFF064E3B),
-
-            Color(0xFF065F46),
-
-          ],
-
+        gradient: LinearGradient(
+          colors: tokens.heroGradientColors,
           begin: Alignment.topLeft,
-
           end: Alignment.bottomRight,
-
         ),
-
-        borderRadius: BorderRadius.circular(16),
-
-        boxShadow: const [
-
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: tokens.heroBorderColor),
+        boxShadow: [
           BoxShadow(
-
-            color: Color(0x22064E3B),
-
-            blurRadius: 16,
-
-            offset: Offset(0, 6),
-
+            color: tokens.heroShadowColor,
+            blurRadius: 12,
+            offset: const Offset(0, 4),
           ),
-
         ],
-
       ),
-
-      padding: const EdgeInsets.all(16),
-
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       child: Column(
-
         crossAxisAlignment: CrossAxisAlignment.start,
-
         children: [
-
-          Wrap(
-
-            alignment: WrapAlignment.spaceBetween,
-
-            crossAxisAlignment: WrapCrossAlignment.center,
-
-            spacing: 8,
-
-            runSpacing: 6,
-
-            children: [
-
-              const Text(
-
-                'PORTFOLIO EXECUTIVE PULSE',
-
-                style: TextStyle(
-
-                  fontSize: 11,
-
-                  fontWeight: FontWeight.w800,
-
-                  color: Color(0xFF6EE7B7),
-
-                  letterSpacing: 0.6,
-
-                ),
-
-              ),
-
-              Container(
-
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-
-                decoration: BoxDecoration(
-
-                  color: parVal > 5 ? const Color(0x33DC2626) : const Color(0x26FFFFFF),
-
-                  borderRadius: BorderRadius.circular(8),
-
-                  border: Border.all(
-
-                    color: parVal > 5 ? const Color(0x66DC2626) : const Color(0x33FFFFFF),
-
-                  ),
-
-                ),
-
-                child: Text(
-
-                  'PAR: ${parVal.toStringAsFixed(1)}% ($overdueCount Overdue)',
-
-                  style: TextStyle(
-
-                    fontSize: 10.5,
-
-                    fontWeight: FontWeight.w700,
-
-                    color: parVal > 5 ? const Color(0xFFFCA5A5) : Colors.white,
-
-                  ),
-
-                ),
-
-              ),
-
-            ],
-
-          ),
-
-          const SizedBox(height: 12),
-
           Row(
-
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-
               Expanded(
-
-                child: Column(
-
-                  crossAxisAlignment: CrossAxisAlignment.start,
-
-                  children: [
-
-                    const Text(
-
-                      'Total Active Credit',
-
-                      style: TextStyle(fontSize: 11, color: Color(0xFFA7F3D0), fontWeight: FontWeight.w500),
-
-                    ),
-
-                    const SizedBox(height: 2),
-
-                    FittedBox(
-
-                      fit: BoxFit.scaleDown,
-
-                      alignment: Alignment.centerLeft,
-
-                      child: Text(
-
-                        CurrencyFormatter.formatNaira(activeCred),
-
-                        style: const TextStyle(
-
-                          fontSize: 19,
-
-                          fontWeight: FontWeight.w800,
-
-                          color: Colors.white,
-
-                          fontFeatures: [FontFeature.tabularFigures()],
-
-                        ),
-
-                      ),
-
-                    ),
-
-                  ],
-
+                child: Text(
+                  'PORTFOLIO EXECUTIVE PULSE',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    color: tokens.heroLabelMuted,
+                    letterSpacing: 0.55,
+                  ),
                 ),
-
               ),
-
-              const SizedBox(width: 12),
-
-              Expanded(
-
-                child: Column(
-
-                  crossAxisAlignment: CrossAxisAlignment.start,
-
-                  children: [
-
-                    const Text(
-
-                      'Outstanding Balance',
-
-                      style: TextStyle(fontSize: 11, color: Color(0xFFFECACA), fontWeight: FontWeight.w500),
-
-                    ),
-
-                    const SizedBox(height: 2),
-
-                    FittedBox(
-
-                      fit: BoxFit.scaleDown,
-
-                      alignment: Alignment.centerLeft,
-
-                      child: Text(
-
-                        CurrencyFormatter.formatNaira(outBal),
-
-                        style: const TextStyle(
-
-                          fontSize: 19,
-
-                          fontWeight: FontWeight.w800,
-
-                          color: Color(0xFFFEF08A),
-
-                          fontFeatures: [FontFeature.tabularFigures()],
-
-                        ),
-
-                      ),
-
-                    ),
-
-                  ],
-
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: parVal > 5 ? const Color(0x33DC2626) : Colors.white.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: parVal > 5 ? const Color(0x66DC2626) : Colors.white.withValues(alpha: 0.20),
+                  ),
                 ),
-
+                child: Text(
+                  'PAR: ${parVal.toStringAsFixed(1)}% ($overdueCount Overdue)',
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w700,
+                    color: parVal > 5 ? const Color(0xFFFCA5A5) : Colors.white,
+                  ),
+                ),
               ),
-
             ],
-
           ),
-
-          const SizedBox(height: 12),
-
-          Container(
-
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-
-            decoration: BoxDecoration(
-
-              color: const Color(0x26000000),
-
-              borderRadius: BorderRadius.circular(10),
-
-            ),
-
-            child: Wrap(
-
-              spacing: 10,
-
-              runSpacing: 6,
-
-              alignment: WrapAlignment.spaceBetween,
-
-              crossAxisAlignment: WrapCrossAlignment.center,
-
-              children: [
-
-                Row(
-
-                  mainAxisSize: MainAxisSize.min,
-
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-
-                    const Icon(Icons.payments_outlined, size: 14, color: Color(0xFF6EE7B7)),
-
-                    const SizedBox(width: 6),
-
-                    Flexible(
-
-                      child: Text(
-
-                        'Collections: ${CurrencyFormatter.formatNaira(actualCol)}',
-
-                        style: const TextStyle(fontSize: 11.5, color: Colors.white, fontWeight: FontWeight.w600),
-
-                      ),
-
+                    Text(
+                      'Total Active Credit',
+                      style: TextStyle(fontSize: 10.5, color: tokens.heroLabelMuted, fontWeight: FontWeight.w500),
                     ),
-
+                    const SizedBox(height: 2),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        CurrencyFormatter.formatNaira(activeCred),
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
                   ],
-
                 ),
-
-                Text(
-
-                  '$activeLoans Active Loans',
-
-                  style: const TextStyle(fontSize: 11.5, color: Color(0xFFD1FAE5), fontWeight: FontWeight.w600),
-
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Outstanding Balance',
+                      style: TextStyle(fontSize: 10.5, color: Color(0xFFFECACA), fontWeight: FontWeight.w500),
+                    ),
+                    const SizedBox(height: 2),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        CurrencyFormatter.formatNaira(outBal),
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFFFEF08A),
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-
-              ],
-
-            ),
-
+              ),
+            ],
           ),
-
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: tokens.isDark ? 0.28 : 0.16),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+            ),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 4,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.payments_outlined, size: 13, color: tokens.heroAccent),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        'Collections: ${CurrencyFormatter.formatNaira(actualCol)}',
+                        style: const TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ),
+                Text(
+                  '$activeLoans Active Loans',
+                  style: TextStyle(fontSize: 11, color: tokens.heroLabelMuted, fontWeight: FontWeight.w600),
+                ),
+              ],
+            ),
+          ),
         ],
-
       ),
-
     );
-
   }
 
   // =========================================================================

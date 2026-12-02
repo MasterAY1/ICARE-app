@@ -65,9 +65,16 @@ final collectionsBusinessDateProvider = StateProvider<DateTime?>((ref) => null);
 final collectionsDateProvider = StateProvider<DateTime?>((ref) => null);
 
 final effectiveCollectionsDateProvider = Provider<DateTime>((ref) {
-  return ref.watch(collectionsDateProvider) ??
-      ref.watch(collectionsBusinessDateProvider) ??
-      DateTime.now();
+  final manualDate = ref.watch(collectionsDateProvider);
+  if (manualDate != null) return manualDate;
+  final bizDate = ref.watch(collectionsBusinessDateProvider);
+  if (bizDate != null) return bizDate;
+  final dashIso = ref.watch(coDashboardProvider).valueOrNull?.welcome['date_iso']?.toString().trim();
+  if (dashIso != null && dashIso.isNotEmpty) {
+    final parsed = DateTime.tryParse(dashIso);
+    if (parsed != null) return parsed;
+  }
+  return DateTime.now();
 });
 
 final collectionsLateEntryProvider = StateProvider<bool>((ref) => false);

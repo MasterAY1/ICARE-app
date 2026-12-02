@@ -330,6 +330,32 @@ class IcareSurfaceTokens extends ThemeExtension<IcareSurfaceTokens> {
   static final IcareSurfaceTokens _fallbackLight = IcareSurfaceTokens.light();
   static final IcareSurfaceTokens _fallbackDark = IcareSurfaceTokens.dark();
 
+  /// Theme-responsive institutional hero gradient stops across Light/Dark modes and all accent presets.
+  List<Color> get heroGradientColors => isDark
+      ? [
+          brandSoftBg,
+          brandPrimaryDark,
+          Color.lerp(brandPrimaryDark, surfaceElevated, 0.35)!,
+        ]
+      : [brandPrimaryDark, brandPrimary, brandPrimaryLight];
+
+  /// Hairline hero card border that provides crisp edge separation in Dark mode.
+  Color get heroBorderColor => isDark
+      ? brandSoftBorder.withValues(alpha: 0.75)
+      : brandPrimaryLight.withValues(alpha: 0.35);
+
+  /// Shadow tint aligned with the active accent preset and theme mode.
+  Color get heroShadowColor =>
+      brandPrimaryDark.withValues(alpha: isDark ? 0.32 : 0.18);
+
+  /// High-contrast muted label color for secondary labels on hero cards.
+  Color get heroLabelMuted => isDark
+      ? brandSoftText
+      : Color.lerp(Colors.white, brandSoftBorder, 0.35)!;
+
+  /// Accent highlight color on hero cards (status dot, currency glyph, progress arc).
+  Color get heroAccent => brandAccent;
+
   static IcareSurfaceTokens of(BuildContext context) {
     final theme = Theme.of(context);
     final ext = theme.extension<IcareSurfaceTokens>();

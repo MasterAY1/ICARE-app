@@ -27,6 +27,7 @@ from api.schemas.bm_dashboard import (
     PendingLoanApprovalItem,
     PendingWithdrawalApprovalItem,
     PendingCorrectionApprovalItem,
+    UnclosedPreviousDateItem,
     ApproveLoanRequest,
     RejectLoanRequest,
     BatchApproveLoansRequest,
@@ -190,14 +191,19 @@ def get_bm_dashboard(
                 .select("*, app_users!correction_requests_requested_by_fkey(username, full_name)") \
                 .eq("branch_id", branch_id).eq("status", "Pending").order("created_at", desc=False).execute()
 
-        with ThreadPoolExecutor(max_workers=3) as executor:
+        def _fetch_unclosed_dates():
+            return BusinessDateService.get_unclosed_previous_dates(uow, branch_id) if branch_id else []
+
+        with ThreadPoolExecutor(max_workers=4) as executor:
             fut_bm = executor.submit(_fetch_bm_data)
             fut_wr = executor.submit(_fetch_withdrawals)
             fut_corr = executor.submit(_fetch_corrections)
+            fut_unclosed = executor.submit(_fetch_unclosed_dates)
 
             bm_data = fut_bm.result()
             res_wr = fut_wr.result()
             res_corr = fut_corr.result()
+            raw_unclosed = fut_unclosed.result()
 
         bs = bm_data.get("branch_summary", {})
         branch_summary = BranchSummary(
@@ -391,6 +397,8 @@ def get_bm_dashboard(
                 created_at=str(corr.get("created_at")) if corr.get("created_at") else None
             ))
 
+        unclosed_items = [UnclosedPreviousDateItem(**item) for item in (raw_unclosed or [])]
+
         closure = bm_data.get("branch_closure", {})
         return BmDashboardResponse(
             branch_name=branch_name,
@@ -398,6 +406,7 @@ def get_bm_dashboard(
             meeting_day=target_date.strftime("%A"),
             is_closed=bool(closure.get("is_closed", False)),
             closure_reason=str(closure.get("reason", "")),
+            unclosed_previous_dates=unclosed_items,
             branch_summary=branch_summary,
             branch_cash_position=branch_cash_pos,
             officer_collection_status=officer_status_list,

@@ -901,27 +901,25 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
     required String officerName,
     required String branchName,
   }) {
+    final tokens = IcareSurfaceTokens.of(context);
     final isReconciled = closingBalance.abs() < 0.01;
     final isPositive = closingBalance > 0;
 
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [
-            Color(0xFF022C22),
-            Color(0xFF064E3B),
-            Color(0xFF065F46),
-          ],
+        gradient: LinearGradient(
+          colors: tokens.heroGradientColors,
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: const [
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: tokens.heroBorderColor),
+        boxShadow: [
           BoxShadow(
-            color: Color(0x33064E3B),
-            blurRadius: 16,
-            offset: Offset(0, 6),
+            color: tokens.heroShadowColor,
+            blurRadius: 12,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
@@ -929,66 +927,70 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
         children: [
           // Ambient decorative circles
           Positioned(
-            right: -20,
-            bottom: -20,
+            right: -18,
+            bottom: -18,
             child: Container(
-              width: 120,
-              height: 120,
-              decoration: const BoxDecoration(
+              width: 84,
+              height: 84,
+              decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: Color(0x0AFFFFFF),
+                color: Colors.white.withValues(alpha: 0.04),
               ),
             ),
           ),
           Positioned(
-            left: -15,
-            top: -15,
+            left: -12,
+            top: -12,
             child: Container(
-              width: 80,
-              height: 80,
-              decoration: const BoxDecoration(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: Color(0x0F8CC63F),
+                color: tokens.heroAccent.withValues(alpha: 0.09),
               ),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.all(18),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // Top row: Primary vault badge + Reconciliation status badge
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: const BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: Color(0xFF8CC63F),
+                    Expanded(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 6.5,
+                            height: 6.5,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: tokens.heroAccent,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        const Text(
-                          'PRIMARY VAULT CASH',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFFA7F3D0),
-                            letterSpacing: 0.8,
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              'PRIMARY VAULT CASH',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: tokens.heroLabelMuted,
+                                letterSpacing: 0.6,
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
+                    const SizedBox(width: 8),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
                       decoration: BoxDecoration(
                         color: isReconciled
                             ? const Color(0x2610B981)
@@ -1007,7 +1009,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
                             isReconciled
                                 ? Icons.check_circle_outline
                                 : (isPositive ? Icons.account_balance_wallet_outlined : Icons.warning_amber_rounded),
-                            size: 12,
+                            size: 11,
                             color: isReconciled
                                 ? const Color(0xFFD1FAE5)
                                 : (isPositive ? const Color(0xFFBAE6FD) : const Color(0xFFFDE68A)),
@@ -1016,7 +1018,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
                           Text(
                             isReconciled ? 'Reconciled (₦0)' : (isPositive ? 'Cash in Hand' : 'Over-Deposited'),
                             style: TextStyle(
-                              fontSize: 10.5,
+                              fontSize: 9.5,
                               fontWeight: FontWeight.w700,
                               color: isReconciled
                                   ? const Color(0xFFD1FAE5)
@@ -1028,49 +1030,53 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 6),
 
                 // Cash in Custody Hero Number
-                const Text(
+                Text(
                   'Physical Cash in Custody (Closing)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 11.5,
+                    fontSize: 10,
                     fontWeight: FontWeight.w500,
-                    color: Color(0xFF6EE7B7),
+                    color: tokens.heroLabelMuted,
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 1),
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
                   child: Text(
                     CurrencyFormatter.formatNaira(closingBalance),
                     style: const TextStyle(
-                      fontSize: 26,
+                      fontSize: 20,
                       fontWeight: FontWeight.w800,
                       color: Colors.white,
                       fontFeatures: [FontFeature.tabularFigures()],
                     ),
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 1),
                 Text(
                   '${DateFormat('dd MMM yyyy').format(_selectedDate)} · $officerName ($branchName)',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: Color(0xFFD1FAE5),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: Colors.white.withValues(alpha: 0.85),
                     fontWeight: FontWeight.w500,
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 8),
 
                 // 3-Metric Bottom Bar: Opening, Inflows, Outflows
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                   decoration: BoxDecoration(
-                    color: const Color(0x1A000000),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0x1AFFFFFF)),
+                    color: Colors.black.withValues(alpha: tokens.isDark ? 0.28 : 0.16),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
                   ),
                   child: Row(
                     children: [
@@ -1079,22 +1085,25 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
                           label: 'OPENING',
                           value: CurrencyFormatter.formatNaira(openingBalance),
                           valueColor: const Color(0xFFBAE6FD),
+                          labelColor: tokens.heroLabelMuted,
                         ),
                       ),
-                      Container(width: 1, height: 28, color: const Color(0x26FFFFFF)),
+                      Container(width: 1, height: 22, color: Colors.white.withValues(alpha: 0.16)),
                       Expanded(
                         child: _buildHeroMiniMetric(
                           label: 'INFLOWS',
                           value: CurrencyFormatter.formatNaira(totalInflows),
                           valueColor: const Color(0xFF6EE7B7),
+                          labelColor: tokens.heroLabelMuted,
                         ),
                       ),
-                      Container(width: 1, height: 28, color: const Color(0x26FFFFFF)),
+                      Container(width: 1, height: 22, color: Colors.white.withValues(alpha: 0.16)),
                       Expanded(
                         child: _buildHeroMiniMetric(
                           label: 'OUTFLOWS',
                           value: CurrencyFormatter.formatNaira(totalOutflows),
                           valueColor: const Color(0xFFFCA5A5),
+                          labelColor: tokens.heroLabelMuted,
                         ),
                       ),
                     ],
@@ -1112,26 +1121,27 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
     required String label,
     required String value,
     required Color valueColor,
+    Color? labelColor,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Text(
           label,
-          style: const TextStyle(
-            fontSize: 9.5,
+          style: TextStyle(
+            fontSize: 9.0,
             fontWeight: FontWeight.w700,
-            color: Color(0xFFA7F3D0),
-            letterSpacing: 0.5,
+            color: labelColor ?? const Color(0xFFA7F3D0),
+            letterSpacing: 0.45,
           ),
         ),
-        const SizedBox(height: 2),
+        const SizedBox(height: 1.5),
         FittedBox(
           fit: BoxFit.scaleDown,
           child: Text(
             value,
             style: TextStyle(
-              fontSize: 12.5,
+              fontSize: 11.5,
               fontWeight: FontWeight.w800,
               color: valueColor,
               fontFeatures: const [FontFeature.tabularFigures()],

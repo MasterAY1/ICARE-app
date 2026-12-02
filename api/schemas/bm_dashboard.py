@@ -79,12 +79,21 @@ class PendingCorrectionApprovalItem(BaseModel):
     created_at: Optional[str] = None
 
 
+class UnclosedPreviousDateItem(BaseModel):
+    date: str
+    closing_balance: float = 0.0
+    total_inflows: float = 0.0
+    total_outflows: float = 0.0
+    status: str = "Open"
+
+
 class BmDashboardResponse(BaseModel):
     branch_name: str
     business_date: str
     meeting_day: str
     is_closed: bool = False
     closure_reason: Optional[str] = ""
+    unclosed_previous_dates: List[UnclosedPreviousDateItem] = []
     branch_summary: BranchSummary
     branch_cash_position: BranchCashPosition
     officer_collection_status: List[OfficerCollectionStatusItem]

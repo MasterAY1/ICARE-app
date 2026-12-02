@@ -452,6 +452,12 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
             const SizedBox(height: 16),
           ],
 
+          // Pending Prior-Day EOD Close Alert Banner
+          if (data.unclosedPreviousDates.isNotEmpty) ...[
+            _buildUnclosedPriorDaysBanner(data, isMobile),
+            const SizedBox(height: 16),
+          ],
+
           // 1.5 Hero Vault & Operations Command Card
           _buildHeroCard(data, isMobile),
           const SizedBox(height: 18),
@@ -502,6 +508,126 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
           ],
         ],
       );
+  }
+
+  Widget _buildUnclosedPriorDaysBanner(BmDashboardDataModel data, bool isMobile) {
+    final tokens = IcareSurfaceTokens.of(context);
+    final count = data.unclosedPreviousDates.length;
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.all(isMobile ? 12 : 16),
+      decoration: BoxDecoration(
+        color: tokens.warningBg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: tokens.warningBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.history_toggle_off_rounded, color: tokens.warningDot, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Pending Prior-Day Close ($count ${count == 1 ? 'Day' : 'Days'})',
+                      style: TextStyle(
+                        color: tokens.warningText,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      'Today\'s branch operations are active on ${data.businessDate}, while prior working ${count == 1 ? 'day still requires' : 'days still require'} End-of-Day close.',
+                      style: TextStyle(
+                        color: tokens.warningText,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: data.unclosedPreviousDates.map((item) {
+              final parsed = DateTime.tryParse(item.date);
+              final dateLabel = parsed != null ? DateFormat('EEE, dd MMM yyyy').format(parsed) : item.date;
+              return Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: tokens.surface,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: tokens.warningBorder),
+                ),
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          dateLabel,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: tokens.textPrimary,
+                          ),
+                        ),
+                        Text(
+                          'Closing Cash: ${CurrencyFormatter.format(item.closingBalance)}',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        if (parsed != null) {
+                          ref.read(masterCashbookTargetDateProvider.notifier).state = parsed;
+                        }
+                        ref.read(activeCoPageProvider.notifier).state = 'Master Cashbook';
+                      },
+                      icon: Icon(Icons.arrow_forward_rounded, size: 14, color: tokens.brandPrimaryDark),
+                      label: Text(
+                        'Review & Close',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: tokens.brandPrimaryDark,
+                        ),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        side: BorderSide(color: tokens.brandPrimaryDark),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        minimumSize: const Size(0, 32),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
   }
 
   // ==========================================
@@ -612,19 +738,21 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
 
     return Container(
       width: double.infinity,
-      padding: EdgeInsets.all(isMobile ? 16 : 22),
+      padding: isMobile
+          ? const EdgeInsets.symmetric(horizontal: 14, vertical: 12)
+          : const EdgeInsets.all(20),
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: [tokens.brandPrimaryDark, tokens.brandPrimary],
+          colors: tokens.heroGradientColors,
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: tokens.brandPrimaryLight.withValues(alpha: 0.3)),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: tokens.heroBorderColor),
         boxShadow: [
           BoxShadow(
-            color: tokens.brandPrimaryDark.withValues(alpha: tokens.isDark ? 0.35 : 0.16),
-            blurRadius: 10,
+            color: tokens.heroShadowColor,
+            blurRadius: isMobile ? 10 : 12,
             offset: const Offset(0, 4),
           ),
         ],
@@ -702,7 +830,7 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: isMobile ? 8 : 12),
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
@@ -710,15 +838,17 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
               CurrencyFormatter.format(closingCash),
               style: bmTabularStyle(
                 color: Colors.white,
-                fontSize: 28,
+                fontSize: isMobile ? 23 : 28,
                 fontWeight: FontWeight.w900,
                 letterSpacing: -0.5,
               ),
             ),
           ),
-          const SizedBox(height: 14),
+          SizedBox(height: isMobile ? 10 : 14),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: isMobile
+                ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
+                : const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
               color: Colors.white.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(8),

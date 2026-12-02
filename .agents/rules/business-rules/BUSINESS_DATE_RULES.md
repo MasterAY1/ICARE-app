@@ -1,12 +1,12 @@
 ﻿# Business Date & End of Day (EOD) Invariant Rules
 
-## BR-DATE-001: Operational Business Date Authority
+## BR-DATE-001: Operational Business Date Authority & Daily Auto-Rollover
 - **Rule ID:** BR-DATE-001
-- **Name:** Operational Business Date Authority
-- **Description:** Every branch maintains an authoritative active business date (`branches.cashbook_defaults.business_date`).
+- **Name:** Operational Business Date Authority & Hybrid Auto-Rollover
+- **Description:** The active operational business date automatically aligns with the live Nigeria (`Africa/Lagos`, WAT) working calendar day (`today_wat`) on every valid working day, while `branches.cashbook_defaults.business_date` records the latest persisted branch state.
 - **Required Behavior:**
-  - All operational flows (Collections, Disbursements, EOD Cashbook Entries) default to the branch's active business date.
-  - Advancing the business date must strictly follow Nigerian working day calendars (skipping Saturdays, Sundays, and public holidays).
+  - All daily operational flows (Collections, Disbursements, Withdrawals, EOD Cashbook Entries) default to `BusinessDateService.get_business_date()`, which resolves to `today_wat` so a missed prior-day EOD close never stalls subsequent working-day operations on a stale date.
+  - Non-working days (Saturdays, Sundays, Nigerian public holidays, emergency closures) and days already finalized via same-day EOD Day Close remain strictly locked (`BR-DATE-002`, `BR-DATE-004`).
 - **Status:** CONFIRMED
 - **Implementation Location:** `services/business_date_service.py`
 
@@ -27,16 +27,18 @@
 
 ---
 
-## BR-DATE-003: EOD Balance Rollover & Next Working Day Advancing
+## BR-DATE-003: EOD Balance Rollover & Safe Catch-Up Day Close
 - **Rule ID:** BR-DATE-003
-- **Name:** EOD Balance Rollover Invariant
-- **Description:** Executing EOD Day Close carries forward the exact closing balance of Account 1000 Vault Cash to the next working day.
+- **Name:** EOD Balance Rollover & Catch-Up Invariant
+- **Description:** Executing EOD Day Close carries forward the exact closing balance of Account 1000 Vault Cash to the next working day and safely supports catch-up Day Close for missed prior working days.
 - **Required Behavior:**
-  - `master_cashbook(next_working_day).opening_balance = master_cashbook(today).closing_balance`.
-  - The next day's cashbook is initialized with `status = 'Open'`.
-  - The branch's operational business date is advanced to the next valid working day.
+  - `master_cashbook(next_working_day).opening_balance = master_cashbook(closure_date).closing_balance`.
+  - When no `master_cashbook` row exists yet for the next working day, Day Close initializes it with `status = 'Open'`.
+  - **Non-Destructive Catch-Up Rollover**: When closing a missed prior working day (`posting_date < today_wat`), if subsequent working days already have open `master_cashbook` rows or operational transactions, Day Close must NEVER overwrite subsequent inflows/outflows with zeroed placeholders; instead, it chronologically rebuilds all subsequent open working-day cashbooks up through `today_wat` so carry-forward opening balances propagate intact, and preserves `today_wat` as the active operational business date.
+  - Account 1000 vault cash reconciliation during EOD Day Close must filter ledger entries by `financial_transactions.posting_date <= closure_date` so catch-up treasury adjustments posted for a missed date are included accurately.
+  - Unclosed prior working days (within the active lookback window, excluding closed, verified, area-locked, zero-activity, and non-working dates) must be surfaced to Branch Managers for Catch-Up Day Close review.
 - **Status:** CONFIRMED
-- **Implementation Location:** `services/business_date_service.py`
+- **Implementation Location:** `services/business_date_service.py`, `api/routes/bm/cashbook.py`, `api/routes/bm/dashboard.py`
 
 ---
 

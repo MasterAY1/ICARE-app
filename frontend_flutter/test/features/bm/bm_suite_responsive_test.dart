@@ -26,6 +26,7 @@ import 'package:frontend_flutter/features/bm/data/models/bm_dashboard_models.dar
 import 'package:frontend_flutter/features/bm/data/models/master_cashbook_models.dart';
 import 'package:frontend_flutter/features/bm/presentation/bm_dashboard_screen.dart';
 import 'package:frontend_flutter/features/bm/presentation/master_cashbook_screen.dart';
+import 'package:frontend_flutter/features/shared/presentation/co_app_scaffold.dart';
 
 class _MemStorage implements SessionStorage {
   Map<String, String>? _stored;
@@ -587,6 +588,131 @@ void main() {
 
         expect(tester.takeException(), isNull);
         expect(find.textContaining('Retry'), findsAtLeastNWidgets(1));
+        _assertCleanUiGovernance(tester);
+      },
+    );
+
+    testWidgets(
+      'BmDashboardScreen unclosed prior-day banner renders at 360px and navigates to Master Cashbook date',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final baseData = _buildLiveBmDashboardData();
+        final dataWithUnclosed = BmDashboardDataModel(
+          branchName: baseData.branchName,
+          businessDate: baseData.businessDate,
+          meetingDay: baseData.meetingDay,
+          isClosed: baseData.isClosed,
+          closureReason: baseData.closureReason,
+          unclosedPreviousDates: const [
+            UnclosedPreviousDateModel(
+              date: '2026-11-25',
+              closingBalance: 45000.0,
+              totalInflows: 60000.0,
+              totalOutflows: 15000.0,
+              status: 'Open',
+            ),
+          ],
+          branchSummary: baseData.branchSummary,
+          branchCashPosition: baseData.branchCashPosition,
+          officerCollectionStatus: baseData.officerCollectionStatus,
+          pendingLoans: baseData.pendingLoans,
+          pendingWithdrawals: baseData.pendingWithdrawals,
+          pendingCorrections: baseData.pendingCorrections,
+        );
+
+        late ProviderContainer container;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              ..._buildBmOverrides(),
+              bmDashboardDataProvider.overrideWith((ref) async => dataWithUnclosed),
+            ],
+            child: Consumer(
+              builder: (context, ref, _) {
+                container = ProviderScope.containerOf(context);
+                return MaterialApp(
+                  theme: IcareTheme.lightTheme,
+                  home: const Scaffold(
+                    body: SingleChildScrollView(child: BmDashboardScreen()),
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.textContaining('Pending Prior-Day Close (1 Day)'), findsOneWidget);
+        expect(find.text('Review & Close'), findsOneWidget);
+        _assertCleanUiGovernance(tester);
+
+        await tester.ensureVisible(find.text('Review & Close'));
+        await tester.tap(find.text('Review & Close'));
+        await tester.pumpAndSettle();
+
+        expect(container.read(masterCashbookTargetDateProvider), DateTime(2026, 11, 25));
+        expect(container.read(activeCoPageProvider), 'Master Cashbook');
+      },
+    );
+
+    testWidgets(
+      'MasterCashbookScreen shows Catch-Up Day Close action for unclosed prior working day at 360px',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final baseDaily = _buildLiveDailyCashbook();
+        final priorDaily = MasterCashbookDailyData(
+          date: '2026-11-25',
+          branch: baseDaily.branch,
+          isOpen: true,
+          openReason: 'Working Day',
+          inflows: baseDaily.inflows,
+          outflows: baseDaily.outflows,
+          totalInflows: baseDaily.totalInflows,
+          totalOutflows: baseDaily.totalOutflows,
+          closingBalance: 45000.0,
+          bankBalance: baseDaily.bankBalance,
+          tally: baseDaily.tally,
+          pendingReversals: baseDaily.pendingReversals,
+          treasuryTransactions: baseDaily.treasuryTransactions,
+          adjustmentReason: baseDaily.adjustmentReason,
+          unclosedPreviousDates: const [
+            MasterUnclosedPreviousDateData(
+              date: '2026-11-25',
+              closingBalance: 45000.0,
+              totalInflows: 60000.0,
+              totalOutflows: 15000.0,
+              status: 'Open',
+            ),
+          ],
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              ..._buildBmOverrides(),
+              masterCashbookTargetDateProvider.overrideWith((ref) => DateTime(2026, 11, 25)),
+              masterDailyCashbookProvider.overrideWith((ref, key) async => priorDaily),
+            ],
+            child: MaterialApp(
+              theme: IcareTheme.lightTheme,
+              home: const Scaffold(
+                body: SingleChildScrollView(child: MasterCashbookScreen()),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.textContaining('Pending Prior-Day Close (1 Day)'), findsOneWidget);
+        expect(find.text('Execute Catch-Up Day Close'), findsOneWidget);
         _assertCleanUiGovernance(tester);
       },
     );

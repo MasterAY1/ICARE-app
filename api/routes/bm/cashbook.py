@@ -32,6 +32,7 @@ from api.schemas.master_cashbook import (
     TallyNotPaidClient,
     PendingReversalItem,
     TreasuryTransactionOption,
+    UnclosedPreviousDateItem,
     MasterCashbookManualInputsRequest,
     CoAggregationResponse,
     OfficerOption,
@@ -202,16 +203,24 @@ def get_daily_master_cashbook(
             print(f"Error fetching treasury transactions: {ex_tx}")
             return []
 
-    with ThreadPoolExecutor(max_workers=4) as cb_exec:
+    def _fetch_unclosed_dates():
+        try:
+            return BusinessDateService.get_unclosed_previous_dates(uow, branch_id) if branch_id else []
+        except Exception:
+            return []
+
+    with ThreadPoolExecutor(max_workers=5) as cb_exec:
         fut_loans = cb_exec.submit(_fetch_today_loans)
         fut_tally = cb_exec.submit(_fetch_tally)
         fut_rev = cb_exec.submit(_fetch_pending_reversals)
         fut_tx = cb_exec.submit(_fetch_treasury_tx)
+        fut_unclosed = cb_exec.submit(_fetch_unclosed_dates)
 
         raw_loans_today = fut_loans.result()
         raw_tally = fut_tally.result()
         raw_pending_rev = fut_rev.result()
         raw_treasury_tx = fut_tx.result()
+        raw_unclosed_dates = fut_unclosed.result()
 
     loans_rec_asset_today = 0.0
     loans_fund_finance_today = 0.0
@@ -487,7 +496,8 @@ def get_daily_master_cashbook(
         tally=tally_model,
         pending_reversals=pending_reversals,
         treasury_transactions=treasury_tx_options,
-        adjustment_reason=auto_adj_reason
+        adjustment_reason=auto_adj_reason,
+        unclosed_previous_dates=[UnclosedPreviousDateItem(**item) for item in (raw_unclosed_dates or [])]
     )
 
 
@@ -591,6 +601,8 @@ def save_master_cashbook_manual_entries(
 
         # Rebuild projection
         MasterCashbookProjectionBuilder.rebuild_master_projection(uow, branch_id, target_date)
+        if target_date < BusinessDateService.get_nigeria_today():
+            BusinessDateService.rebuild_subsequent_open_cashbooks(uow, branch_id, after_date=target_date)
 
         msg = "Treasury transactions posted and Cashbook projection rebuilt successfully!" if posted_any else "Cashbook projection updated and verified successfully!"
         return {"success": True, "message": msg}
@@ -847,7 +859,15 @@ def execute_eod_day_close(
             notes=combined_notes
         )
         if success:
-            return {"success": True, "message": f"Successfully executed Day Close for {payload.date}! Operational date advanced to next working day."}
+            today_wat = BusinessDateService.get_nigeria_today()
+            if target_date < today_wat:
+                msg = (
+                    f"Successfully executed Catch-Up Day Close for {payload.date}! "
+                    f"Balances carried forward to active operations ({today_wat.isoformat()})."
+                )
+            else:
+                msg = f"Successfully executed Day Close for {payload.date}! Operational date advanced to next working day."
+            return {"success": True, "message": msg}
         else:
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to execute EOD day close.")
     except Exception as ex:

@@ -1808,17 +1808,18 @@ class CoAppScaffold extends ConsumerWidget {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
       decoration: BoxDecoration(
-        color: isAm
-            ? const Color(0xFF0F766E)
-            : (isBm
-                ? const Color(0xFF1E3A8A)
-                : (tokens.isDark ? tokens.brandPrimaryDark : tokens.brandPrimary)),
+        gradient: LinearGradient(
+          colors: tokens.heroGradientColors,
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
         borderRadius: BorderRadius.circular(8),
-        boxShadow: const [
+        border: Border.all(color: tokens.heroBorderColor),
+        boxShadow: [
           BoxShadow(
-            color: Colors.black12,
-            blurRadius: 4,
-            offset: Offset(0, 1),
+            color: tokens.heroShadowColor,
+            blurRadius: 6,
+            offset: const Offset(0, 2),
           ),
         ],
       ),
@@ -1848,9 +1849,7 @@ class CoAppScaffold extends ConsumerWidget {
                               ? '$branchName Branch Command'
                               : _formatBranchLocation(branchName))),
                   style: TextStyle(
-                    color: roleBadge == 'Admin'
-                        ? const Color(0xFFDDD6FE)
-                        : (isAm ? const Color(0xFF99F6E4) : (isBm ? const Color(0xFF93C5FD) : const Color(0xFF8CC63F))),
+                    color: tokens.heroAccent,
                     fontWeight: FontWeight.w600,
                   ),
                 ),

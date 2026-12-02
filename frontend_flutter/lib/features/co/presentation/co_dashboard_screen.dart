@@ -426,6 +426,7 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
         // LEVEL 3: Hero Vault Cash Card (Account 1000 & Target Progress)
         // ---------------------------------------------------------------------
         _buildHeroVaultCard(
+          context: context,
           cp: cp,
           repS: repS,
           mPort: mPort,
@@ -1715,11 +1716,13 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
 
   /// Hero Vault Cash Card (Account 1000 & Collections Target)
   Widget _buildHeroVaultCard({
+    required BuildContext context,
     required Map<String, dynamic> cp,
     required Map<String, dynamic> repS,
     required List<Map<String, dynamic>> mPort,
     required bool isMobile,
   }) {
+    final tokens = IcareSurfaceTokens.of(context);
     final closingBalance = (cp['closing_balance'] as num?)?.toDouble() ?? 0.0;
     final totalCollected = (repS['total_collected_today'] as num?)?.toDouble() ?? 0.0;
 
@@ -1741,21 +1744,18 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [
-            Color(0xFF022C22),
-            Color(0xFF064E3B),
-            Color(0xFF065F46),
-          ],
+        gradient: LinearGradient(
+          colors: tokens.heroGradientColors,
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: const [
+        borderRadius: BorderRadius.circular(isMobile ? 16 : 20),
+        border: Border.all(color: tokens.heroBorderColor),
+        boxShadow: [
           BoxShadow(
-            color: Color(0x33064E3B),
-            blurRadius: 20,
-            offset: Offset(0, 8),
+            color: tokens.heroShadowColor,
+            blurRadius: isMobile ? 12 : 18,
+            offset: Offset(0, isMobile ? 4 : 7),
           ),
         ],
       ),
@@ -1763,35 +1763,37 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
         children: [
           // Subtle ambient decorative circle
           Positioned(
-            right: -24,
-            bottom: -24,
+            right: isMobile ? -18 : -24,
+            bottom: isMobile ? -18 : -24,
             child: Container(
-              width: 140,
-              height: 140,
-              decoration: const BoxDecoration(
+              width: isMobile ? 84 : 130,
+              height: isMobile ? 84 : 130,
+              decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: Color(0x0AFFFFFF),
+                color: Colors.white.withValues(alpha: 0.04),
               ),
             ),
           ),
           Positioned(
-            left: -20,
-            top: -20,
+            left: isMobile ? -14 : -20,
+            top: isMobile ? -14 : -20,
             child: Container(
-              width: 100,
-              height: 100,
-              decoration: const BoxDecoration(
+              width: isMobile ? 58 : 94,
+              height: isMobile ? 58 : 94,
+              decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: Color(0x0F8CC63F),
+                color: tokens.heroAccent.withValues(alpha: 0.09),
               ),
             ),
           ),
           Padding(
-            padding: EdgeInsets.all(isMobile ? 18 : 24),
+            padding: isMobile
+                ? const EdgeInsets.symmetric(horizontal: 14, vertical: 10)
+                : const EdgeInsets.all(20),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Header tag: Account 1000 + Live Ledger
+                // Header tag: Vault Cash + Live Ledger
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -1800,24 +1802,24 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Container(
-                            width: 8,
-                            height: 8,
-                            decoration: const BoxDecoration(
+                            width: isMobile ? 6.5 : 8,
+                            height: isMobile ? 6.5 : 8,
+                            decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              color: Color(0xFF8CC63F),
+                              color: tokens.heroAccent,
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          const Flexible(
+                          const SizedBox(width: 6),
+                          Flexible(
                             child: Text(
                               'PRIMARY VAULT CASH',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 11,
+                                fontSize: isMobile ? 10 : 11,
                                 fontWeight: FontWeight.w700,
-                                color: Color(0xFFA7F3D0),
-                                letterSpacing: 0.8,
+                                color: tokens.heroLabelMuted,
+                                letterSpacing: 0.65,
                               ),
                             ),
                           ),
@@ -1826,44 +1828,47 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
                     ),
                     const SizedBox(width: 8),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
-                      decoration: BoxDecoration(
-                        color: const Color(0x1FFFFFFF),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0x26FFFFFF)),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: isMobile ? 8 : 9,
+                        vertical: isMobile ? 2 : 3.5,
                       ),
-                      child: const Text(
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+                      ),
+                      child: Text(
                         'Live Ledger',
                         style: TextStyle(
-                          fontSize: 10.5,
+                          fontSize: isMobile ? 9.5 : 10.5,
                           fontWeight: FontWeight.w700,
-                          color: Color(0xFFD1FAE5),
+                          color: Colors.white.withValues(alpha: 0.92),
                         ),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 16),
+                SizedBox(height: isMobile ? 6 : 14),
 
                 // Hero Value
-                const Text(
+                Text(
                   'Physical Cash in Custody',
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: isMobile ? 10.5 : 12,
                     fontWeight: FontWeight.w500,
-                    color: Color(0xFF6EE7B7),
+                    color: tokens.heroLabelMuted,
                   ),
                 ),
-                const SizedBox(height: 4),
+                SizedBox(height: isMobile ? 1 : 4),
                 RichText(
                   text: TextSpan(
                     children: [
-                      const TextSpan(
+                      TextSpan(
                         text: '₦ ',
                         style: TextStyle(
-                          fontSize: 22,
+                          fontSize: isMobile ? 16 : 22,
                           fontWeight: FontWeight.w800,
-                          color: Color(0xFF8CC63F),
+                          color: tokens.heroAccent,
                         ),
                       ),
                       TextSpan(
@@ -1871,7 +1876,7 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
                             .replaceAll('₦', '')
                             .trim(),
                         style: TextStyle(
-                          fontSize: isMobile ? 30 : 36,
+                          fontSize: isMobile ? 22 : 34,
                           fontWeight: FontWeight.w900,
                           color: Colors.white,
                           letterSpacing: -0.5,
@@ -1881,103 +1886,116 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
                     ],
                   ),
                 ),
-                const SizedBox(height: 18),
+                SizedBox(height: isMobile ? 8 : 16),
 
                 // Circular Target Progress Card
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.all(12),
+                  padding: isMobile
+                      ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
+                      : const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: const Color(0x38000000),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: const Color(0x1FFFFFFF)),
+                    color: Colors.black.withValues(alpha: tokens.isDark ? 0.28 : 0.20),
+                    borderRadius: BorderRadius.circular(isMobile ? 10 : 14),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
                   ),
                   child: Row(
                     children: [
                       // Circular Progress
                       SizedBox(
-                        width: 44,
-                        height: 44,
+                        width: isMobile ? 28 : 42,
+                        height: isMobile ? 28 : 42,
                         child: Stack(
                           alignment: Alignment.center,
                           children: [
                             CircularProgressIndicator(
                               value: progress,
-                              strokeWidth: 4,
-                              backgroundColor: const Color(0x26FFFFFF),
-                              valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF8CC63F)),
+                              strokeWidth: isMobile ? 2.5 : 4,
+                              backgroundColor: Colors.white.withValues(alpha: 0.15),
+                              valueColor: AlwaysStoppedAnimation<Color>(tokens.heroAccent),
                             ),
                             Text(
                               '${(progress * 100).toInt()}%',
-                              style: const TextStyle(
-                                fontSize: 10.5,
+                              style: TextStyle(
+                                fontSize: isMobile ? 8.5 : 10.5,
                                 fontWeight: FontWeight.w800,
-                                color: Color(0xFF8CC63F),
+                                color: tokens.heroAccent,
                               ),
                             ),
                           ],
                         ),
                       ),
-                      const SizedBox(width: 12),
+                      SizedBox(width: isMobile ? 8 : 12),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Text(
+                            Text(
                               'Daily Collections Target',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 11,
+                                fontSize: isMobile ? 10 : 11,
                                 fontWeight: FontWeight.w500,
-                                color: Color(0xFFA7F3D0),
+                                color: tokens.heroLabelMuted,
                               ),
                             ),
-                            const SizedBox(height: 2),
-                            RichText(
-                              text: TextSpan(
-                                children: [
-                                  TextSpan(
-                                    text: CurrencyFormatter.formatNaira(totalCollected),
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w800,
-                                      color: Colors.white,
+                            const SizedBox(height: 1),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: RichText(
+                                text: TextSpan(
+                                  children: [
+                                    TextSpan(
+                                      text: CurrencyFormatter.formatNaira(totalCollected),
+                                      style: TextStyle(
+                                        fontSize: isMobile ? 11.5 : 13,
+                                        fontWeight: FontWeight.w800,
+                                        color: Colors.white,
+                                      ),
                                     ),
-                                  ),
-                                  TextSpan(
-                                    text: ' / ${CurrencyFormatter.formatNaira(totalExpected)}',
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w500,
-                                      color: Color(0xFF6EE7B7),
+                                    TextSpan(
+                                      text: ' / ${CurrencyFormatter.formatNaira(totalExpected)}',
+                                      style: TextStyle(
+                                        fontSize: isMobile ? 10.5 : 12,
+                                        fontWeight: FontWeight.w500,
+                                        color: tokens.heroLabelMuted,
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           ],
                         ),
                       ),
+                      const SizedBox(width: 8),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isMobile ? 7 : 10,
+                          vertical: isMobile ? 3 : 5,
+                        ),
                         decoration: BoxDecoration(
                           color: progress >= 1.0 && totalExpected > 0
-                              ? const Color(0x338CC63F)
-                              : const Color(0x1FFFFFFF),
+                              ? tokens.heroAccent.withValues(alpha: 0.22)
+                              : Colors.white.withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(10),
                           border: Border.all(
                             color: progress >= 1.0 && totalExpected > 0
-                                ? const Color(0x668CC63F)
-                                : const Color(0x26FFFFFF),
+                                ? tokens.heroAccent.withValues(alpha: 0.45)
+                                : Colors.white.withValues(alpha: 0.18),
                           ),
                         ),
                         child: Text(
                           progress >= 1.0 && totalExpected > 0
                               ? 'Target Met'
                               : '${CurrencyFormatter.formatNaira(remaining)} Left',
-                          style: const TextStyle(
-                            fontSize: 11,
+                          style: TextStyle(
+                            fontSize: isMobile ? 10 : 11,
                             fontWeight: FontWeight.w700,
-                            color: Color(0xFF8CC63F),
+                            color: tokens.heroAccent,
                           ),
                         ),
                       ),

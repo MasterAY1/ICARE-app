@@ -506,3 +506,91 @@ def test_co_dashboard_repayment_selects_reject_invalid_schema_columns_and_return
     assert len(mp) == 1
     assert mp[0]["Collected"] == 2000.0
     assert mp[0]["Compliance %"] == 100.0
+
+
+def test_business_date_auto_advances_to_today_wat_when_prior_day_unclosed():
+    BusinessDateService.invalidate_operational_cache()
+    mock_uow = MagicMock()
+
+    def table_side_effect(name):
+        if name == "branches":
+            return _ChainMock([{"branch_id": BRANCH_UUID, "cashbook_defaults": {"business_date": "2026-11-27"}}])
+        return _ChainMock([])
+
+    mock_uow.client.table.side_effect = table_side_effect
+
+    with patch("services.business_date_service.BusinessDateService.get_nigeria_today", return_value=date(2026, 12, 2)):
+        resolved = BusinessDateService.get_business_date(mock_uow, BRANCH_UUID)
+        assert resolved == date(2026, 12, 2)
+
+
+def test_get_unclosed_previous_dates_filters_closed_weekends_zero_and_area_locked():
+    mock_uow = MagicMock()
+    master_rows = [
+        {
+            "date": "2026-11-26",
+            "status": "Open",
+            "opening_balance": 0.0,
+            "total_inflows": 4000.0,
+            "total_outflows": 0.0,
+            "closing_balance": 4000.0,
+        },
+        {
+            "date": "2026-11-27",
+            "status": "Open",
+            "opening_balance": 0.0,
+            "total_inflows": 9000.0,
+            "total_outflows": 0.0,
+            "closing_balance": 9000.0,
+        },
+        {
+            "date": "2026-11-29",
+            "status": "Open",
+            "opening_balance": 0.0,
+            "total_inflows": 7000.0,
+            "total_outflows": 0.0,
+            "closing_balance": 7000.0,
+        },
+        {
+            "date": "2026-11-30",
+            "status": "Closed",
+            "opening_balance": 0.0,
+            "total_inflows": 5000.0,
+            "total_outflows": 0.0,
+            "closing_balance": 5000.0,
+        },
+        {
+            "date": "2026-12-01",
+            "status": "Open",
+            "opening_balance": 0.0,
+            "total_inflows": 0.0,
+            "total_outflows": 0.0,
+            "closing_balance": 0.0,
+        },
+    ]
+
+    def table_side_effect(name):
+        if name == "master_cashbook":
+            return _ChainMock(master_rows)
+        if name == "area_eod_confirmations":
+            return _ChainMock([{"closure_date": "2026-11-26", "status": "AREA_LOCKED"}])
+        return _ChainMock([])
+
+    mock_uow.client.table.side_effect = table_side_effect
+
+    with patch("services.business_date_service.BusinessDateService.get_nigeria_today", return_value=date(2026, 12, 2)), \
+         patch(
+             "services.business_date_service.BusinessDateService.is_working_day",
+             side_effect=lambda d, custom_closures=None: (d.weekday() < 5, "Working Day" if d.weekday() < 5 else "Weekend"),
+         ):
+        unclosed = BusinessDateService.get_unclosed_previous_dates(mock_uow, BRANCH_UUID)
+
+    assert unclosed == [
+        {
+            "date": "2026-11-27",
+            "closing_balance": 9000.0,
+            "total_inflows": 9000.0,
+            "total_outflows": 0.0,
+            "status": "Open",
+        }
+    ]

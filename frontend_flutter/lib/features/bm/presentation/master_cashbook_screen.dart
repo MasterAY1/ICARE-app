@@ -22,6 +22,9 @@ import 'widgets/bm_analytics_charts.dart';
 /// Target branch filter passed from external navigation (AM Dashboard, Handover modal, etc.)
 final masterCashbookTargetBranchProvider = StateProvider<String?>((ref) => null);
 
+/// Target operational date passed from external navigation (e.g., BM Dashboard Prior-Day Close alert)
+final masterCashbookTargetDateProvider = StateProvider<DateTime?>((ref) => null);
+
 /// Riverpod family providers using composite keys to eliminate infinite refetches
 final masterDailyCashbookProvider = FutureProvider.family<MasterCashbookDailyData, String>((ref, key) async {
   final parts = key.split('||');
@@ -146,9 +149,16 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
       _selectedBranchTab2 = targetBranch;
       _selectedBranchTab3 = targetBranch;
     }
+    final targetDate = ref.read(masterCashbookTargetDateProvider);
+    if (targetDate != null) {
+      _selectedDateTab1 = targetDate;
+      _selectedDateTab2 = targetDate;
+      _lastLoadedTab1Key = null;
+    }
     Future.microtask(() {
       if (mounted) {
         ref.read(masterCashbookTargetBranchProvider.notifier).state = null;
+        ref.read(masterCashbookTargetDateProvider.notifier).state = null;
       }
     });
     _tabController = TabController(length: 3, vsync: this);
@@ -550,6 +560,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
       ref.invalidate(coAggregationProvider);
       ref.invalidate(masterDailyCashbookProvider);
       ref.invalidate(monthlyLedgerProvider);
+      ref.read(globalRefreshSignalProvider.notifier).state++;
     } catch (e) {
       _showBanner(
         'EOD Day Close failed: ${AppErrorDetails.from(e).message}',
@@ -580,6 +591,20 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
         _changeActiveBranch(next);
         Future.microtask(() {
           if (mounted) ref.read(masterCashbookTargetBranchProvider.notifier).state = null;
+        });
+      }
+    });
+
+    // Reactive listener for target operational date when already mounted
+    ref.listen<DateTime?>(masterCashbookTargetDateProvider, (prev, next) {
+      if (next != null) {
+        setState(() {
+          _selectedDateTab1 = next;
+          _selectedDateTab2 = next;
+          _lastLoadedTab1Key = null;
+        });
+        Future.microtask(() {
+          if (mounted) ref.read(masterCashbookTargetDateProvider.notifier).state = null;
         });
       }
     });
@@ -880,6 +905,10 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
           children: [
             _buildTab1ControlBar(data, isMobile),
             const SizedBox(height: 16),
+            if (data.unclosedPreviousDates.isNotEmpty) ...[
+              _buildUnclosedPriorDaysBanner(data, isMobile, isAm),
+              const SizedBox(height: 16),
+            ],
             if (isAm) ...[
               // Area Manager Supervisory Read-Only View: Purely Audit & Inspection
               if (data.tally != null) ...[
@@ -925,6 +954,155 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
           ],
         );
       },
+    );
+  }
+
+  Widget _buildUnclosedPriorDaysBanner(
+    MasterCashbookDailyData data,
+    bool isMobile,
+    bool isAm,
+  ) {
+    final tokens = IcareSurfaceTokens.of(context);
+    final count = data.unclosedPreviousDates.length;
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.all(isMobile ? 12 : 16),
+      decoration: BoxDecoration(
+        color: tokens.warningBg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: tokens.warningBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.history_toggle_off_rounded, color: tokens.warningDot, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Pending Prior-Day Close ($count ${count == 1 ? 'Day' : 'Days'})',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: tokens.warningText,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      isAm
+                          ? 'The following prior working days have open branch cashbooks pending Branch Manager close.'
+                          : 'Previous working days remain open. Review entries and execute Catch-Up Day Close to finalize carry-forward balances.',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: tokens.warningText,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: data.unclosedPreviousDates.map((item) {
+              final parsed = DateTime.tryParse(item.date);
+              final dateLabel = parsed != null ? DateFormat('EEE, dd MMM yyyy').format(parsed) : item.date;
+              final isViewingThisDate = data.date == item.date;
+              return Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: tokens.surface,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: tokens.warningBorder),
+                ),
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          dateLabel,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: tokens.textPrimary,
+                          ),
+                        ),
+                        Text(
+                          'Closing Cash: ${_formatCurrency(item.closingBalance)}',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (!isViewingThisDate)
+                      OutlinedButton.icon(
+                        onPressed: parsed == null
+                            ? null
+                            : () {
+                                setState(() {
+                                  _selectedDateTab1 = parsed;
+                                  _selectedDateTab2 = parsed;
+                                  _lastLoadedTab1Key = null;
+                                });
+                              },
+                        icon: Icon(Icons.calendar_today_outlined, size: 14, color: tokens.brandPrimaryDark),
+                        label: Text(
+                          'Review Date',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: tokens.brandPrimaryDark,
+                          ),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          side: BorderSide(color: tokens.brandPrimaryDark),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          minimumSize: const Size(0, 32),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                      )
+                    else if (!isAm && data.isOpen)
+                      ElevatedButton.icon(
+                        onPressed: _isExecutingEod ? null : () => _confirmAndExecuteEod(data.date, data.closingBalance),
+                        icon: _isExecutingEod
+                            ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                            : const Icon(Icons.shield_outlined, size: 14, color: Colors.white),
+                        label: const Text(
+                          'Execute Catch-Up Day Close',
+                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Colors.white),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: tokens.brandPrimaryDark,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          minimumSize: const Size(0, 32),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
     );
   }
 

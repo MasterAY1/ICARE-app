@@ -222,12 +222,39 @@ class PendingCorrectionApprovalModel {
   }
 }
 
+class UnclosedPreviousDateModel {
+  final String date;
+  final double closingBalance;
+  final double totalInflows;
+  final double totalOutflows;
+  final String status;
+
+  const UnclosedPreviousDateModel({
+    required this.date,
+    this.closingBalance = 0.0,
+    this.totalInflows = 0.0,
+    this.totalOutflows = 0.0,
+    this.status = 'Open',
+  });
+
+  factory UnclosedPreviousDateModel.fromJson(Map<String, dynamic> json) {
+    return UnclosedPreviousDateModel(
+      date: json['date']?.toString() ?? '',
+      closingBalance: (json['closing_balance'] as num?)?.toDouble() ?? 0.0,
+      totalInflows: (json['total_inflows'] as num?)?.toDouble() ?? 0.0,
+      totalOutflows: (json['total_outflows'] as num?)?.toDouble() ?? 0.0,
+      status: json['status']?.toString() ?? 'Open',
+    );
+  }
+}
+
 class BmDashboardDataModel {
   final String branchName;
   final String businessDate;
   final String meetingDay;
   final bool isClosed;
   final String closureReason;
+  final List<UnclosedPreviousDateModel> unclosedPreviousDates;
   final BranchSummaryModel branchSummary;
   final BranchCashPositionModel branchCashPosition;
   final List<OfficerCollectionStatusModel> officerCollectionStatus;
@@ -241,6 +268,7 @@ class BmDashboardDataModel {
     required this.meetingDay,
     required this.isClosed,
     required this.closureReason,
+    this.unclosedPreviousDates = const [],
     required this.branchSummary,
     required this.branchCashPosition,
     required this.officerCollectionStatus,
@@ -256,6 +284,9 @@ class BmDashboardDataModel {
       meetingDay: json['meeting_day']?.toString() ?? '',
       isClosed: json['is_closed'] == true,
       closureReason: json['closure_reason']?.toString() ?? '',
+      unclosedPreviousDates: (json['unclosed_previous_dates'] as List<dynamic>? ?? [])
+          .map((e) => UnclosedPreviousDateModel.fromJson(e as Map<String, dynamic>))
+          .toList(),
       branchSummary: BranchSummaryModel.fromJson(json['branch_summary'] as Map<String, dynamic>? ?? {}),
       branchCashPosition: BranchCashPositionModel.fromJson(json['branch_cash_position'] as Map<String, dynamic>? ?? {}),
       officerCollectionStatus: (json['officer_collection_status'] as List<dynamic>? ?? [])
