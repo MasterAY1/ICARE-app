@@ -933,7 +933,9 @@ def save_repayments(
                     all_resolved_cids.append(str(resolved))
             if all_resolved_cids:
                 try:
-                    res_l = uow.client.table("loans").select("loan_id, client_id, product_category, active_credit, total_due, loan_amount, loan_repay, branch_id, officer_id, status, extra_fields").in_("client_id", list(set(all_resolved_cids))).eq("status", "Active").execute()
+                    res_l = uow.client.table("loans").select(
+                        "loan_id, client_id, product_category, active_credit, total_due, loan_amount, loan_repay, branch_id, officer_id, status, start_date, extra_fields, loan_products(name, repayment_cycle, installments)"
+                    ).in_("client_id", list(set(all_resolved_cids))).eq("status", "Active").execute()
                     for row in (res_l.data or []):
                         is_asset_l = bool(row.get('product_category') == 'Asset' or 'asset' in str(row.get('product_category') or '').lower() or (row.get('extra_fields') or {}).get('is_asset'))
                         cat_key = "Asset" if is_asset_l else "Finance"

@@ -7,8 +7,11 @@ Enforces 100% financial metric reconciliation with DashboardService and AuditRep
 from typing import Dict, Any, List, Optional
 from datetime import date, datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor
+import logging
 import re
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 from interfaces.unit_of_work import UnitOfWork
 from services.rbac_scope_service import RBACScope, RBACScopeService
@@ -76,20 +79,27 @@ class PortfolioService:
         """
         Calculates hierarchical portfolio intelligence for CO, BM, AM, Admin, and Director views.
         """
+        scope_branch_id = None
+        if selected_branch and selected_branch != "All":
+            try:
+                scope_branch_id = uow.loans._resolve_branch_id(selected_branch) or selected_branch
+            except Exception:
+                scope_branch_id = selected_branch
+        elif scope.branch_id:
+            scope_branch_id = scope.branch_id
+
+        branch_biz_date = date.today()
+        if scope_branch_id:
+            try:
+                branch_biz_date = BusinessDateService.get_business_date(uow, scope_branch_id)
+            except Exception:
+                branch_biz_date = date.today()
+
         if not start_date or not end_date:
-            default_b_scope = None
-            if selected_branch and selected_branch != "All":
-                try:
-                    default_b_scope = uow.loans._resolve_branch_id(selected_branch) or selected_branch
-                except Exception:
-                    default_b_scope = selected_branch
-            elif scope.branch_id:
-                default_b_scope = scope.branch_id
-            default_d = BusinessDateService.get_business_date(uow, default_b_scope) if default_b_scope else date.today()
             if not start_date:
-                start_date = default_d
+                start_date = branch_biz_date
             if not end_date:
-                end_date = default_d
+                end_date = branch_biz_date
 
 
         # 1. Concurrently Fetch Loans, Clients & Groups based on scope
@@ -915,17 +925,20 @@ class PortfolioService:
                     completed_loans_today_by_client.setdefault(cid_str, []).append(l)
 
         # Pre-fetch loan schedules in chunked batches with full pagination so large portfolios do not truncate
+        overdue_cutoff = min(end_date, branch_biz_date)
+        overdue_cutoff_str = overdue_cutoff.isoformat()
         all_loan_ids = [str(l.get("loan_id")) for l in loans_raw if l.get("loan_id")]
         sched_paid_map = {}
         sched_has_map = set()
         sched_overdue_amt_map = {}
+        sched_overdue_count_map = {}
         if all_loan_ids:
             try:
                 for idx in range(0, len(all_loan_ids), 50):
                     chunk = all_loan_ids[idx:idx + 50]
                     sched_q = (
                         uow.client.table("loan_schedule")
-                        .select("loan_id, due_date, total_due, expected_amount, paid_amount, status")
+                        .select("loan_id, due_date, total_due, paid_amount, status")
                         .in_("loan_id", chunk)
                     )
                     for s_row in fetch_all_paginated(sched_q):
@@ -934,12 +947,13 @@ class PortfolioService:
                         sched_has_map.add(lid)
                         sched_paid_map[lid] = sched_paid_map.get(lid, 0.0) + p_amt
                         due_dt_str = str(s_row.get("due_date") or "")[:10]
-                        if due_dt_str and due_dt_str < end_date_str:
-                            d_amt = float(s_row.get("total_due") or s_row.get("expected_amount") or 0.0)
+                        if due_dt_str and due_dt_str < overdue_cutoff_str:
+                            d_amt = float(s_row.get("total_due") or 0.0)
                             if d_amt > p_amt:
                                 sched_overdue_amt_map[lid] = sched_overdue_amt_map.get(lid, 0.0) + (d_amt - p_amt)
-            except Exception:
-                pass
+                                sched_overdue_count_map[lid] = sched_overdue_count_map.get(lid, 0) + 1
+            except Exception as ex_sched:
+                logger.warning("Failed pre-fetching loan_schedule overdue arrears: %s", ex_sched)
 
         for c in clients_raw:
             cid = c.get("client_id") or c.get("id")
@@ -977,6 +991,7 @@ class PortfolioService:
                     "Total Paid": 0.0,
                     "Period Excess Paid": 0.0,
                     "Overdue Amount": 0.0,
+                    "Missed Meetings": 0,
                     "Status": c_lifecycle_status,
                     "Lifecycle Status": c_lifecycle_status
                 })
@@ -1028,7 +1043,7 @@ class PortfolioService:
                     if exp_end:
                         try:
                             exp_date = date.fromisoformat(str(exp_end)[:10])
-                            if exp_date < end_date and outstanding_bal > 0:
+                            if exp_date < overdue_cutoff and outstanding_bal > 0:
                                 is_maturity_past_due = True
                         except Exception:
                             pass
@@ -1116,12 +1131,17 @@ class PortfolioService:
                         "Total Paid": tot_paid_lifetime,
                         "Period Excess Paid": client_excess,
                         "Overdue Amount": round(loan_overdue_amt, 2),
+                        "Missed Meetings": int(
+                            sched_overdue_count_map.get(loan_id, 0)
+                            if (not is_comp_loan and loan_id and loan_id in sched_has_map)
+                            else 0
+                        ),
                         "Status": status_str,
                         "Lifecycle Status": c_lifecycle_status
                     })
 
         client_rows.sort(key=lambda r: str(r.get("Client Code") or ""))
-        detailed_client_df = pd.DataFrame(client_rows) if client_rows else pd.DataFrame(columns=["Client ID", "Client Code", "Client Name", "Group", "Loan Product", "Loan Category", "Loan ID", "Savings Balance", "Principal Loan", "Active Loan", "Outstanding Balance", "Fixed Repayment", "Total Paid", "Period Excess Paid", "Overdue Amount", "Status", "Lifecycle Status"])
+        detailed_client_df = pd.DataFrame(client_rows) if client_rows else pd.DataFrame(columns=["Client ID", "Client Code", "Client Name", "Group", "Loan Product", "Loan Category", "Loan ID", "Savings Balance", "Principal Loan", "Active Loan", "Outstanding Balance", "Fixed Repayment", "Total Paid", "Period Excess Paid", "Overdue Amount", "Missed Meetings", "Status", "Lifecycle Status"])
         raw_client_codes = sorted(list(set([r["Client Code"] for r in client_rows if r.get("Client Code") and str(r.get("Client Code")).strip() not in ["", "N/A", "None"]]))) if client_rows else []
         
         # 1. Build Group Summary DataFrame

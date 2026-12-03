@@ -43,10 +43,10 @@ class CoPortfolioAnalyticsSection extends StatelessWidget {
       (label: 'On Loan', count: (summary['active_clients'] as num?)?.toInt() ?? 0, color: tokens.brandPrimary),
       (label: 'Completed', count: (summary['completed_clients'] as num?)?.toInt() ?? 0, color: tokens.successDot),
       (label: 'Registered', count: (summary['registered_clients'] as num?)?.toInt() ?? 0, color: tokens.infoDot),
-      (label: 'Pending', count: (summary['pending_loan_clients'] as num?)?.toInt() ?? 0, color: tokens.warningDot),
-      (label: 'Savings Only', count: (summary['savings_only_clients'] as num?)?.toInt() ?? 0, color: const Color(0xFF6366F1)),
-      (label: 'Dormant', count: (summary['dormant_clients'] as num?)?.toInt() ?? 0, color: tokens.neutralDot),
       (label: 'Defaulters', count: (summary['defaulters'] as num?)?.toInt() ?? 0, color: tokens.dangerDot),
+      (label: 'Savings Only', count: (summary['savings_only_clients'] as num?)?.toInt() ?? 0, color: const Color(0xFF6366F1)),
+      (label: 'Suspended', count: (summary['suspended_clients'] as num?)?.toInt() ?? 0, color: const Color(0xFFEA580C)),
+      (label: 'Closed', count: (summary['closed_clients'] as num?)?.toInt() ?? 0, color: const Color(0xFF94A3B8)),
     ];
 
     final activeLifecycle = lifecycle.where((l) => l.count > 0).toList();

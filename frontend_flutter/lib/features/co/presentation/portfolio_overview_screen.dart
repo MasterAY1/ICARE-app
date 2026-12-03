@@ -1046,7 +1046,13 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                 const SizedBox(height: 12),
                 Text('Client & Group Portfolio Details', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: tokens.textPrimary)),
                 const SizedBox(height: 12),
-                _buildClientAndGroupDetails(clientTable, groupTable, summary, categorySummary),
+                _buildClientAndGroupDetails(
+                  clientTable,
+                  groupTable,
+                  summary,
+                  categorySummary,
+                  overdueRecoveryTable: overdueRecoveryTable,
+                ),
               ],
             );
           },
@@ -1104,7 +1110,13 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
     Widget tabContent;
     switch (_mobilePortfolioTab) {
       case 0:
-        tabContent = _buildClientAndGroupDetails(clientTable, groupTable, summary, categorySummary);
+        tabContent = _buildClientAndGroupDetails(
+          clientTable,
+          groupTable,
+          summary,
+          categorySummary,
+          overdueRecoveryTable: overdueRecoveryTable,
+        );
         break;
       case 1:
         tabContent = Column(
@@ -1508,208 +1520,64 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
     );
   }
 
-  // Lifecycle (8 metrics)
-
+  // Lifecycle (4 core + active manual administrative statuses)
   Widget _buildLifecycleMetricsRow(Map<String, dynamic> s) {
+    final savingsOnlyCount = (s['savings_only_clients'] as num?)?.toInt() ?? 0;
+    final suspendedCount = (s['suspended_clients'] as num?)?.toInt() ?? 0;
+    final closedCount = (s['closed_clients'] as num?)?.toInt() ?? 0;
 
-    final c1 = _buildSmallMetricCard('Registered', '${s['registered_clients'] ?? 0} Clients', const Color(0xFF0284C7));
+    final cards = <Widget>[
+      _buildSmallMetricCard('Registered', '${s['registered_clients'] ?? 0} Clients', const Color(0xFF0284C7)),
+      _buildSmallMetricCard('On Loan', '${s['active_clients'] ?? 0} Clients', const Color(0xFF059669)),
+      _buildSmallMetricCard('Completed', '${s['completed_clients'] ?? 0} Clients', const Color(0xFF10B981)),
+      _buildSmallMetricCard('Defaulters', '${s['defaulters'] ?? 0} Clients', const Color(0xFFB91C1C)),
+      if (savingsOnlyCount > 0)
+        _buildSmallMetricCard('Savings Only', '$savingsOnlyCount Clients', const Color(0xFF6366F1)),
+      if (suspendedCount > 0)
+        _buildSmallMetricCard('Suspended', '$suspendedCount Clients', const Color(0xFFEA580C)),
+      if (closedCount > 0)
+        _buildSmallMetricCard('Closed', '$closedCount Clients', const Color(0xFF94A3B8)),
+    ];
 
-    final c2 = _buildSmallMetricCard('On Loan', '${s['active_clients'] ?? 0} Clients', const Color(0xFF059669));
+    Widget buildGridRow(List<Widget> rowCards, int cols) {
+      final children = <Widget>[];
+      for (var i = 0; i < cols; i++) {
+        if (i > 0) children.add(const SizedBox(width: 8));
+        if (i < rowCards.length) {
+          children.add(Expanded(child: rowCards[i]));
+        } else {
+          children.add(const Spacer());
+        }
+      }
+      return IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        ),
+      );
+    }
 
-    final c3 = _buildSmallMetricCard('Completed', '${s['completed_clients'] ?? 0} Clients', const Color(0xFF10B981));
-
-    final c4 = _buildSmallMetricCard('Pending Loans', '${s['pending_loan_clients'] ?? 0} Clients', const Color(0xFFF59E0B));
-
-    final c5 = _buildSmallMetricCard('Savings Only', '${s['savings_only_clients'] ?? 0} Clients', const Color(0xFF6366F1));
-
-    final c6 = _buildSmallMetricCard('Dormant', '${s['dormant_clients'] ?? 0} Clients', const Color(0xFF64748B));
-
-    final c7 = _buildSmallMetricCard('Suspended', '${s['suspended_clients'] ?? 0} Clients', const Color(0xFFEA580C));
-
-    final c8 = _buildSmallMetricCard('Closed', '${s['closed_clients'] ?? 0} Clients', const Color(0xFF94A3B8));
-
-    final c9 = _buildSmallMetricCard('Defaulters', '${s['defaulters'] ?? 0} Clients', const Color(0xFFB91C1C));
+    Widget buildChunkedRows(int cols) {
+      final rows = <Widget>[];
+      for (var start = 0; start < cards.length; start += cols) {
+        final end = (start + cols < cards.length) ? start + cols : cards.length;
+        if (rows.isNotEmpty) rows.add(const SizedBox(height: 8));
+        rows.add(buildGridRow(cards.sublist(start, end), cols));
+      }
+      return Column(children: rows);
+    }
 
     return LayoutBuilder(
-
       builder: (context, constraints) {
-
-        if (constraints.maxWidth >= 1150) {
-
-          return IntrinsicHeight(
-
-            child: Row(
-
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-
-              children: [
-
-                Expanded(child: c1), const SizedBox(width: 8),
-
-                Expanded(child: c2), const SizedBox(width: 8),
-
-                Expanded(child: c3), const SizedBox(width: 8),
-
-                Expanded(child: c4), const SizedBox(width: 8),
-
-                Expanded(child: c5), const SizedBox(width: 8),
-
-                Expanded(child: c6), const SizedBox(width: 8),
-
-                Expanded(child: c7), const SizedBox(width: 8),
-
-                Expanded(child: c8), const SizedBox(width: 8),
-
-                Expanded(child: c9),
-
-              ],
-
-            ),
-
-          );
-
+        if (constraints.maxWidth >= 900) {
+          return buildGridRow(cards, cards.length);
         } else if (constraints.maxWidth >= 600) {
-
-          return Column(
-
-            children: [
-
-              IntrinsicHeight(
-
-                child: Row(
-
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-
-                  children: [
-
-                    Expanded(child: c1), const SizedBox(width: 8),
-
-                    Expanded(child: c2), const SizedBox(width: 8),
-
-                    Expanded(child: c3), const SizedBox(width: 8),
-
-                    Expanded(child: c4), const SizedBox(width: 8),
-
-                    Expanded(child: c5),
-
-                  ],
-
-                ),
-
-              ),
-
-              const SizedBox(height: 8),
-
-              IntrinsicHeight(
-
-                child: Row(
-
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-
-                  children: [
-
-                    Expanded(child: c6), const SizedBox(width: 8),
-
-                    Expanded(child: c7), const SizedBox(width: 8),
-
-                    Expanded(child: c8), const SizedBox(width: 8),
-
-                    Expanded(child: c9),
-
-                  ],
-
-                ),
-
-              ),
-
-            ],
-
-          );
-
+          return buildChunkedRows(4);
         } else {
-
-          return Column(
-
-            children: [
-
-              IntrinsicHeight(
-
-                child: Row(
-
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-
-                  children: [Expanded(child: c1), const SizedBox(width: 8), Expanded(child: c2)],
-
-                ),
-
-              ),
-
-              const SizedBox(height: 8),
-
-              IntrinsicHeight(
-
-                child: Row(
-
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-
-                  children: [Expanded(child: c3), const SizedBox(width: 8), Expanded(child: c4)],
-
-                ),
-
-              ),
-
-              const SizedBox(height: 8),
-
-              IntrinsicHeight(
-
-                child: Row(
-
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-
-                  children: [Expanded(child: c5), const SizedBox(width: 8), Expanded(child: c6)],
-
-                ),
-
-              ),
-
-              const SizedBox(height: 8),
-
-              IntrinsicHeight(
-
-                child: Row(
-
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-
-                  children: [Expanded(child: c7), const SizedBox(width: 8), Expanded(child: c8)],
-
-                ),
-
-              ),
-
-              const SizedBox(height: 8),
-
-              IntrinsicHeight(
-
-                child: Row(
-
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-
-                  children: [Expanded(child: c9), const SizedBox(width: 8), const Spacer()],
-
-                ),
-
-              ),
-
-            ],
-
-          );
-
+          return buildChunkedRows(2);
         }
-
       },
-
     );
-
   }
 
   // Row 2: Savings (4 metrics)
@@ -3321,11 +3189,25 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
     List<dynamic> clientTable,
     List<dynamic> groupTable,
     Map<String, dynamic> summary,
-    Map<String, dynamic> catSum,
-  ) {
+    Map<String, dynamic> catSum, {
+    List<dynamic> overdueRecoveryTable = const [],
+  }) {
     final tokens = IcareSurfaceTokens.of(context);
     final viewMode = ref.watch(portfolioViewModeProvider);
     final quickFilter = ref.watch(portfolioQuickFilterProvider);
+    final allowedFilters = <String>[
+      'All Active Loans',
+      'Overdue Loans',
+      '12-Week Loans',
+      '24-Week Loans',
+      'Asset Loans',
+      'Daily Loans',
+      'Monthly Loans',
+      if (viewMode == 'Detailed Client List') 'All Registered Clients',
+    ];
+    final validQuickFilter = allowedFilters.contains(quickFilter)
+        ? quickFilter
+        : 'All Active Loans';
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -3374,21 +3256,6 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                   }).toList(),
                 ),
               );
-
-              final allowedFilters = <String>[
-                'All Active Loans',
-                'Overdue Loans',
-                '12-Week Loans',
-                '24-Week Loans',
-                'Asset Loans',
-                'Daily Loans',
-                'Monthly Loans',
-                if (viewMode == 'Detailed Client List') 'All Registered Clients',
-              ];
-
-              final validQuickFilter = allowedFilters.contains(quickFilter)
-                  ? quickFilter
-                  : 'All Active Loans';
 
               final quickFilterDropdown = DropdownButtonFormField<String>(
                 value: validQuickFilter,
@@ -3454,9 +3321,19 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
           ),
           const SizedBox(height: 16),
           if (viewMode == 'Detailed Client List')
-            _buildDetailedClientTable(clientTable, quickFilter, _clientSearchCtrl.text)
+            _buildDetailedClientTable(clientTable, validQuickFilter, _clientSearchCtrl.text)
           else
-            _buildGroupAggregateTable(groupTable, clientTable, quickFilter, _clientSearchCtrl.text),
+            _buildGroupAggregateTable(groupTable, clientTable, validQuickFilter, _clientSearchCtrl.text),
+          if (validQuickFilter == 'Overdue Loans') ...[
+            const SizedBox(height: 16),
+            Divider(color: tokens.borderSubtle),
+            const SizedBox(height: 12),
+            _buildOverdueRecoveryAuditLedger(
+              overdueRecoveryTable,
+              summary,
+              isEmbeddedInTab: true,
+            ),
+          ],
         ],
       ),
     );
@@ -3520,6 +3397,8 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                 final outBal = (c['Outstanding Balance'] as num?)?.toDouble() ?? 0.0;
                 final savings = (c['Savings Balance'] as num?)?.toDouble() ?? 0.0;
                 final excessPaid = (c['Period Excess Paid'] as num?)?.toDouble() ?? 0.0;
+                final overdueAmt = (c['Overdue Amount'] as num?)?.toDouble() ?? 0.0;
+                final missedCount = (c['Missed Meetings'] as num?)?.toInt() ?? 0;
                 final lifecycle = c['Lifecycle Status']?.toString() ?? 'Unknown';
                 return Container(
                   margin: const EdgeInsets.only(bottom: 12),
@@ -3664,6 +3543,30 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                               ),
                             ],
                           ),
+                          if (overdueAmt > 0.01) ...[
+                            const SizedBox(height: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: tokens.dangerBg,
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: tokens.dangerBorder),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.warning_amber_rounded, size: 13, color: tokens.dangerText),
+                                  const SizedBox(width: 5),
+                                  Flexible(
+                                    child: Text(
+                                      'Overdue Arrears: ${CurrencyFormatter.formatNaira(overdueAmt)}${missedCount > 0 ? ' • $missedCount Missed' : ''}',
+                                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: tokens.dangerText),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                           if (excessPaid > 0) ...[
                             const SizedBox(height: 8),
                             Container(
@@ -3765,6 +3668,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                       DataColumn(label: Text('Principal Loan'), numeric: true),
                       DataColumn(label: Text('Active Loan'), numeric: true),
                       DataColumn(label: Text('Outstanding Balance'), numeric: true),
+                      DataColumn(label: Text('Overdue Arrears'), numeric: true),
                       DataColumn(label: Text('Total Paid'), numeric: true),
                       DataColumn(label: Text('Period Excess Paid'), numeric: true),
                       DataColumn(label: Text('Status')),
@@ -3791,6 +3695,26 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                         DataCell(Text(CurrencyFormatter.formatNaira((c['Principal Loan'] as num?)?.toDouble() ?? 0.0), style: TextStyle(fontSize: 12, color: tokens.textPrimary, fontFeatures: const [FontFeature.tabularFigures()]))),
                         DataCell(Text(CurrencyFormatter.formatNaira((c['Active Loan'] as num?)?.toDouble() ?? 0.0), style: TextStyle(fontSize: 12, color: tokens.textPrimary, fontFeatures: const [FontFeature.tabularFigures()]))),
                         DataCell(Text(CurrencyFormatter.formatNaira((c['Outstanding Balance'] as num?)?.toDouble() ?? 0.0), style: TextStyle(fontSize: 12, color: tokens.dangerText, fontWeight: FontWeight.w600, fontFeatures: const [FontFeature.tabularFigures()]))),
+                        DataCell(
+                          Builder(
+                            builder: (_) {
+                              final ovAmt = (c['Overdue Amount'] as num?)?.toDouble() ?? 0.0;
+                              final missedCount = (c['Missed Meetings'] as num?)?.toInt() ?? 0;
+                              final label = ovAmt > 0.01 && missedCount > 0
+                                  ? '${CurrencyFormatter.formatNaira(ovAmt)} ($missedCount missed)'
+                                  : CurrencyFormatter.formatNaira(ovAmt);
+                              return Text(
+                                label,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: ovAmt > 0.01 ? tokens.dangerText : tokens.textMuted,
+                                  fontWeight: ovAmt > 0.01 ? FontWeight.w700 : FontWeight.w500,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
+                              );
+                            },
+                          ),
+                        ),
                         DataCell(Text(CurrencyFormatter.formatNaira((c['Total Paid'] as num?)?.toDouble() ?? 0.0), style: TextStyle(fontSize: 12, color: tokens.textPrimary, fontFeatures: const [FontFeature.tabularFigures()]))),
                         DataCell(Text(CurrencyFormatter.formatNaira((c['Period Excess Paid'] as num?)?.toDouble() ?? 0.0), style: TextStyle(fontSize: 12, color: tokens.infoText, fontFeatures: const [FontFeature.tabularFigures()]))),
                         DataCell(_buildStatusBadge(c['Status']?.toString() ?? 'Unknown')),
@@ -3824,6 +3748,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                       'Active Loan',
                       'Outstanding Balance',
                       'Overdue Amount',
+                      'Missed Meetings',
                       'Total Paid',
                       'Period Excess Paid',
                       'Status',
@@ -3851,6 +3776,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                         'Active Loan',
                         'Outstanding Balance',
                         'Overdue Amount',
+                        'Missed Meetings',
                         'Total Paid',
                         'Status',
                         'Lifecycle Status',

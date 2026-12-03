@@ -1161,16 +1161,17 @@ class SavingsService:
         target_client_id = client_id
         l_row = None
         try:
-            res_l = uow.client.table("loans").select("loan_id, client_id, officer_id, branch_id, product_category, product_type, repayment_cycle, duration, active_credit, total_due, loan_amount, loan_repay, status, extra_fields, loan_products(name, repayment_cycle)").eq("loan_id", loan_id).execute()
+            res_l = uow.client.table("loans").select("loan_id, client_id, officer_id, branch_id, product_category, active_credit, total_due, loan_amount, loan_repay, status, start_date, extra_fields, loan_products(name, repayment_cycle, installments)").eq("loan_id", loan_id).execute()
             rows_l = getattr(res_l, "data", None)
             if isinstance(rows_l, list) and rows_l and isinstance(rows_l[0], dict):
                 l_row = rows_l[0]
                 target_client_id = l_row.get("client_id") or client_id
                 lp = l_row.get("loan_products") or {}
-                is_asset = bool(l_row.get("product_category") == "Asset" or ("asset" in str(l_row.get("product_category") or "").lower()) or (l_row.get("extra_fields") or {}).get("is_asset") or ("asset" in str(lp.get("name") or l_row.get("product_type") or "").lower()))
-                prod_name = str(lp.get("name") or l_row.get("product_type") or "").lower()
-                cycle = lp.get("repayment_cycle") or l_row.get("repayment_cycle") or ("Daily" if "daily" in prod_name else ("Weekly" if "weekly" in prod_name else "Monthly"))
-                duration = int(l_row.get("duration") or 0)
+                ef = l_row.get("extra_fields") if isinstance(l_row.get("extra_fields"), dict) else {}
+                is_asset = bool(l_row.get("product_category") == "Asset" or ("asset" in str(l_row.get("product_category") or "").lower()) or ef.get("is_asset") or ("asset" in str(lp.get("name") or "").lower()))
+                prod_name = str(lp.get("name") or "").lower()
+                cycle = lp.get("repayment_cycle") or ("Daily" if "daily" in prod_name else ("Weekly" if "weekly" in prod_name else "Monthly"))
+                duration = int(lp.get("installments") or ef.get("duration") or 0)
         except Exception:
             pass
         if target_client_id and effective_officer == officer:
@@ -1333,6 +1334,15 @@ class SavingsService:
                 preloaded_loan=l_row,
                 defer_operations=operations,
             )
+            try:
+                RepaymentService._record_overdue_recovery_if_applicable(
+                    uow,
+                    repayment_entity,
+                    preloaded_loan=l_row,
+                    defer_operations=operations,
+                )
+            except Exception as ex_or:
+                print(f"[SAVINGS OFFSET TRACE] Overdue recovery recording failed: {ex_or}")
 
         if defer_operations is not None:
             defer_operations.extend(operations)

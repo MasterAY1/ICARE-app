@@ -792,7 +792,7 @@ class RepaymentService:
             loan = preloaded_loan
         else:
             l_res = uow.client.table("loans").select(
-                "loan_id, client_id, active_credit, total_due, loan_amount, loan_repay, branch_id, officer_id, status, start_date, duration, extra_fields, loan_products(name, repayment_cycle, installments)"
+                "loan_id, client_id, active_credit, total_due, loan_amount, loan_repay, branch_id, officer_id, status, start_date, extra_fields, loan_products(name, repayment_cycle, installments)"
             ).eq("loan_id", repayment.loan_id).execute()
             if not l_res.data:
                 return
@@ -908,7 +908,6 @@ class RepaymentService:
 
         # Emit OverdueRecovered domain event
         try:
-            from domain.events import DomainEvent
             ev = DomainEvent(
                 event_id=str(uuid.uuid4()),
                 aggregate_id=repayment.loan_id,

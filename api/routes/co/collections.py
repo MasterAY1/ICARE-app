@@ -538,7 +538,7 @@ def get_single_client_options(
     all_active_loans = []
     try:
         res_l = uow.client.table("loans").select(
-            "loan_id, client_id, loan_amount, active_credit, total_due, loan_repay, start_date, duration, product_category, extra_fields, loan_products(name, repayment_cycle, installments)"
+            "loan_id, client_id, loan_amount, active_credit, total_due, loan_repay, start_date, product_category, extra_fields, loan_products(name, repayment_cycle, installments)"
         ).in_("client_id", client_ids).in_("status", ["Active", "Approved", "ACTIVE"]).execute()
         for l in (res_l.data or []):
             cid = l.get("client_id")

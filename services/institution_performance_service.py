@@ -11,6 +11,7 @@ Strict adherence to ICARE Governance Invariants:
 from datetime import date, timedelta
 from typing import Dict, Any, List, Optional
 from collections import defaultdict
+from database.query_utils import fetch_all_paginated
 from database.repositories.unit_of_work import UnitOfWork
 from services.dashboard_service import DashboardService
 from services.collection_performance_service import CollectionPerformanceService
@@ -28,6 +29,44 @@ class InstitutionPerformanceService:
     - Pillar 5: Repayment Compliance Rate (10%)
     - Pillar 6: Vault & Operational Discipline (10%)
     """
+
+    @classmethod
+    def _compute_schedule_overdue_by_loan(
+        cls,
+        uow: UnitOfWork,
+        loan_ids: List[str],
+        cutoff_date_str: str,
+    ) -> Dict[str, float]:
+        """
+        Sums past-due unpaid installments (`due_date < cutoff_date_str`) per loan_id from `loan_schedule`.
+        """
+        valid_ids = list({str(lid).strip() for lid in (loan_ids or []) if str(lid).strip()})
+        if not valid_ids:
+            return {}
+
+        overdue_by_loan: Dict[str, float] = defaultdict(float)
+        try:
+            for i in range(0, len(valid_ids), 50):
+                chunk = valid_ids[i:i + 50]
+                q = (
+                    uow.client.table("loan_schedule")
+                    .select("loan_id, due_date, total_due, paid_amount")
+                    .in_("loan_id", chunk)
+                    .lt("due_date", cutoff_date_str)
+                )
+                for row in fetch_all_paginated(q):
+                    if not isinstance(row, dict):
+                        continue
+                    lid = str(row.get("loan_id") or "").strip()
+                    if not lid:
+                        continue
+                    d_amt = float(row.get("total_due") or 0.0)
+                    p_amt = float(row.get("paid_amount") or 0.0)
+                    if d_amt > p_amt:
+                        overdue_by_loan[lid] += (d_amt - p_amt)
+        except Exception:
+            return {}
+        return dict(overdue_by_loan)
 
     @classmethod
     def compute_schedule_compliance_by_loan(
@@ -175,7 +214,7 @@ class InstitutionPerformanceService:
         all_loans = []
         try:
             res_l = uow.client.table("loans") \
-                .select("loan_id, branch_id, client_id, officer_id, loan_amount, active_credit, total_outstanding, total_due, extra_fields, disbursement_date, start_date, status, end_date") \
+                .select("loan_id, branch_id, client_id, officer_id, loan_amount, active_credit, total_due, extra_fields, disbursement_date, start_date, status, expected_end_date") \
                 .execute()
             all_loans = res_l.data or []
         except Exception:
@@ -292,6 +331,15 @@ class InstitutionPerformanceService:
             pass
 
         today_str = date.today().isoformat()
+        ov_cutoff_str = min(e_date, today_str)
+        active_or_def_lids = [
+            str(l.get("loan_id"))
+            for l in all_loans
+            if isinstance(l, dict)
+            and l.get("loan_id")
+            and str(l.get("status") or "").upper() in ["ACTIVE", "APPROVED", "DEFAULTER"]
+        ]
+        sched_overdue_by_loan = cls._compute_schedule_overdue_by_loan(uow, active_or_def_lids, ov_cutoff_str)
         branch_stats = []
 
         for b in branches_data:
@@ -336,16 +384,19 @@ class InstitutionPerformanceService:
             overdue_amount = 0.0
             defaulters_set = set()
             for l in b_loans:
+                lid = str(l.get("loan_id") or "")
                 st = str(l.get("status") or "").upper()
-                out_amt = float(l.get("total_outstanding") or l.get("total_due") or 0.0)
-                ed_str = str(l.get("end_date") or "")
+                tot_due_base = float(l.get("total_due") if l.get("total_due") is not None else (l.get("active_credit") or l.get("loan_amount") or 0.0))
+                ed_str = str(l.get("expected_end_date") or "")[:10]
+                sched_ov = min(tot_due_base, sched_overdue_by_loan.get(lid, 0.0))
                 if st in ["DEFAULTER"]:
-                    overdue_amount += float(l.get("total_due") or out_amt)
+                    overdue_amount += sched_ov if sched_ov > 0 else tot_due_base
                     if l.get("client_id"):
                         defaulters_set.add(str(l.get("client_id")))
-                elif st == "ACTIVE" and ed_str and ed_str < today_str and out_amt > 0.0:
-                    overdue_amount += out_amt
-                    if l.get("client_id"):
+                elif st in ["ACTIVE", "APPROVED"]:
+                    if sched_ov > 0:
+                        overdue_amount += sched_ov
+                    if ed_str and ed_str < today_str and sched_ov > 0 and l.get("client_id"):
                         defaulters_set.add(str(l.get("client_id")))
 
             defaulters_count = len(defaulters_set)
@@ -581,7 +632,7 @@ class InstitutionPerformanceService:
         all_loans = []
         try:
             res_act = uow.client.table("loans") \
-                .select("loan_id, client_id, officer_id, branch_id, active_credit, loan_amount, total_outstanding, total_due, disbursement_date, start_date, status, end_date") \
+                .select("loan_id, client_id, officer_id, branch_id, active_credit, loan_amount, total_due, disbursement_date, start_date, status, expected_end_date") \
                 .execute()
             all_loans = res_act.data or []
         except Exception:
@@ -650,6 +701,18 @@ class InstitutionPerformanceService:
                     sched_due_by_officer[oid] += due_v
                     sched_paid_by_officer[oid] += paid_v
 
+        sched_overdue_by_loan = cls._compute_schedule_overdue_by_loan(
+            uow,
+            [
+                str(l.get("loan_id"))
+                for l in all_loans
+                if isinstance(l, dict)
+                and l.get("loan_id")
+                and str(l.get("status") or "").upper() in ["ACTIVE", "APPROVED", "DEFAULTER"]
+            ],
+            min(e_date, date.today().isoformat()),
+        )
+
         officer_stats = []
 
         for co in co_users:
@@ -690,10 +753,15 @@ class InstitutionPerformanceService:
             overdue_amount = 0.0
             defaulters_count = 0
             for l in o_loans:
+                lid = str(l.get("loan_id") or "")
                 st = str(l.get("status") or "").upper()
+                tot_due_base = float(l.get("total_due") if l.get("total_due") is not None else (l.get("active_credit") or l.get("loan_amount") or 0.0))
+                sched_ov = min(tot_due_base, sched_overdue_by_loan.get(lid, 0.0))
                 if st in ["DEFAULTER"]:
                     defaulters_count += 1
-                    overdue_amount += float(l.get("total_due") or l.get("total_outstanding") or 0.0)
+                    overdue_amount += sched_ov if sched_ov > 0 else tot_due_base
+                elif st in ["ACTIVE", "APPROVED"] and sched_ov > 0:
+                    overdue_amount += sched_ov
 
             par_pct = round((overdue_amount / active_credit * 100.0), 2) if active_credit > 0 else 0.0
 
@@ -883,29 +951,45 @@ class InstitutionPerformanceService:
         disb_count_ytd = 0
         try:
             res_loans = uow.client.table("loans") \
-                .select("loan_id, client_id, loan_amount, active_credit, total_outstanding, status, end_date") \
+                .select("loan_id, client_id, loan_amount, active_credit, total_due, status, expected_end_date") \
                 .eq("branch_id", branch_id) \
                 .execute()
-            for l in (res_loans.data or []):
+            branch_loans = res_loans.data or []
+            active_or_def_lids = [
+                str(l.get("loan_id"))
+                for l in branch_loans
+                if isinstance(l, dict)
+                and l.get("loan_id")
+                and str(l.get("status") or "").upper() in ["ACTIVE", "APPROVED", "DEFAULTER"]
+            ]
+            sched_ov_map = cls._compute_schedule_overdue_by_loan(uow, active_or_def_lids, p_date_str)
+            for l in branch_loans:
+                lid = str(l.get("loan_id") or "")
                 st = str(l.get("status") or "").upper()
                 l_amt = float(l.get("loan_amount") or 0.0)
                 ac_amt = float(l.get("active_credit") or l_amt)
-                out_amt = float(l.get("total_outstanding") or 0.0)
+                tot_due_base = float(l.get("total_due") if l.get("total_due") is not None else ac_amt)
+                sched_ov = min(tot_due_base, sched_ov_map.get(lid, 0.0))
 
                 if st in ["ACTIVE", "APPROVED", "COMPLETED"]:
                     total_disbursed_ytd += l_amt
                     disb_count_ytd += 1
 
-                if st in ["ACTIVE"]:
+                if st in ["ACTIVE", "APPROVED"]:
                     active_credit_book += ac_amt
                     if l.get("client_id"):
                         active_borrowers_set.add(str(l.get("client_id")))
 
-                    ed_str = str(l.get("end_date") or "")
-                    if ed_str and ed_str < p_date_str and out_amt > 0.0:
-                        overdue_amount += out_amt
-                        if l.get("client_id"):
-                            defaulters_set.add(str(l.get("client_id")))
+                    if sched_ov > 0:
+                        overdue_amount += sched_ov
+
+                    ed_str = str(l.get("expected_end_date") or "")[:10]
+                    if ed_str and ed_str < p_date_str and sched_ov > 0 and l.get("client_id"):
+                        defaulters_set.add(str(l.get("client_id")))
+                elif st in ["DEFAULTER"]:
+                    overdue_amount += sched_ov if sched_ov > 0 else tot_due_base
+                    if l.get("client_id"):
+                        defaulters_set.add(str(l.get("client_id")))
         except Exception:
             pass
 

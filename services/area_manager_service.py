@@ -887,7 +887,7 @@ class AreaManagerService:
         if assigned_bids:
             try:
                 res_l = uow.client.table("loans") \
-                    .select("loan_id, branch_id, client_id, officer_id, loan_amount, active_credit, date, product_type, loan_products(name), clients(name, client_code), app_users!loans_officer_id_fkey(username, full_name), branches(name)") \
+                    .select("loan_id, branch_id, client_id, officer_id, loan_amount, active_credit, date, product_category, loan_products(name), clients(name, client_code), app_users!loans_officer_id_fkey(username, full_name), branches(name)") \
                     .in_("branch_id", assigned_bids) \
                     .in_("status", ["Pending", "PENDING", "Escalated", "Under Review"]) \
                     .gt("loan_amount", 300000) \
@@ -906,7 +906,7 @@ class AreaManagerService:
                         "client_name": c_info.get("name") or "Unknown Client",
                         "client_code": c_info.get("client_code") or "",
                         "officer": u_info.get("full_name") or u_info.get("username") or "Officer",
-                        "loan_product": p_info.get("name") or row.get("product_type") or "Standard Loan",
+                        "loan_product": p_info.get("name") or row.get("product_category") or "Standard Loan",
                         "loan_amount": float(row.get("loan_amount") or 0.0),
                         "application_date": str(row.get("date"))[:10] if row.get("date") else date_str,
                         "escalation_reason": f"High-Value loan of ₦{float(row.get('loan_amount') or 0.0):,.0f} exceeds BM approval limit of ₦300,000."

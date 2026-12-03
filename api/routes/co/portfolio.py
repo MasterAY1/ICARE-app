@@ -567,6 +567,15 @@ def get_client_dossier(
             })
         savings_rows = list(reversed(chrono_rows))
 
+    eval_date = date.today()
+    if client_branch_id:
+        try:
+            eval_date = BusinessDateService.get_business_date(uow, str(client_branch_id))
+        except Exception:
+            eval_date = date.today()
+    eval_date_str = eval_date.isoformat()
+    target_rating_loan_id = primary_loan_id or latest_loan_id
+
     # 6. Meeting Collection History & Compliance (Streamlit L12991–13081)
     coll_metrics = {"total_expected": 0.0, "total_collected": 0.0, "variance": 0.0, "collection_variance": 0.0, "compliance_rate": 0.0}
     coll_rows = []
@@ -606,6 +615,42 @@ def get_client_dossier(
                 "compliance_status": st_badge,
                 "officer_name": str(c_info.get("officer_name") or "Unassigned"),
                 "remarks": str(row.get("note") or row.get("transaction_type") or "Meeting collection")
+            })
+
+    # Reconcile elapsed loan_schedule installments that were never logged in collection_performance
+    if isinstance(l_sched, pd.DataFrame) and not l_sched.empty:
+        sched_for_comp = l_sched
+        if target_rating_loan_id and "loan_id" in l_sched.columns:
+            filtered_sched = l_sched[l_sched["loan_id"].astype(str) == str(target_rating_loan_id)]
+            if not filtered_sched.empty:
+                sched_for_comp = filtered_sched
+        recorded_dates = {str(r.get("meeting_date") or "")[:10] for r in coll_rows if r.get("meeting_date")}
+        for _, s_row in sched_for_comp.iterrows():
+            due_dt_str = str(s_row.get("due_date") or "").split("T")[0][:10]
+            if not due_dt_str or due_dt_str >= eval_date_str or due_dt_str in recorded_dates:
+                continue
+            t_due = float(s_row.get("total_due") or 0.0)
+            p_amt = float(s_row.get("paid_amount") or 0.0)
+            if t_due > 0 and p_amt >= (t_due - 0.01):
+                st_badge = "PAID"
+                rem_txt = "Scheduled installment settled"
+            elif p_amt > 0.01:
+                st_badge = "PART PAYMENT"
+                rem_txt = "Partial payment on scheduled installment"
+            else:
+                st_badge = "NOT PAID"
+                rem_txt = "Missed scheduled installment"
+            recorded_dates.add(due_dt_str)
+            coll_rows.append({
+                "meeting_date": due_dt_str,
+                "expected": t_due,
+                "expected_amount": t_due,
+                "collected": p_amt,
+                "amount_paid": p_amt,
+                "variance": max(0.0, t_due - p_amt),
+                "compliance_status": st_badge,
+                "officer_name": str(c_info.get("officer_name") or "Unassigned"),
+                "remarks": rem_txt,
             })
 
     coll_rows.sort(key=lambda x: str(x.get("meeting_date") or ""), reverse=True)
@@ -674,29 +719,39 @@ def get_client_dossier(
                     loan_prod_map[lid_m] = lp_m
         for _, s_row in l_sched.iterrows():
             lid_s = str(s_row.get("loan_id") or "")
-            t_due = float(s_row.get("total_due") or s_row.get("expected_amount") or 0.0)
+            t_due = float(s_row.get("total_due") or 0.0)
             p_amt = float(s_row.get("paid_amount") or 0.0)
+            due_dt_str = str(s_row.get("due_date") or "").split("T")[0][:10]
+            p_due = float(s_row.get("principal") if s_row.get("principal") is not None else (s_row.get("principal_due") or 0.0))
+            i_due = float(s_row.get("interest") if s_row.get("interest") is not None else (s_row.get("interest_due") or 0.0))
+            if t_due > 0 and p_amt >= (t_due - 0.01):
+                row_status = "Paid"
+            elif due_dt_str and due_dt_str < eval_date_str and t_due > (p_amt + 0.01):
+                row_status = "Overdue"
+            elif p_amt > 0.01 and p_amt < (t_due - 0.01):
+                row_status = "Partial"
+            else:
+                row_status = str(s_row.get("status") or "Pending")
             loan_schedule_rows.append({
-                "id": str(s_row.get("schedule_id") or s_row.get("id") or ""),
+                "id": str(s_row.get("id") or s_row.get("schedule_id") or ""),
                 "loan_id": lid_s,
                 "product_name": loan_prod_map.get(lid_s, "Loan"),
                 "installment_number": int(s_row.get("installment_number") or 0),
-                "due_date": str(s_row.get("due_date") or "")[:10],
-                "principal_due": float(s_row.get("principal_due") or 0.0),
-                "interest_due": float(s_row.get("interest_due") or 0.0),
+                "due_date": due_dt_str,
+                "principal_due": p_due,
+                "interest_due": i_due,
                 "total_due": t_due,
                 "paid_amount": p_amt,
                 "remaining_due": max(0.0, t_due - p_amt),
-                "status": str(s_row.get("status") or ("Paid" if p_amt >= t_due and t_due > 0 else "Pending")),
+                "status": row_status,
             })
 
     # Compute Risk Rating (emoji-free) for active or latest loan
-    target_rating_loan_id = primary_loan_id or latest_loan_id
     risk_rating_payload = {}
     if target_rating_loan_id:
         try:
             risk_rating_payload = ClientRiskRatingService.compute_risk_rating(
-                uow, str(cur_cid), str(target_rating_loan_id)
+                uow, str(cur_cid), str(target_rating_loan_id), evaluation_date=eval_date
             )
         except Exception:
             risk_rating_payload = {}

@@ -589,7 +589,7 @@ class FinancialReconciliationService:
             if al_ids:
                 today_iso = date.today().isoformat()
                 for chunk in [al_ids[i:i + 50] for i in range(0, len(al_ids), 50)]:
-                    s_res = uow.client.table("loan_schedule").select("schedule_id, loan_id, due_date, total_due, paid_amount, status") \
+                    s_res = uow.client.table("loan_schedule").select("id, loan_id, due_date, total_due, paid_amount, status") \
                         .in_("loan_id", chunk).lt("due_date", today_iso).eq("status", "Pending").limit(200).execute()
                     for sr in (s_res.data or []):
                         if float(sr.get("paid_amount") or 0.0) <= 0.0 and float(sr.get("total_due") or 0.0) > 0.0:
