@@ -18,15 +18,17 @@
   4. **Bank Funding Received (`HO_TRANSFER_IN`, `INTER_BRANCH_IN`, `INTER_AREA_IN`)**:
      - Enters Bank (`DR 1050 / CR 3100`).
      - Paired on Master Cashbook as `Left: funds_received_ho / funds_received_other_branch / funds_received_other_area` and `Right: bank_deposit`. Net Vault impact = `0`.
-  5. **Bank Transfers Out & Payroll (`HO_TRANSFER_OUT`, `INTER_BRANCH_OUT`, `INTER_AREA_OUT`, `ASSET_PROGRAM`, `SALARY`)**:
-     - Debited directly from Bank (`CR 1050`).
-     - Auto-adds to `Left: bank_withdrawal` paired with `Right: fund_transferred_* / fund_to_asset_program / staff_salaries`. Net Vault impact = `0`.
+  5. **Bank Transfers Out & Manual Branch Bank Withdrawals (`HO_TRANSFER_OUT`, `INTER_BRANCH_OUT`, `INTER_AREA_OUT`, `ASSET_PROGRAM`, `SALARY`, `BANK_OFFICE_EXPENSE`, `OTHER_BANK_WITHDRAWAL`)**:
+     - Debited directly from Bank (`CR 1050`) and require **mandatory reason + Area Manager (AM) approval** via `branch_treasury_requests` (`PENDING_AM` → `APPROVED` / `REJECTED`).
+     - Auto-adds to `Left: bank_withdrawal` paired with `Right: fund_transferred_* / fund_to_asset_program / staff_salaries / office_expenses`. **Net Vault (`1000`) impact = `0`**, **Bank (`1050`) impact = `-Amount`**.
   6. **100% Bank-Routed Customer Savings Withdrawals & LAPS Payouts (Option A)**:
      - All direct customer/group/misc savings withdrawals and direct LAPS payouts execute strictly via Bank Transfer (`CR 1050`). Physical cash payouts from Vault for direct withdrawals are disabled.
      - Paired as `Left: Bank Withdrawal` and `Right: Product Withdrawal` / `LAPS Returns`. Net Vault impact = `0`.
-  7. **Vault Sweeps (`BANK_DEPOSIT`) & Branch Office Cash Expenses (`OFFICE_EXPENSE`)**:
-     - Physical vault cash remitted to Bank (`DR 1050 / CR 1000`) sits solely on Right side (`bank_deposit`), reducing Physical Vault Cash.
-     - Any physical cash spent at the branch (`DR 4000 / CR 1000`) is carried strictly as `Right: office_expenses`, reducing Physical Vault Cash.
+  7. **Unbanked Physical Field Cash (`Account 1000`), Vault Sweeps (`BANK_DEPOSIT`), & Local Physical Cash Expenses (`OFFICE_EXPENSE`)**:
+     - Account `1000` represents strictly **unbanked physical field cash**. Money never transfers back from Bank (`1050`) into physical Vault (`1000`).
+     - Physical vault cash remitted to Bank (`BankDeposited` -> `DR 1050 / CR 1000`) sits solely on Right side (`bank_deposit`), reducing Physical Vault Cash (`-Vault Cash`, `+Bank 1050`).
+     - Local physical cash expenses paid out of field cash collected (e.g., officer transport before banking the remainder) execute strictly under **Branch Manager (BM) authority** with a **mandatory reason** (`ExpenseRecorded` -> `DR 4000 / CR 1000`), via either itemized CO request (`CO_CASH_EXPENSE`, `PENDING_BM` → `APPROVED`) or direct BM posting attributed to an officer/branch, reducing Physical Vault Cash (`Right: office_expenses`).
+     - Direct non-ledger manual `adjustment_in` / `adjustment_out` edits are prohibited; every movement must originate from a posted ledger event.
      - Honest negative closing balance (`closing_balance < 0`) indicates Excess Banked collection surplus and carries forward negatively to the next day (`opening_balance` is NOT clamped to zero).
 - **Status:** CONFIRMED
 - **Implementation Location:** `services/co_cashbook_projection_builder.py`, `services/master_cashbook_projection_builder.py`
@@ -60,10 +62,10 @@
 | **Loan & Upfront Fee Offsets from Savings** | *(already in Vault/Bank from prior savings)* | `Product Withdrawal` | `-Savings / 0 Vault change` |
 | **Savings Swept to LAPS** | `LAPS Reserve` | `Product Withdrawal` | `0` (Non-cash sweep) |
 | **Bank Funding Received (`HO`/`Branch`/`Area`)** | `Funds Received (HO / Branch / Area)` | `Bank Deposit` | `0` (Bank debit `1050`) |
-| **Corporate Bank Transfers Out & Salaries** | `Bank Withdrawal` (auto) | `Fund Transferred (HO / Branch / Area / Asset)`, `Staff Salaries` | `0` (Bank credit `1050`) |
+| **Corporate Bank Transfers Out, Salaries & AM-Approved Branch Bank Withdrawals** | `Bank Withdrawal` (auto) | `Fund Transferred (HO / Branch / Area / Asset)`, `Staff Salaries`, `Office Expenses` | `0` (Bank credit `1050`) |
 | **Physical Vault Sweep to Bank** | — | `Bank Deposit` | `-Vault Cash` (`+Bank 1050`) |
 | **Vault Adjustment In (`FLOAT`)** | `Adjustment In` | — | `+Vault Cash` (`DR 1000`) |
-| **Office Cash Expenses** | — | `Office Expenses` | `-Vault Cash` (`CR 1000`) |
+| **Local Field Cash Expenses (BM-Authorized)** | — | `Office Expenses` | `-Vault Cash` (`CR 1000`) |
 
 ---
 

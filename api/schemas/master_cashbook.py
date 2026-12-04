@@ -102,6 +102,37 @@ class TreasuryTransactionOption(BaseModel):
     posting_date: str
     remarks: str
     label: str
+    officer_name: Optional[str] = None
+    reference: Optional[str] = None
+    payment_channel: Optional[str] = None
+    is_reversal: bool = False
+    category_label: Optional[str] = None
+
+
+class BranchTreasuryRequestItem(BaseModel):
+    id: str
+    branch_id: str
+    branch_name: str = ""
+    posting_date: str
+    request_kind: str
+    category: str
+    category_label: str = ""
+    amount: float = 0.0
+    reason: str
+    reference: Optional[str] = None
+    beneficiary: Optional[str] = None
+    officer_id: Optional[str] = None
+    officer_name: Optional[str] = None
+    requested_by: str = ""
+    requested_by_name: str = "Officer"
+    status: str = "PENDING_AM"
+    status_label: str = "Pending Area Manager"
+    reviewed_by: Optional[str] = None
+    reviewed_by_name: Optional[str] = None
+    reviewed_at: Optional[str] = None
+    review_notes: Optional[str] = None
+    posted_treasury_id: Optional[str] = None
+    created_at: str = ""
 
 
 class UnclosedPreviousDateItem(BaseModel):
@@ -112,11 +143,21 @@ class UnclosedPreviousDateItem(BaseModel):
     status: str = "Open"
 
 
+class OfficerOption(BaseModel):
+    username: str
+    full_name: str
+    display: str
+
+
 class MasterCashbookDailyResponse(BaseModel):
     date: str
     branch: str
     is_open: bool
     open_reason: str = "Working Day"
+    status: str = "Open"
+    eod_confirmation_status: Optional[str] = None
+    eod_notes: Optional[str] = None
+    can_close_day: bool = False
     inflows: MasterCashbookInflows
     outflows: MasterCashbookOutflows
     total_inflows: float
@@ -126,8 +167,49 @@ class MasterCashbookDailyResponse(BaseModel):
     tally: Optional[BranchReconciliationTally] = None
     pending_reversals: List[PendingReversalItem] = []
     treasury_transactions: List[TreasuryTransactionOption] = []
+    officers: List[OfficerOption] = []
+    pending_co_expenses: List[BranchTreasuryRequestItem] = []
+    branch_withdrawal_requests: List[BranchTreasuryRequestItem] = []
     adjustment_reason: Optional[str] = None
     unclosed_previous_dates: List[UnclosedPreviousDateItem] = []
+
+
+class BankDepositCreateRequest(BaseModel):
+    date: str
+    amount: float
+    reason: str
+    officer: Optional[str] = None
+    reference: Optional[str] = None
+
+
+class CashExpenseDirectCreateRequest(BaseModel):
+    date: str
+    amount: float
+    reason: str
+    officer: Optional[str] = None
+    reference: Optional[str] = None
+
+
+class BankFundingInCreateRequest(BaseModel):
+    date: str
+    source_type: str
+    amount: float
+    reason: str
+    reference: Optional[str] = None
+
+
+class BranchBankWithdrawalCreateRequest(BaseModel):
+    date: str
+    category: str
+    amount: float
+    reason: str
+    beneficiary: Optional[str] = None
+    reference: Optional[str] = None
+
+
+class TreasuryRequestReviewRequest(BaseModel):
+    request_id: str
+    notes: Optional[str] = None
 
 
 class MasterCashbookManualInputsRequest(BaseModel):
@@ -145,12 +227,6 @@ class MasterCashbookManualInputsRequest(BaseModel):
     adjustment_in: float = 0.0
     adjustment_out: float = 0.0
     adjustment_reason: Optional[str] = None
-
-
-class OfficerOption(BaseModel):
-    username: str
-    full_name: str
-    display: str
 
 
 class CoAggregationResponse(BaseModel):

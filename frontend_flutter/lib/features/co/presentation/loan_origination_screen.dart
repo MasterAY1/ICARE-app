@@ -131,6 +131,9 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
   bool _isLoadingSchedule = false;
   Timer? _calcDebounce;
 
+  // Authoritative DB Loan Products Catalog
+  List<Map<String, dynamic>> _dbLoanProducts = [];
+
   // Asset Catalog & Branch Inventory State
   List<Map<String, dynamic>> _assetCatalogItems = [];
   List<Map<String, dynamic>> _assetCatalogCategories = [];
@@ -187,8 +190,24 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
     _recomputeFinanceGapDefault();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadBranchBusinessDate();
+      _loadLoanProductsCatalog();
       _loadBranchAssetCatalog();
     });
+  }
+
+  Future<void> _loadLoanProductsCatalog() async {
+    try {
+      final api = ref.read(coApiServiceProvider);
+      final prods = await api.getOriginationProducts();
+      if (prods.isNotEmpty && mounted) {
+        setState(() {
+          _dbLoanProducts = prods;
+        });
+        _recomputeFinanceGapDefault();
+      }
+    } catch (_) {
+      // Safe fallback to legacy product list if offline or unreachable
+    }
   }
 
   Future<void> _loadBranchBusinessDate() async {
@@ -279,18 +298,34 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
     super.dispose();
   }
 
+  Map<String, dynamic>? get _resolvedProductMeta {
+    final target = _loanAppProduct.trim().toLowerCase();
+    for (final p in _dbLoanProducts) {
+      if ((p['name']?.toString() ?? '').trim().toLowerCase() == target) {
+        return p;
+      }
+    }
+    return null;
+  }
+
+  bool get _isOneTimeProduct {
+    final meta = _resolvedProductMeta;
+    if (meta != null && meta['is_one_time'] == true) return true;
+    final pt = _loanAppProduct.toLowerCase();
+    return pt.contains('cash and carry') || pt.contains('cash & carry');
+  }
+
   bool get _isAssetOrCashAndCarry =>
-      _loanAppCategory == 'Asset' ||
-      _loanAppProduct.toLowerCase().contains('cash and carry');
+      _loanAppCategory == 'Asset' || _isOneTimeProduct;
 
   bool _canManageAssetInventory(AuthUser? user) {
-    final role = (user?.role ?? '').trim().toLowerCase();
+    final role = (user?.role ?? '').trim().toLowerCase().replaceAll('_', ' ');
     return role == 'procurement officer' ||
-        role == 'procurement_officer' ||
         role == 'asset manager' ||
-        role == 'asset_manager' ||
         role == 'procurement' ||
-        role == 'po';
+        role == 'po' ||
+        role == 'super admin' ||
+        role == 'superadmin';
   }
 
   Future<void> _loadBranchAssetCatalog() async {
@@ -511,6 +546,10 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
   double get _currentAmount => double.tryParse(_loanAppAmountCtrl.text.replaceAll(',', '').trim()) ?? 0.0;
 
   double get _currentRate {
+    final meta = _resolvedProductMeta;
+    if (meta != null && meta['interest_rate'] != null) {
+      return ((meta['interest_rate'] as num).toDouble()) / 100.0;
+    }
     final pt = _loanAppProduct;
     if (pt.contains('Cash and Carry')) return 0.0;
     if (pt.contains('120') || pt.contains('24W') || pt.contains('6M')) return 0.21;
@@ -518,6 +557,11 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
   }
 
   int get _currentDuration {
+    final meta = _resolvedProductMeta;
+    if (meta != null && (meta['installments'] ?? meta['max_term']) != null) {
+      final d = ((meta['installments'] ?? meta['max_term']) as num).toInt();
+      if (d > 0) return d;
+    }
     final pt = _loanAppProduct;
     if (pt.contains('Cash and Carry')) return 1;
     if (pt.contains('120')) return 120;
@@ -529,6 +573,15 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
   }
 
   String get _currentCycle {
+    final meta = _resolvedProductMeta;
+    if (meta != null) {
+      if (meta['is_one_time'] == true) return 'One-Time';
+      final rc = (meta['freq'] ?? meta['repayment_cycle'] ?? '').toString();
+      if (rc == 'Daily') return 'Days';
+      if (rc == 'Monthly') return 'Months';
+      if (rc == 'Weekly') return 'Weeks';
+      if (rc == 'One-Time') return 'One-Time';
+    }
     final pt = _loanAppProduct;
     if (pt.contains('Cash and Carry')) return 'One-Time';
     if (pt.contains('Daily') || pt.contains('60') || pt.contains('120')) return 'Days';
@@ -536,8 +589,17 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
     return 'Weeks';
   }
 
+  double get _currentRoundStep {
+    final meta = _resolvedProductMeta;
+    if (meta != null && meta['rounding_rule'] != null) {
+      final r = (meta['rounding_rule'] as num).toDouble();
+      if (r >= 1) return r;
+    }
+    return _currentCycle == 'Months' ? 100.0 : 50.0;
+  }
+
   void _recomputeFinanceGapDefault() {
-    if (_loanAppCategory == 'Asset' || _loanAppProduct.contains('Cash and Carry')) {
+    if (_loanAppCategory == 'Asset' || _isOneTimeProduct) {
       _financeGapFeeCtrl.clear();
       return;
     }
@@ -548,7 +610,7 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
       return;
     }
     final rawVal = req / dur;
-    final roundStep = _currentCycle == 'Months' ? 100.0 : 50.0;
+    final roundStep = _currentRoundStep;
     if (rawVal % 1 != 0) {
       double loanRepay = (rawVal / roundStep).floor() * roundStep;
       double defGap = 0.0;
@@ -571,25 +633,38 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
   }
 
   List<String> _getCategoryProducts(String category, AuthUser? user) {
-    const allFinance = [
-      'Daily 60 Days',
-      'Daily 120 Days',
-      'Weekly 12W',
-      'Weekly 24W',
-      'Monthly 3M',
-      'Monthly 6M',
-    ];
-    const allAsset = [
-      '60-Day Asset',
-      '120-Day Asset',
-      'Weekly 12W Asset',
-      'Weekly 24W Asset',
-      'Monthly 3M Asset',
-      'Monthly 6M Asset',
-      'Cash and Carry',
-    ];
+    final List<String> baseList;
+    if (_dbLoanProducts.isNotEmpty) {
+      baseList = _dbLoanProducts
+          .where((p) {
+            final pCat = (p['product_category']?.toString() ?? 'Finance').toLowerCase();
+            final isActive = p['is_active'] != false;
+            return isActive && pCat == category.toLowerCase();
+          })
+          .map((p) => p['name']?.toString() ?? '')
+          .where((n) => n.isNotEmpty)
+          .toList();
+    } else {
+      const allFinance = [
+        'Daily 60 Days',
+        'Daily 120 Days',
+        'Weekly 12W',
+        'Weekly 24W',
+        'Monthly 3M',
+        'Monthly 6M',
+      ];
+      const allAsset = [
+        '60-Day Asset',
+        '120-Day Asset',
+        'Weekly 12W Asset',
+        'Weekly 24W Asset',
+        'Monthly 3M Asset',
+        'Monthly 6M Asset',
+        'Cash and Carry',
+      ];
+      baseList = category == 'Finance' ? allFinance : allAsset;
+    }
 
-    final baseList = category == 'Finance' ? allFinance : allAsset;
     final allowed = user?.allowedProducts ?? [];
     if (allowed.isNotEmpty) {
       final allowedSet = allowed.map((e) => e.trim().toLowerCase()).toSet();
@@ -846,7 +921,7 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
     final cashDp = double.tryParse(_assetCashDpCtrl.text.replaceAll(',', '').trim()) ?? 0.0;
     final savDp = double.tryParse(_assetSavDpCtrl.text.replaceAll(',', '').trim()) ?? 0.0;
     final rawGap = double.tryParse(_financeGapFeeCtrl.text.replaceAll(',', '').trim()) ?? 0.0;
-    final isCashAndCarry = _loanAppProduct.contains('Cash and Carry');
+    final isCashAndCarry = _isOneTimeProduct;
     final gapFee = (_loanAppCategory == 'Asset' || isCashAndCarry) ? 0.0 : rawGap;
 
     if (_loanAppCategory == 'Asset') {

@@ -538,7 +538,7 @@ void main() {
           expect(find.byType(PieChart), findsAtLeastNWidgets(1));
 
           // Switch to Tab 2 (CO Cashbooks)
-          final coTab = find.text('CO Cashbooks Aggregation');
+          final coTab = find.text('CO Cashbooks');
           expect(coTab, findsOneWidget);
           await tester.ensureVisible(coTab);
           await tester.tap(coTab);

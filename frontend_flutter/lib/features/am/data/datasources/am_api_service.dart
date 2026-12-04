@@ -218,6 +218,36 @@ class AmApiService {
     return response.data as Map<String, dynamic>;
   }
 
+  /// Approve manual branch-level bank withdrawal request
+  Future<Map<String, dynamic>> approveBranchWithdrawal({
+    required String requestId,
+    String? notes,
+  }) async {
+    final response = await _apiClient.post(
+      '/api/v1/am/approve-branch-withdrawal',
+      data: {
+        'request_id': requestId,
+        if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+      },
+    );
+    return response.data as Map<String, dynamic>;
+  }
+
+  /// Reject manual branch-level bank withdrawal request
+  Future<Map<String, dynamic>> rejectBranchWithdrawal({
+    required String requestId,
+    required String notes,
+  }) async {
+    final response = await _apiClient.post(
+      '/api/v1/am/reject-branch-withdrawal',
+      data: {
+        'request_id': requestId,
+        'reason': notes.trim(),
+      },
+    );
+    return response.data as Map<String, dynamic>;
+  }
+
   /// Fetch Branch Handover Summary for read-only inspection & downloads
   Future<BranchHandoverSummaryModel> getBranchHandover({
     required String branchId,

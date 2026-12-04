@@ -478,14 +478,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('EOD Inputs'));
+    await tester.tap(find.text('Deposits & Expenses'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Opening Balance (B/F Cash)'), findsOneWidget);
-    expect(find.text('Office Expenses'), findsOneWidget);
-    expect(find.text('Bank Deposited'), findsOneWidget);
+    expect(find.text('Deposit Unbanked Cash to Bank'), findsOneWidget);
+    expect(find.text('Local Field Cash Expense'), findsOneWidget);
+    expect(find.text('Record Bank Deposit'), findsOneWidget);
+    expect(find.text('Submit Cash Expense Request'), findsOneWidget);
     expect(find.text('Cr Form Dmg'), findsNothing);
-    expect(find.text('Save Opening Balance & Outflows'), findsOneWidget);
 
     final recordFeeBtn = find.text('Record Client Fee');
     expect(recordFeeBtn, findsOneWidget);

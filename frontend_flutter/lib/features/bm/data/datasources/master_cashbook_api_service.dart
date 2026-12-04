@@ -26,11 +26,142 @@ class MasterCashbookApiService {
     return MasterCashbookDailyData.fromJson(response.data as Map<String, dynamic>);
   }
 
-  /// Save BM manual entries (Treasury movements, staff salaries, debt/adjustments)
-  Future<Map<String, dynamic>> saveManualEntries(Map<String, dynamic> payload) async {
+  /// Post explicit append-only Vault-to-Bank cash deposit
+  Future<Map<String, dynamic>> postBankDeposit({
+    required String date,
+    required double amount,
+    required String reason,
+    String? officer,
+    String? reference,
+    String? branch,
+  }) async {
+    final queryParams = <String, dynamic>{};
+    if (branch != null && branch.isNotEmpty) queryParams['branch'] = branch;
     final response = await _apiClient.post(
-      '/api/v1/bm/cashbook/daily/manual-entries',
-      data: payload,
+      '/api/v1/bm/cashbook/treasury/bank-deposit',
+      queryParameters: queryParams.isNotEmpty ? queryParams : null,
+      data: {
+        'date': date,
+        'amount': amount,
+        'reason': reason,
+        if (officer != null && officer.isNotEmpty) 'officer': officer,
+        if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
+      },
+    );
+    return response.data as Map<String, dynamic>;
+  }
+
+  /// Post BM-authorized local physical field cash expense
+  Future<Map<String, dynamic>> postCashExpense({
+    required String date,
+    required double amount,
+    required String reason,
+    String? officer,
+    String? reference,
+    String? branch,
+  }) async {
+    final queryParams = <String, dynamic>{};
+    if (branch != null && branch.isNotEmpty) queryParams['branch'] = branch;
+    final response = await _apiClient.post(
+      '/api/v1/bm/cashbook/treasury/cash-expense',
+      queryParameters: queryParams.isNotEmpty ? queryParams : null,
+      data: {
+        'date': date,
+        'amount': amount,
+        'reason': reason,
+        if (officer != null && officer.isNotEmpty) 'officer': officer,
+        if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
+      },
+    );
+    return response.data as Map<String, dynamic>;
+  }
+
+  /// Record explicit bank funding received (Head Office, Other Branch, or Other Area)
+  Future<Map<String, dynamic>> postBankFundingIn({
+    required String date,
+    required String sourceType,
+    required double amount,
+    required String reason,
+    String? reference,
+    String? branch,
+  }) async {
+    final queryParams = <String, dynamic>{};
+    if (branch != null && branch.isNotEmpty) queryParams['branch'] = branch;
+    final response = await _apiClient.post(
+      '/api/v1/bm/cashbook/treasury/bank-funding-in',
+      queryParameters: queryParams.isNotEmpty ? queryParams : null,
+      data: {
+        'date': date,
+        'source_type': sourceType,
+        'amount': amount,
+        'reason': reason,
+        if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
+      },
+    );
+    return response.data as Map<String, dynamic>;
+  }
+
+  /// Submit manual branch-level bank withdrawal request requiring Area Manager approval
+  Future<Map<String, dynamic>> submitBankWithdrawalRequest({
+    required String date,
+    required String category,
+    required double amount,
+    required String reason,
+    String? beneficiary,
+    String? reference,
+    String? branch,
+  }) async {
+    final queryParams = <String, dynamic>{};
+    if (branch != null && branch.isNotEmpty) queryParams['branch'] = branch;
+    final response = await _apiClient.post(
+      '/api/v1/bm/cashbook/treasury/withdrawal-request',
+      queryParameters: queryParams.isNotEmpty ? queryParams : null,
+      data: {
+        'date': date,
+        'category': category,
+        'amount': amount,
+        'reason': reason,
+        if (beneficiary != null && beneficiary.trim().isNotEmpty) 'beneficiary': beneficiary.trim(),
+        if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
+      },
+    );
+    return response.data as Map<String, dynamic>;
+  }
+
+  /// Approve pending CO local field cash expense request
+  Future<Map<String, dynamic>> approveCoCashExpense({
+    required String requestId,
+    String? notes,
+    String? branch,
+  }) async {
+    final queryParams = <String, dynamic>{};
+    if (branch != null && branch.isNotEmpty) queryParams['branch'] = branch;
+    final response = await _apiClient.post(
+      '/api/v1/bm/cashbook/treasury/co-expenses/approve',
+      queryParameters: queryParams.isNotEmpty ? queryParams : null,
+      data: {
+        'request_id': requestId,
+        if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+      },
+    );
+    return response.data as Map<String, dynamic>;
+  }
+
+  /// Reject pending CO local field cash expense request
+  Future<Map<String, dynamic>> rejectCoCashExpense({
+    required String requestId,
+    required String notes,
+    String? branch,
+  }) async {
+    final queryParams = <String, dynamic>{};
+    if (branch != null && branch.isNotEmpty) queryParams['branch'] = branch;
+    final response = await _apiClient.post(
+      '/api/v1/bm/cashbook/treasury/co-expenses/reject',
+      queryParameters: queryParams.isNotEmpty ? queryParams : null,
+      data: {
+        'request_id': requestId,
+        'notes': notes.trim(),
+      },
     );
     return response.data as Map<String, dynamic>;
   }

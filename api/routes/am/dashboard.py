@@ -28,6 +28,7 @@ from api.schemas.am_dashboard import (
     PendingBranchTransferItem,
     PendingBranchEodItem,
     PendingBranchReversalItem,
+    PendingBranchWithdrawalItem,
     BranchHandoverSummary,
     ConfirmBranchEodRequest,
     RejectBranchEodRequest,
@@ -38,6 +39,8 @@ from api.schemas.am_dashboard import (
     RejectTransferRequest,
     ApproveBranchReversalRequest,
     RejectBranchReversalRequest,
+    ApproveBranchWithdrawalRequest,
+    RejectBranchWithdrawalRequest,
     AmActionResponse,
     OfficerProductivityItem,
     BranchOfficerProductivityResponse
@@ -55,9 +58,19 @@ def _check_am_permissions(current_user: CurrentUser):
         )
 
 
+def _check_am_write_permissions(current_user: CurrentUser):
+    role = (current_user.role or "").strip().lower()
+    if role not in ["am", "area manager", "admin", "super admin"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Area Manager write privileges required."
+        )
+
+
 @router.get("/dashboard", response_model=AmDashboardResponse)
 def get_am_dashboard(
     business_date: Optional[str] = Query(None, description="ISO format operational date (YYYY-MM-DD)"),
+    target_date: Optional[str] = Query(None, description="Alias for business_date (YYYY-MM-DD)"),
     start_date: Optional[str] = Query(None, description="Period start date (YYYY-MM-DD)"),
     end_date: Optional[str] = Query(None, description="Period end date (YYYY-MM-DD)"),
     current_user: CurrentUser = Depends(require_role(["AM", "Area Manager", "Admin", "Super Admin", "Director"])),
@@ -72,9 +85,10 @@ def get_am_dashboard(
     _check_am_permissions(current_user)
 
     target_d = date.today()
-    if business_date:
+    effective_date_str = business_date or target_date
+    if effective_date_str:
         try:
-            target_d = date.fromisoformat(business_date)
+            target_d = date.fromisoformat(effective_date_str[:10])
         except Exception:
             target_d = date.today()
 
@@ -101,6 +115,7 @@ def get_am_dashboard(
             pending_branch_transfers=[PendingBranchTransferItem(**t) for t in appr_dict["pending_branch_transfers"]],
             pending_branch_eods=[PendingBranchEodItem(**e) for e in appr_dict["pending_branch_eods"]],
             pending_branch_reversals=[PendingBranchReversalItem(**r) for r in appr_dict.get("pending_branch_reversals", [])],
+            pending_branch_withdrawals=[PendingBranchWithdrawalItem(**w) for w in appr_dict.get("pending_branch_withdrawals", [])],
             can_lock_area=appr_dict.get("can_lock_area", False)
         )
 
@@ -176,6 +191,7 @@ def get_am_approvals_hub(
             pending_branch_transfers=[PendingBranchTransferItem(**t) for t in appr_dict["pending_branch_transfers"]],
             pending_branch_eods=[PendingBranchEodItem(**e) for e in appr_dict["pending_branch_eods"]],
             pending_branch_reversals=[PendingBranchReversalItem(**r) for r in appr_dict.get("pending_branch_reversals", [])],
+            pending_branch_withdrawals=[PendingBranchWithdrawalItem(**w) for w in appr_dict.get("pending_branch_withdrawals", [])],
             can_lock_area=appr_dict.get("can_lock_area", False)
         )
     except Exception as e:
@@ -188,13 +204,13 @@ def get_am_approvals_hub(
 @router.post("/confirm-branch-eod", response_model=AmActionResponse)
 def confirm_branch_eod(
     payload: ConfirmBranchEodRequest,
-    current_user: CurrentUser = Depends(require_role(["AM", "Area Manager", "Admin", "Super Admin", "Director"])),
+    current_user: CurrentUser = Depends(require_role(["AM", "Area Manager", "Admin", "Super Admin"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
     Area Manager confirms an individual branch's EOD daily reconciliation.
     """
-    _check_am_permissions(current_user)
+    _check_am_write_permissions(current_user)
     try:
         closure_d = date.fromisoformat(payload.closure_date)
         res = AreaManagerService.confirm_branch_eod(
@@ -218,13 +234,13 @@ def confirm_branch_eod(
 @router.post("/reject-branch-eod", response_model=AmActionResponse)
 def reject_branch_eod(
     payload: RejectBranchEodRequest,
-    current_user: CurrentUser = Depends(require_role(["AM", "Area Manager", "Admin", "Super Admin", "Director"])),
+    current_user: CurrentUser = Depends(require_role(["AM", "Area Manager", "Admin", "Super Admin"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
     Area Manager returns an individual branch's EOD submission to Branch Manager with notes for correction.
     """
-    _check_am_permissions(current_user)
+    _check_am_write_permissions(current_user)
     try:
         closure_d = date.fromisoformat(payload.closure_date)
         res = AreaManagerService.reject_branch_eod(
@@ -248,13 +264,13 @@ def reject_branch_eod(
 @router.post("/confirm-area-closure", response_model=AmActionResponse)
 def confirm_area_closure(
     payload: ConfirmAreaClosureRequest,
-    current_user: CurrentUser = Depends(require_role(["AM", "Area Manager", "Admin", "Super Admin", "Director"])),
+    current_user: CurrentUser = Depends(require_role(["AM", "Area Manager", "Admin", "Super Admin"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
     Area Manager locks and seals daily operations for the entire Area once all branches are confirmed.
     """
-    _check_am_permissions(current_user)
+    _check_am_write_permissions(current_user)
     try:
         closure_d = date.fromisoformat(payload.closure_date)
         res = AreaManagerService.confirm_area_closure(
@@ -517,7 +533,7 @@ def reject_branch_reversal(
     """
     Area Manager rejects a branch-level correction / treasury reversal.
     """
-    _check_am_permissions(current_user)
+    _check_am_write_permissions(current_user)
     try:
         res = AreaManagerService.reject_branch_reversal(
             uow=uow,
@@ -529,6 +545,62 @@ def reject_branch_reversal(
             success=True,
             message=res["message"],
             details=res
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+
+@router.post("/approve-branch-withdrawal", response_model=AmActionResponse)
+def approve_branch_withdrawal(
+    payload: ApproveBranchWithdrawalRequest,
+    current_user: CurrentUser = Depends(require_role(["AM", "Area Manager", "Admin", "Super Admin"])),
+    uow: SupabaseUnitOfWork = Depends(get_uow)
+):
+    """
+    Area Manager approves a manual branch-level bank withdrawal request and posts CR 1050 atomically.
+    """
+    _check_am_write_permissions(current_user)
+    try:
+        res = AreaManagerService.approve_branch_withdrawal(
+            uow=uow,
+            am_user_id=current_user.id,
+            request_id=payload.request_id,
+            notes=payload.notes,
+        )
+        return AmActionResponse(
+            success=True,
+            message=res["message"],
+            details=res,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+
+@router.post("/reject-branch-withdrawal", response_model=AmActionResponse)
+def reject_branch_withdrawal(
+    payload: RejectBranchWithdrawalRequest,
+    current_user: CurrentUser = Depends(require_role(["AM", "Area Manager", "Admin", "Super Admin"])),
+    uow: SupabaseUnitOfWork = Depends(get_uow)
+):
+    """
+    Area Manager rejects a manual branch-level bank withdrawal request.
+    """
+    _check_am_write_permissions(current_user)
+    try:
+        res = AreaManagerService.reject_branch_withdrawal(
+            uow=uow,
+            am_user_id=current_user.id,
+            request_id=payload.request_id,
+            reason=payload.reason,
+        )
+        return AmActionResponse(
+            success=True,
+            message=res["message"],
+            details=res,
         )
     except ValueError as ve:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))

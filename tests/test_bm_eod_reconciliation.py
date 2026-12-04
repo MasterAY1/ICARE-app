@@ -299,8 +299,8 @@ class TestBmEodReconciliation(unittest.TestCase):
         self.assertTrue(success)
         # 1. Existing 2026-11-30 row must NOT be wiped by blind zeroed upsert
         self.assertEqual(mc_upserts, [])
-        # 2. Subsequent open working days must be rebuilt in chronological order
-        self.assertEqual(rebuilt_dates, [date(2026, 11, 30), date(2026, 12, 2)])
+        # 2. Target day and subsequent open working days must be rebuilt in chronological order
+        self.assertEqual(rebuilt_dates, [date(2026, 11, 27), date(2026, 11, 30), date(2026, 12, 2)])
         # 3. Business date must stay aligned with today_wat (2026-12-02), not rewind to 2026-11-30
         self.assertTrue(any(u.get("cashbook_defaults", {}).get("business_date") == "2026-12-02" for u in branch_updates))
         # 4. EOD confirmation recorded for the actual closed date (2026-11-27)

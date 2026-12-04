@@ -194,6 +194,53 @@ def get_current_scope(current_user: CurrentUser = Depends(get_current_user)) -> 
         )
 
 
+def is_super_admin_role(raw_role: Optional[str]) -> bool:
+    """Returns True strictly for the raw Super Admin authority role."""
+    clean = str(raw_role or "").strip().upper().replace("_", " ")
+    return clean in ("SUPER ADMIN", "SUPERADMIN")
+
+
+def is_super_admin_user(current_user: Optional[CurrentUser]) -> bool:
+    """Checks whether the authenticated user holds strict Super Admin privilege."""
+    if current_user is None:
+        return False
+    return is_super_admin_role(getattr(current_user, "role", None))
+
+
+def require_super_admin():
+    """FastAPI dependency restricting deep technical system controls strictly to Super Admin."""
+    def super_admin_checker(current_user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+        if not is_super_admin_user(current_user):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access forbidden: This technical control is restricted strictly to Super Admin."
+            )
+        return current_user
+    return super_admin_checker
+
+
+def require_role_with_super_admin(allowed_roles: List[str]):
+    """Enforces allowed_roles OR strict raw Super Admin privilege (without elevating regular Admin)."""
+    def role_checker(current_user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+        if is_super_admin_user(current_user):
+            return current_user
+        try:
+            normalized_role = RBACScopeService.normalize_role(current_user.role)
+        except UnknownRoleError:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Access forbidden: Role '{current_user.role}' is unrecognized."
+            )
+        normalized_allowed = [RBACScopeService.normalize_role(r) for r in allowed_roles]
+        if normalized_role not in normalized_allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Access forbidden: Role '{current_user.role}' is not authorized for this operation."
+            )
+        return current_user
+    return role_checker
+
+
 def require_role(allowed_roles: List[str]):
     """Enforces that the authenticated user's role is in allowed_roles."""
     def role_checker(current_user: CurrentUser = Depends(get_current_user)) -> CurrentUser:

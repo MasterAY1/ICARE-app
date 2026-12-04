@@ -292,6 +292,11 @@ class MasterTreasuryTransactionData {
   final String postingDate;
   final String remarks;
   final String label;
+  final String? officerName;
+  final String? reference;
+  final String? paymentChannel;
+  final bool isReversal;
+  final String? categoryLabel;
 
   const MasterTreasuryTransactionData({
     required this.id,
@@ -300,6 +305,11 @@ class MasterTreasuryTransactionData {
     required this.postingDate,
     required this.remarks,
     required this.label,
+    this.officerName,
+    this.reference,
+    this.paymentChannel,
+    this.isReversal = false,
+    this.categoryLabel,
   });
 
   factory MasterTreasuryTransactionData.fromJson(Map<String, dynamic> json) {
@@ -310,6 +320,91 @@ class MasterTreasuryTransactionData {
       postingDate: json['posting_date']?.toString() ?? '',
       remarks: json['remarks']?.toString() ?? '',
       label: json['label']?.toString() ?? '',
+      officerName: json['officer_name']?.toString(),
+      reference: json['reference']?.toString(),
+      paymentChannel: json['payment_channel']?.toString(),
+      isReversal: json['is_reversal'] == true,
+      categoryLabel: json['category_label']?.toString(),
+    );
+  }
+}
+
+class BranchTreasuryRequestData {
+  final String id;
+  final String branchId;
+  final String branchName;
+  final String postingDate;
+  final String requestKind;
+  final String category;
+  final String categoryLabel;
+  final double amount;
+  final String reason;
+  final String? reference;
+  final String? beneficiary;
+  final String? officerId;
+  final String? officerName;
+  final String requestedBy;
+  final String requestedByName;
+  final String status;
+  final String statusLabel;
+  final String? reviewedBy;
+  final String? reviewedByName;
+  final String? reviewedAt;
+  final String? reviewNotes;
+  final String? postedTreasuryId;
+  final String createdAt;
+
+  const BranchTreasuryRequestData({
+    required this.id,
+    required this.branchId,
+    this.branchName = '',
+    required this.postingDate,
+    required this.requestKind,
+    required this.category,
+    this.categoryLabel = '',
+    this.amount = 0.0,
+    required this.reason,
+    this.reference,
+    this.beneficiary,
+    this.officerId,
+    this.officerName,
+    this.requestedBy = '',
+    this.requestedByName = 'Officer',
+    this.status = 'PENDING_AM',
+    this.statusLabel = 'Pending Area Manager',
+    this.reviewedBy,
+    this.reviewedByName,
+    this.reviewedAt,
+    this.reviewNotes,
+    this.postedTreasuryId,
+    this.createdAt = '',
+  });
+
+  factory BranchTreasuryRequestData.fromJson(Map<String, dynamic> json) {
+    return BranchTreasuryRequestData(
+      id: json['id']?.toString() ?? '',
+      branchId: json['branch_id']?.toString() ?? '',
+      branchName: json['branch_name']?.toString() ?? '',
+      postingDate: json['posting_date']?.toString() ?? '',
+      requestKind: json['request_kind']?.toString() ?? '',
+      category: json['category']?.toString() ?? '',
+      categoryLabel: json['category_label']?.toString() ?? '',
+      amount: (json['amount'] as num?)?.toDouble() ?? 0.0,
+      reason: json['reason']?.toString() ?? '',
+      reference: json['reference']?.toString(),
+      beneficiary: json['beneficiary']?.toString(),
+      officerId: json['officer_id']?.toString(),
+      officerName: json['officer_name']?.toString(),
+      requestedBy: json['requested_by']?.toString() ?? '',
+      requestedByName: json['requested_by_name']?.toString() ?? 'Officer',
+      status: json['status']?.toString() ?? 'PENDING_AM',
+      statusLabel: json['status_label']?.toString() ?? 'Pending Area Manager',
+      reviewedBy: json['reviewed_by']?.toString(),
+      reviewedByName: json['reviewed_by_name']?.toString(),
+      reviewedAt: json['reviewed_at']?.toString(),
+      reviewNotes: json['review_notes']?.toString(),
+      postedTreasuryId: json['posted_treasury_id']?.toString(),
+      createdAt: json['created_at']?.toString() ?? '',
     );
   }
 }
@@ -341,11 +436,17 @@ class MasterUnclosedPreviousDateData {
   }
 }
 
+typedef MasterOfficerOption = OfficerOptionData;
+
 class MasterCashbookDailyData {
   final String date;
   final String branch;
   final bool isOpen;
   final String openReason;
+  final String status;
+  final String? eodConfirmationStatus;
+  final String? eodNotes;
+  final bool canCloseDay;
   final MasterCashbookInflowsData inflows;
   final MasterCashbookOutflowsData outflows;
   final double totalInflows;
@@ -355,6 +456,9 @@ class MasterCashbookDailyData {
   final MasterReconciliationTallyData? tally;
   final List<MasterPendingReversalData> pendingReversals;
   final List<MasterTreasuryTransactionData> treasuryTransactions;
+  final List<OfficerOptionData> officers;
+  final List<BranchTreasuryRequestData> pendingCoExpenses;
+  final List<BranchTreasuryRequestData> branchWithdrawalRequests;
   final String adjustmentReason;
   final List<MasterUnclosedPreviousDateData> unclosedPreviousDates;
 
@@ -363,6 +467,10 @@ class MasterCashbookDailyData {
     required this.branch,
     required this.isOpen,
     required this.openReason,
+    this.status = 'Open',
+    this.eodConfirmationStatus,
+    this.eodNotes,
+    this.canCloseDay = false,
     required this.inflows,
     required this.outflows,
     required this.totalInflows,
@@ -372,6 +480,9 @@ class MasterCashbookDailyData {
     this.tally,
     this.pendingReversals = const [],
     this.treasuryTransactions = const [],
+    this.officers = const [],
+    this.pendingCoExpenses = const [],
+    this.branchWithdrawalRequests = const [],
     this.adjustmentReason = '',
     this.unclosedPreviousDates = const [],
   });
@@ -383,6 +494,10 @@ class MasterCashbookDailyData {
       branch: json['branch'] ?? '',
       isOpen: json['is_open'] ?? false,
       openReason: json['open_reason'] ?? '',
+      status: json['status']?.toString() ?? 'Open',
+      eodConfirmationStatus: json['eod_confirmation_status']?.toString(),
+      eodNotes: json['eod_notes']?.toString(),
+      canCloseDay: json['can_close_day'] == true,
       inflows: MasterCashbookInflowsData.fromJson(json['inflows'] ?? {}),
       outflows: MasterCashbookOutflowsData.fromJson(json['outflows'] ?? {}),
       totalInflows: toD(json['total_inflows']),
@@ -396,6 +511,18 @@ class MasterCashbookDailyData {
           [],
       treasuryTransactions: (json['treasury_transactions'] as List<dynamic>?)
               ?.map((e) => MasterTreasuryTransactionData.fromJson(e as Map<String, dynamic>))
+              .toList() ??
+          [],
+      officers: (json['officers'] as List<dynamic>?)
+              ?.map((e) => OfficerOptionData.fromJson(e as Map<String, dynamic>))
+              .toList() ??
+          [],
+      pendingCoExpenses: (json['pending_co_expenses'] as List<dynamic>?)
+              ?.map((e) => BranchTreasuryRequestData.fromJson(e as Map<String, dynamic>))
+              .toList() ??
+          [],
+      branchWithdrawalRequests: (json['branch_withdrawal_requests'] as List<dynamic>?)
+              ?.map((e) => BranchTreasuryRequestData.fromJson(e as Map<String, dynamic>))
               .toList() ??
           [],
       adjustmentReason: json['adjustment_reason']?.toString() ?? '',

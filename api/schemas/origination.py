@@ -13,6 +13,29 @@ class GroupOption(BaseModel):
     display_label: str
 
 
+class LoanProductOption(BaseModel):
+    product_id: str
+    name: str
+    product_category: str = "Finance"
+    repayment_cycle: str = "Weekly"
+    freq: str = "Weekly"
+    max_term: int = 12
+    installments: int = 12
+    interest_rate: float = 12.0
+    markup_rate: float = 11.0
+    contingency_rate: float = 1.0
+    rounding_rule: int = 50
+    force_gap_multiple: int = 0
+    is_one_time: bool = False
+    is_active: bool = True
+    credit_form_fee: float = 0.0
+    risk_premium: float = 0.0
+    processing_fee_rate: float = 0.0
+    savings_requirement: float = 0.0
+    eligibility_threshold: float = 90.0
+    review_meeting_count: int = 12
+
+
 class ClientSearchItem(BaseModel):
     client_id: str
     client_code: str

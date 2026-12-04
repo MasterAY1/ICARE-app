@@ -62,6 +62,16 @@ class IcareRoleUtils {
   static bool isDirector(String? role) => normalizeKey(role) == 'director';
   static bool isAdmin(String? role) => normalizeKey(role) == 'admin';
 
+  /// Strictly distinguishes raw Super Admin from regular Admin for deep technical controls.
+  static bool isSuperAdmin(String? role) {
+    final clean = (role ?? '')
+        .trim()
+        .toUpperCase()
+        .replaceAll('_', ' ')
+        .replaceAll(RegExp(r'\s+'), ' ');
+    return clean == 'SUPER ADMIN' || clean == 'SUPERADMIN';
+  }
+
   /// Executive read-only or administrative oversight (Admin, Super Admin, Director).
   static bool isExecutive(String? role) {
     final key = normalizeKey(role);

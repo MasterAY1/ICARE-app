@@ -254,14 +254,14 @@ class AreaManagerService:
         except Exception:
             pass
 
-        # 3. Consolidated Account 1000 Physical Vault Cash (Index: idx_fle_branch_acct_created)
+        # 3. Consolidated Account 1000 Physical Vault Cash (strictly by posting_date)
         total_vault_cash = 0.0
         try:
             res_leg = uow.client.table("financial_ledger_entries") \
-                .select("branch_id, amount, side") \
+                .select("branch_id, amount, side, financial_transactions!inner(posting_date)") \
                 .in_("branch_id", branch_ids) \
                 .eq("account_code", "1000") \
-                .lte("created_at", f"{date_str}T23:59:59") \
+                .lte("financial_transactions.posting_date", date_str) \
                 .execute()
 
             branch_vault_totals = {bid: 0.0 for bid in branch_ids}
@@ -400,14 +400,14 @@ class AreaManagerService:
             except Exception:
                 pass
 
-        # 3. Vault Cash (Account 1000) batch query
+        # 3. Vault Cash (Account 1000 by posting_date) batch query
         vault_cash_by_branch = {}
         try:
             res_leg = uow.client.table("financial_ledger_entries") \
-                .select("branch_id, amount, side") \
+                .select("branch_id, amount, side, financial_transactions!inner(posting_date)") \
                 .in_("branch_id", assigned_bids) \
                 .eq("account_code", "1000") \
-                .lte("created_at", f"{date_str}T23:59:59") \
+                .lte("financial_transactions.posting_date", date_str) \
                 .execute()
             for r in (res_leg.data or []):
                 bid_k = str(r.get("branch_id"))
@@ -447,7 +447,7 @@ class AreaManagerService:
         # 6. Master cashbook status batch query
         mc_by_branch = {}
         try:
-            mc_q = uow.client.table("master_cashbook").select("branch_id, status, difference") \
+            mc_q = uow.client.table("master_cashbook").select("branch_id, status, closing_balance") \
                 .in_("branch_id", assigned_bids) \
                 .eq("date", date_str) \
                 .execute()
@@ -564,7 +564,8 @@ class AreaManagerService:
             elif bid_s in mc_by_branch:
                 m_rec = mc_by_branch[bid_s]
                 mc_stat = m_rec.get("status")
-                cash_diff = float(m_rec.get("difference") or 0.0)
+                mc_closing = float(m_rec.get("closing_balance") or 0.0)
+                cash_diff = round(mc_closing - float(vault_cash_by_branch.get(bid_s, 0.0)), 2)
                 if mc_stat in ["Closed", "Verified"]:
                     eod_status = "READY_FOR_REVIEW"
 
@@ -1020,7 +1021,7 @@ class AreaManagerService:
                 cor_data = res_cor.data or []
                 t_ids = [str(c["record_id"]) for c in cor_data if c.get("record_type") in ["Treasury", "TreasuryTransaction", "Expense", "Salary", "Fee", "FeeCharged"]]
                 r_ids = [str(c["record_id"]) for c in cor_data if c.get("record_type") in ["Repayment", "Loan"]]
-                s_ids = [str(c["record_id"]) for c in cor_data if c.get("record_type") in ["Savings", "SavingsDeposit", "individual_savings"]]
+                s_ids = [str(c["record_id"]) for c in cor_data if c.get("record_type") in ["Savings", "SavingsDeposit", "individual_savings", "GroupSavings", "group_savings", "InternalSavings", "internal_savings", "LapsSavings", "laps_savings"]]
 
                 am_t_meta = {}
                 if t_ids:
@@ -1049,16 +1050,24 @@ class AreaManagerService:
 
                 am_s_meta = {}
                 if s_ids:
-                    try:
-                        sp_res = uow.client.table("individual_savings").select("id, deposit_amount, clients(name)").in_("id", s_ids).execute()
-                        for s in (sp_res.data or []):
-                            cl_name = (s.get("clients") or {}).get("name") if isinstance(s.get("clients"), dict) else "Member"
-                            am_s_meta[str(s["id"])] = {
-                                "amount": float(s.get("deposit_amount") or 0.0),
-                                "description": f"Savings Deposit: {cl_name}"
-                            }
-                    except Exception:
-                        pass
+                    for sav_tbl, rel_expr, lbl in (
+                        ("individual_savings", "clients(name)", "Individual Savings"),
+                        ("group_savings", "groups(name)", "Group Savings"),
+                        ("internal_savings", "clients(name)", "Internal Savings"),
+                        ("laps_savings", "clients(name)", "LAPS Savings"),
+                    ):
+                        try:
+                            sp_res = uow.client.table(sav_tbl).select(f"id, deposit_amount, withdrawal_amount, {rel_expr}").in_("id", s_ids).execute()
+                            for s in (sp_res.data or []):
+                                rel_obj = s.get("groups") if sav_tbl == "group_savings" else s.get("clients")
+                                cl_name = rel_obj.get("name") if isinstance(rel_obj, dict) else "Member"
+                                s_amt = float(s.get("deposit_amount") or s.get("withdrawal_amount") or 0.0)
+                                am_s_meta[str(s["id"])] = {
+                                    "amount": s_amt,
+                                    "description": f"{lbl}: {cl_name}"
+                                }
+                        except Exception:
+                            pass
 
                 for c in cor_data:
                     u_info = c.get("app_users") or {} if isinstance(c.get("app_users"), dict) else {}
@@ -1082,13 +1091,68 @@ class AreaManagerService:
             except Exception:
                 pass
 
+        # 5. Manual Branch-Level Bank Withdrawal Requests awaiting AM Approval
+        pending_branch_withdrawals = []
+        if assigned_bids:
+            try:
+                from services.branch_treasury_request_service import BranchTreasuryRequestService
+                pending_branch_withdrawals = BranchTreasuryRequestService.list_requests(
+                    uow=uow,
+                    branch_ids=assigned_bids,
+                    status_filter="PENDING_AM",
+                    request_kind="BRANCH_BANK_WITHDRAWAL",
+                )
+            except Exception:
+                pending_branch_withdrawals = []
+
         return {
             "pending_high_value_loans": pending_loans,
             "pending_branch_transfers": pending_transfers,
             "pending_branch_eods": pending_eods,
             "pending_branch_reversals": pending_reversals,
+            "pending_branch_withdrawals": pending_branch_withdrawals,
             "can_lock_area": all(e["is_confirmed"] for e in pending_eods) if pending_eods else False
         }
+
+    @classmethod
+    def approve_branch_withdrawal(
+        cls,
+        uow: UnitOfWork,
+        am_user_id: str,
+        request_id: str,
+        notes: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Area Manager approves a manual branch bank withdrawal request (CR 1050)."""
+        from services.branch_treasury_request_service import BranchTreasuryRequestService
+        assigned = cls.get_assigned_branches(uow, am_user_id)
+        valid_bids = [b["branch_id"] for b in assigned if b.get("branch_id")]
+        return BranchTreasuryRequestService.approve_branch_bank_withdrawal(
+            uow=uow,
+            request_id=request_id,
+            am_user_id=am_user_id,
+            assigned_branch_ids=valid_bids,
+            review_notes=notes,
+        )
+
+    @classmethod
+    def reject_branch_withdrawal(
+        cls,
+        uow: UnitOfWork,
+        am_user_id: str,
+        request_id: str,
+        reason: str
+    ) -> Dict[str, Any]:
+        """Area Manager rejects a manual branch bank withdrawal request."""
+        from services.branch_treasury_request_service import BranchTreasuryRequestService
+        assigned = cls.get_assigned_branches(uow, am_user_id)
+        valid_bids = [b["branch_id"] for b in assigned if b.get("branch_id")]
+        return BranchTreasuryRequestService.reject_branch_bank_withdrawal(
+            uow=uow,
+            request_id=request_id,
+            am_user_id=am_user_id,
+            assigned_branch_ids=valid_bids,
+            review_notes=reason,
+        )
 
     @classmethod
     def approve_branch_reversal(
@@ -1152,6 +1216,7 @@ class AreaManagerService:
     ) -> Dict[str, Any]:
         """
         Area Manager signs off on an individual branch's EOD reconciliation.
+        Requires the Branch Manager to have closed the Master Cashbook first.
         """
         assigned = cls.get_assigned_branches(uow, am_user_id)
         valid_bids = [b["branch_id"] for b in assigned]
@@ -1162,30 +1227,29 @@ class AreaManagerService:
         am_name = user.full_name or user.username if user else "Area Manager"
         date_str = closure_date.isoformat()
 
-        # Derive Account 1000 Vault cash & cash variance as of closure date
+        # Verify Master Cashbook has been closed by BM first
+        res_mc = uow.client.table("master_cashbook").select("status, closing_balance").eq("branch_id", branch_id).eq("date", date_str).execute()
+        if not res_mc.data or str(res_mc.data[0].get("status") or "") not in ("Closed", "Verified"):
+            raise ValueError("Branch Manager must close the Master Cashbook before Area Manager EOD confirmation.")
+        mc_closing = float(res_mc.data[0].get("closing_balance") or 0.0)
+
+        # Derive Account 1000 Vault cash & cash variance strictly by posting_date (unclamped)
         vault_cash = 0.0
         try:
             res_leg = uow.client.table("financial_ledger_entries") \
-                .select("amount, side") \
+                .select("amount, side, financial_transactions!inner(posting_date)") \
                 .eq("branch_id", branch_id) \
                 .eq("account_code", "1000") \
-                .lte("created_at", f"{date_str}T23:59:59") \
+                .lte("financial_transactions.posting_date", date_str) \
                 .execute()
             leg_rows = res_leg.data or []
             deb = sum(float(r["amount"]) for r in leg_rows if r.get("side") == "Debit")
             crd = sum(float(r["amount"]) for r in leg_rows if r.get("side") == "Credit")
-            vault_cash = max(0.0, deb - crd)
+            vault_cash = round(deb - crd, 2)
         except Exception:
             pass
 
-        cash_variance = 0.0
-        try:
-            res_mc = uow.client.table("master_cashbook").select("closing_balance").eq("branch_id", branch_id).eq("date", date_str).execute()
-            if res_mc.data:
-                mc_closing = float(res_mc.data[0].get("closing_balance") or 0.0)
-                cash_variance = round(mc_closing - vault_cash, 2)
-        except Exception:
-            pass
+        cash_variance = round(mc_closing - vault_cash, 2)
 
         # Check existing notes to preserve BM note
         existing = uow.client.table("area_eod_confirmations").select("id, notes").eq("branch_id", branch_id).eq("closure_date", date_str).execute()
@@ -1212,7 +1276,14 @@ class AreaManagerService:
         else:
             uow.client.table("area_eod_confirmations").insert(payload).execute()
 
-        BusinessDateService.invalidate_operational_cache(branch_name=branch_id, target_date=closure_date)
+        # Mark branch Master & CO cashbooks as Verified
+        try:
+            uow.client.table("master_cashbook").update({"status": "Verified"}).eq("branch_id", branch_id).eq("date", date_str).execute()
+            uow.client.table("co_cashbooks").update({"status": "Verified"}).eq("branch_id", branch_id).eq("date", date_str).execute()
+        except Exception:
+            pass
+
+        BusinessDateService.invalidate_operational_cache(branch_name_or_id=branch_id, target_date=closure_date)
 
         return {
             "success": True,
@@ -1234,7 +1305,8 @@ class AreaManagerService:
         reason: str
     ) -> Dict[str, Any]:
         """
-        Area Manager returns/rejects a branch EOD submission with notes for BM correction.
+        Area Manager returns/rejects a branch EOD submission with notes for BM correction
+        and reopens both master_cashbook and co_cashbooks so corrections can be posted.
         """
         assigned = cls.get_assigned_branches(uow, am_user_id)
         valid_bids = [b["branch_id"] for b in assigned]
@@ -1266,7 +1338,18 @@ class AreaManagerService:
         else:
             uow.client.table("area_eod_confirmations").insert(payload).execute()
 
-        BusinessDateService.invalidate_operational_cache(branch_name=branch_id, target_date=closure_date)
+        # Reopen Master & CO cashbooks so BM is never locked out from correcting returned EOD
+        try:
+            uow.client.table("master_cashbook").update({
+                "status": "Open",
+                "verified_by": None,
+                "verified_at": None,
+            }).eq("branch_id", branch_id).eq("date", date_str).execute()
+            uow.client.table("co_cashbooks").update({"status": "COMPLETED"}).eq("branch_id", branch_id).eq("date", date_str).execute()
+        except Exception:
+            pass
+
+        BusinessDateService.invalidate_operational_cache(branch_name_or_id=branch_id, target_date=closure_date)
 
         return {
             "success": True,
@@ -1312,7 +1395,7 @@ class AreaManagerService:
         }).in_("branch_id", assigned_bids).eq("closure_date", date_str).execute()
 
         for bid in assigned_bids:
-            BusinessDateService.invalidate_operational_cache(branch_name=bid, target_date=closure_date)
+            BusinessDateService.invalidate_operational_cache(branch_name_or_id=bid, target_date=closure_date)
 
         return {
             "success": True,

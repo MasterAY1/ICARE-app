@@ -88,16 +88,27 @@ class FinancialReconciliationService:
                 if str(r.get("fee_type") or "").upper() not in ("MISC_FEE", "MARKUP_11", "MARKUP_20", "CONTINGENCY")
             )
 
-            # Vault Cash Sweeps & Branch Cash Expenses on date
-            res_tr = uow.client.table("treasury_transactions").select("amount, transaction_type") \
+            # Vault Cash Sweeps & Local Cash Expenses on date (excludes Bank-channel rows)
+            res_tr = uow.client.table("treasury_transactions") \
+                .select("amount, transaction_type, payment_channel, is_reversal, reference") \
                 .eq("branch_id", branch_id).eq("posting_date", p_date_str).execute()
+            bank_only_types = {
+                "SALARY", "HO_TRANSFER_IN", "HO_TRANSFER_OUT",
+                "INTER_BRANCH_IN", "INTER_BRANCH_OUT",
+                "INTER_AREA_IN", "INTER_AREA_OUT", "ASSET_PROGRAM"
+            }
             for t in (res_tr.data or []):
                 t_amt = float(t.get("amount") or 0.0)
                 t_type = str(t.get("transaction_type") or "").upper()
+                t_chan = str(t.get("payment_channel") or "").upper()
+                if t_chan == "BANK" or t_type in bank_only_types:
+                    continue
+                is_rev = bool(t.get("is_reversal")) or str(t.get("reference") or "").startswith("REV-")
+                sign = -1.0 if is_rev else 1.0
                 if t_type in ("BANK_WITHDRAWAL", "FLOAT"):
-                    tr_net_total += t_amt
+                    tr_net_total += sign * t_amt
                 elif t_type in ("BANK_DEPOSIT", "OFFICE_EXPENSE", "VAULT_ADJUSTMENT"):
-                    tr_net_total -= t_amt
+                    tr_net_total -= sign * t_amt
 
             audit_views_total = round(rep_date_total + sav_date_total + fee_date_total + tr_net_total, 2)
         except Exception:
@@ -109,11 +120,7 @@ class FinancialReconciliationService:
             res_u = uow.client.table("app_users").select("id, role, username").eq("branch_id", branch_id).execute()
             co_ids = {
                 str(u["id"]) for u in (res_u.data or [])
-                if u.get("id") and (
-                    "co" in str(u.get("role") or "").lower()
-                    or "credit" in str(u.get("role") or "").lower()
-                    or str(u.get("username") or "").lower().startswith("co")
-                )
+                if MasterCashbookProjectionBuilder._is_credit_officer_user(u)
             }
             res_co = uow.client.table("co_cashbooks").select("officer_id, opening_balance, total_inflows, total_outflows") \
                 .eq("branch_id", branch_id).eq("date", p_date_str).execute()
@@ -176,17 +183,28 @@ class FinancialReconciliationService:
                 if str(r.get("fee_type") or "").upper() not in ("MISC_FEE", "MARKUP_11", "MARKUP_20", "CONTINGENCY")
             )
 
-            dash_tr_res = uow.client.table("treasury_transactions").select("amount, transaction_type") \
+            dash_tr_res = uow.client.table("treasury_transactions") \
+                .select("amount, transaction_type, payment_channel, is_reversal, reference") \
                 .eq("branch_id", branch_id) \
                 .eq("posting_date", p_date_str).execute()
             dash_tr_net = 0.0
+            bank_only_types = {
+                "SALARY", "HO_TRANSFER_IN", "HO_TRANSFER_OUT",
+                "INTER_BRANCH_IN", "INTER_BRANCH_OUT",
+                "INTER_AREA_IN", "INTER_AREA_OUT", "ASSET_PROGRAM"
+            }
             for t in (dash_tr_res.data or []):
                 t_amt = float(t.get("amount") or 0.0)
                 t_type = str(t.get("transaction_type") or "").upper()
+                t_chan = str(t.get("payment_channel") or "").upper()
+                if t_chan == "BANK" or t_type in bank_only_types:
+                    continue
+                is_rev = bool(t.get("is_reversal")) or str(t.get("reference") or "").startswith("REV-")
+                sign = -1.0 if is_rev else 1.0
                 if t_type in ("BANK_WITHDRAWAL", "FLOAT"):
-                    dash_tr_net += t_amt
+                    dash_tr_net += sign * t_amt
                 elif t_type in ("BANK_DEPOSIT", "OFFICE_EXPENSE", "VAULT_ADJUSTMENT"):
-                    dash_tr_net -= t_amt
+                    dash_tr_net -= sign * t_amt
 
             dashboard_total = round(dash_rep + dash_sav + dash_fees + dash_tr_net, 2)
         except Exception:
@@ -721,11 +739,7 @@ class FinancialReconciliationService:
         try:
             res_off = uow.client.table("app_users").select("id, role, username").eq("branch_id", branch_id).execute()
             for o in (res_off.data or []):
-                if o.get("id") and (
-                    "co" in str(o.get("role") or "").lower()
-                    or "credit" in str(o.get("role") or "").lower()
-                    or str(o.get("username") or "").lower().startswith("co")
-                ):
+                if MasterCashbookProjectionBuilder._is_credit_officer_user(o):
                     CoCashbookProjectionBuilder.rebuild_co_projection(uow, branch_id, o["id"], posting_date)
                     rebuilt_officers += 1
         except Exception:

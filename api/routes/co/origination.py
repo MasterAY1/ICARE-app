@@ -12,10 +12,10 @@ import uuid
 from PIL import Image, ImageOps
 from fastapi import APIRouter, Depends, HTTPException, Query, status, UploadFile, File, Form
 from database.repositories.unit_of_work import SupabaseUnitOfWork
-from api.dependencies import get_uow, get_current_user, require_role, check_branch_access
+from api.dependencies import get_uow, get_current_user, require_role, require_role_with_super_admin, check_branch_access
 from services.rbac_scope_service import RBACScopeService
 from api.schemas.origination import (
-    GroupOption, ClientSearchItem, ClientProfileDetails, GuarantorDetails,
+    GroupOption, LoanProductOption, ClientSearchItem, ClientProfileDetails, GuarantorDetails,
     RegisterClientInput, RegisterClientResponse,
     EligibilityCheckRequest, EligibilityCheckResponse,
     SchedulePreviewRequest, SchedulePreviewItem, SchedulePreviewResponse,
@@ -124,6 +124,44 @@ def _resolve_meeting_day(uow: SupabaseUnitOfWork, client_id: str, group_id: Opti
     return ""
 
 
+@router.get("/products", response_model=List[LoanProductOption])
+def get_origination_products(
+    include_inactive: bool = Query(False, description="Include inactive products (Admin/Super Admin only)"),
+    current_user: CurrentUser = Depends(require_role(["CO", "Credit Officer", "Officer", "BM", "Branch Manager", "AM", "Area Manager", "Procurement Officer", "Asset Manager", "Admin", "Super Admin"])),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    """Returns authoritative DB-backed loan products and live interest/contingency parameters."""
+    norm_role = RBACScopeService.normalize_role(current_user.role)
+    show_inactive = bool(include_inactive and norm_role == "Admin")
+    products = LoanProductEngine.load_products(uow, include_inactive=show_inactive)
+    if norm_role == "CO" and getattr(current_user, "allowed_products", None):
+        allowed_set = {str(p).strip().lower() for p in current_user.allowed_products if p}
+        if allowed_set:
+            products = [p for p in products if str(p.get("name") or "").strip().lower() in allowed_set]
+    return [LoanProductOption(**{
+        "product_id": str(p.get("product_id") or ""),
+        "name": str(p.get("name") or ""),
+        "product_category": str(p.get("product_category") or "Finance"),
+        "repayment_cycle": str(p.get("repayment_cycle") or "Weekly"),
+        "freq": str(p.get("freq") or p.get("repayment_cycle") or "Weekly"),
+        "max_term": int(p.get("max_term") or p.get("installments") or 12),
+        "installments": int(p.get("installments") or p.get("max_term") or 12),
+        "interest_rate": float(p.get("interest_rate") or 0.0),
+        "markup_rate": float(p.get("markup_rate") or 0.0),
+        "contingency_rate": float(p.get("contingency_rate") or 0.0),
+        "rounding_rule": int(p.get("rounding_rule") or 50),
+        "force_gap_multiple": int(p.get("force_gap_multiple") or 0),
+        "is_one_time": bool(p.get("is_one_time", False)),
+        "is_active": bool(p.get("is_active", True)),
+        "credit_form_fee": float(p.get("credit_form_fee") or 0.0),
+        "risk_premium": float(p.get("risk_premium") or 0.0),
+        "processing_fee_rate": float(p.get("processing_fee_rate") or 0.0),
+        "savings_requirement": float(p.get("savings_requirement") or 0.0),
+        "eligibility_threshold": float(p.get("eligibility_threshold") or 90.0),
+        "review_meeting_count": int(p.get("review_meeting_count") or 12),
+    }) for p in products]
+
+
 @router.get("/business-date")
 def get_origination_business_date(
     current_user: CurrentUser = Depends(require_role(["CO", "Credit Officer", "Officer", "BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin"])),
@@ -163,7 +201,7 @@ def get_branch_asset_catalog(
 @router.post("/branch-inventory/adjust", response_model=AdjustBranchInventoryResponse)
 def adjust_branch_asset_inventory(
     payload: AdjustBranchInventoryInput,
-    current_user: CurrentUser = Depends(require_role(["Procurement Officer", "Asset Manager"])),
+    current_user: CurrentUser = Depends(require_role_with_super_admin(["Procurement Officer", "Asset Manager"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
@@ -458,24 +496,30 @@ def preview_loan_schedule(
     closed_dates = BusinessDateService.expand_closure_dates(closures)
 
     setup = LoanProductEngine.calculate_loan_setup(
-        payload.requested_amount, payload.product_type, payload.product_category
+        payload.requested_amount, payload.product_type, payload.product_category, uow=uow
     )
     interest = float(setup.get("interest", 0.0))
     duration = int(setup.get("duration", 12) or 1)
     cycle = str(setup.get("freq", "Weekly"))
+    is_one_time_prod = bool(
+        setup.get("is_one_time")
+        or cycle == "One-Time"
+        or "cash and carry" in payload.product_type.lower()
+        or "cash & carry" in payload.product_type.lower()
+    )
 
     initial_dp = max(0.0, float(payload.cash_downpayment or 0.0) + float(payload.savings_downpayment or 0.0))
     gap_fee = max(0.0, float(payload.gap_fee or 0.0))
 
-    if payload.product_category == "Asset":
+    if payload.product_category == "Asset" and not is_one_time_prod:
         total_cost = payload.requested_amount + interest
         active_credit = max(0.0, total_cost - initial_dp)
         expected_inst = round(active_credit / duration, 2) if duration > 0 else 0.0
         total_upfront = 0.0
         gap_fee = 0.0
-    elif "cash and carry" in payload.product_type.lower() or "cash & carry" in payload.product_type.lower():
-        active_credit = payload.requested_amount
-        expected_inst = payload.requested_amount
+    elif is_one_time_prod:
+        active_credit = payload.requested_amount + interest
+        expected_inst = active_credit
         gap_fee = 0.0
         total_upfront = 0.0
     else:
@@ -483,7 +527,7 @@ def preview_loan_schedule(
         expected_inst = round(active_credit / duration, 2) if duration > 0 else 0.0
         total_upfront = interest + gap_fee
 
-    if cycle == "One-Time" or "cash and carry" in payload.product_type.lower() or "cash & carry" in payload.product_type.lower():
+    if is_one_time_prod:
         return SchedulePreviewResponse(
             product_type=payload.product_type,
             product_category=payload.product_category,
@@ -973,15 +1017,16 @@ def apply_for_loan(
         except Exception:
             pass
 
-    # 3. Product parameters & interest calculation via authoritative LoanProductEngine
+    # 3. Product parameters & interest calculation via authoritative DB-backed LoanProductEngine
     setup = LoanProductEngine.calculate_loan_setup(
-        payload.requested_amount, payload.product_type, payload.product_category
+        payload.requested_amount, payload.product_type, payload.product_category, uow=uow
     )
     interest = float(setup.get("interest", 0.0))
     duration = int(setup.get("duration", 12) or 1)
     cycle = str(setup.get("freq", "Weekly"))
-    is_cash_and_carry = (
-        "cash and carry" in payload.product_type.lower()
+    is_cash_and_carry = bool(
+        setup.get("is_one_time")
+        or "cash and carry" in payload.product_type.lower()
         or "cash & carry" in payload.product_type.lower()
         or cycle == "One-Time"
     )
@@ -1117,6 +1162,16 @@ def apply_for_loan(
         "total_due": final_active_credit,
         "gap_fee": gap_fee,
         "upfront_interest": interest if (payload.product_category == "Finance" and not is_cash_and_carry) else 0.0,
+        "upfront_markup": float(setup.get("markup", 0.0)) if (payload.product_category == "Finance" and not is_cash_and_carry) else 0.0,
+        "upfront_contingency": float(setup.get("contingency", 0.0)) if (payload.product_category == "Finance" and not is_cash_and_carry) else 0.0,
+        "interest_rate_pct": float(setup.get("rate_pct", 0.0)),
+        "markup_rate_pct": float(setup.get("markup_rate_pct", 0.0)),
+        "contingency_rate_pct": float(setup.get("contingency_rate_pct", 0.0)),
+        "duration": duration,
+        "repayment_cycle": str(setup.get("freq", cycle)),
+        "is_one_time": is_cash_and_carry,
+        "rounding_rule": int(setup.get("rounding_rule", 50)),
+        "force_gap_multiple": int(setup.get("force_gap_multiple", 0)),
         "total_upfront_required": total_upfront_required,
         "asset_items": resolved_asset_items,
         "asset_summary": resolved_asset_summary or None,
@@ -1379,10 +1434,18 @@ def disburse_loan(
 
     if loan_amt <= 0:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Loan principal amount must be greater than zero.")
-    setup = LoanProductEngine.calculate_loan_setup(loan_amt, product, loan_row.get("product_category") or "Finance")
+    snapped_record = extra_row if (isinstance(extra_row, dict) and extra_row.get("interest_rate_pct") is not None) else None
+    setup = LoanProductEngine.calculate_loan_setup(
+        loan_amt, product, loan_row.get("product_category") or "Finance", uow=uow, product_record=snapped_record
+    )
     loan_freq = str(setup.get("freq", "Daily"))
     duration_in_installments = int(setup.get("duration", 60) or 1)
-    is_cash_and_carry = "cash and carry" in product.lower() or "cash & carry" in product.lower() or loan_freq == "One-Time"
+    is_cash_and_carry = bool(
+        setup.get("is_one_time")
+        or "cash and carry" in product.lower()
+        or "cash & carry" in product.lower()
+        or loan_freq == "One-Time"
+    )
 
     if is_cash_and_carry:
         final_start_date = disb_date

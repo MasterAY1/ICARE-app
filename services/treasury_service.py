@@ -29,6 +29,11 @@ class TreasuryService:
         if not username:
             raise ValueError("Officer username is required but was not provided.")
         try:
+            uuid.UUID(str(username))
+            return str(username)
+        except ValueError:
+            pass
+        try:
             res = uow.client.table("app_users").select("id").eq("username", username).execute()
             if res.data:
                 return res.data[0]["id"]
@@ -37,14 +42,26 @@ class TreasuryService:
         raise ValueError(f"Officer '{username}' not found.")
 
     @classmethod
-    def post_treasury_transaction(cls, uow: SupabaseUnitOfWork, tx_type: str, amount: float, branch: str, officer: str, reference: str = None, remarks: str = None, posting_date: Optional[Any] = None) -> str:
+    def post_treasury_transaction(
+        cls,
+        uow: SupabaseUnitOfWork,
+        tx_type: str,
+        amount: float,
+        branch: str,
+        officer: str,
+        reference: str = None,
+        remarks: str = None,
+        posting_date: Optional[Any] = None,
+        actor_role: str = "Branch Manager",
+        extra_payload: Optional[dict] = None,
+    ) -> str:
         if amount <= 0:
             raise ValueError("Amount must be greater than zero.")
 
         branch_id = cls._resolve_branch_id(uow, branch)
         officer_id = cls._resolve_officer_id(uow, officer)
         record_id = str(uuid.uuid4())
-        
+
         target_date = posting_date if posting_date else date.today()
         if hasattr(target_date, 'date') and callable(target_date.date):
             target_date = target_date.date()
@@ -58,44 +75,67 @@ class TreasuryService:
         if not is_open:
             raise ValueError(f"Operational Restriction: Cannot post treasury transaction. {reason}.")
 
-        # Resolve event type & Bank vs Vault payment channel
+        # Resolve event type, DB transaction_type (check-constrained), and Bank vs Vault channel
         mapping = {
             "HO_TRANSFER_IN": "CashTransferred_HO_In",
             "HO_TRANSFER_OUT": "CashTransferred_HO_Out",
             "BANK_DEPOSIT": "BankDeposited",
             "BANK_WITHDRAWAL": "BankWithdrawn",
             "OFFICE_EXPENSE": "ExpenseRecorded",
+            "BANK_OFFICE_EXPENSE": "BankExpenseRecorded",
+            "OTHER_BANK_WITHDRAWAL": "BankExpenseRecorded",
             "SALARY": "SalaryPaid",
+            "STAFF_SALARY": "SalaryPaid",
             "FLOAT": "VaultAdjusted_In",
             "VAULT_ADJUSTMENT": "ExpenseRecorded",
             "INTER_BRANCH_IN": "CashTransferred_HO_In",
             "INTER_BRANCH_OUT": "CashTransferred_HO_Out",
             "INTER_AREA_IN": "CashTransferred_HO_In",
             "INTER_AREA_OUT": "CashTransferred_HO_Out",
-            "ASSET_PROGRAM": "CashTransferred_HO_Out"
+            "ASSET_PROGRAM": "CashTransferred_HO_Out",
+        }
+        db_tx_type_map = {
+            "BANK_OFFICE_EXPENSE": "OFFICE_EXPENSE",
+            "OTHER_BANK_WITHDRAWAL": "OFFICE_EXPENSE",
+            "STAFF_SALARY": "SALARY",
         }
         event_type = mapping.get(tx_type, "ExpenseRecorded")
-        bank_channel_events = {"CashTransferred_HO_In", "CashTransferred_HO_Out", "SalaryPaid"}
+        db_tx_type = db_tx_type_map.get(tx_type, tx_type)
+        bank_channel_events = {
+            "CashTransferred_HO_In",
+            "CashTransferred_HO_Out",
+            "SalaryPaid",
+            "BankExpenseRecorded",
+        }
         is_bank_channel = event_type in bank_channel_events
+        payment_channel = "BANK" if is_bank_channel else "VAULT"
         evt_id = str(uuid.uuid4())
+
+        payload_dict = {
+            "branch": branch,
+            "branch_id": branch_id,
+            "officer": officer,
+            "officer_id": officer_id,
+            "amount": amount,
+            "reference": reference or record_id,
+            "narration": remarks or f"Treasury {tx_type} transaction.",
+            "transaction_type": db_tx_type,
+            "category": tx_type,
+            "classification": event_type,
+            "payment_channel": payment_channel,
+            "cash_paid": not is_bank_channel,
+            "date": p_date_str,
+            "posting_date": p_date_str,
+        }
+        if isinstance(extra_payload, dict):
+            payload_dict.update(extra_payload)
 
         event = DomainEvent(
             event_id=evt_id,
             aggregate_id=record_id,
             aggregate_type="Treasury",
             event_type=event_type,
-            payload={
-                "branch": branch,
-                "officer": officer,
-                "amount": amount,
-                "reference": reference or record_id,
-                "narration": remarks or f"Treasury {tx_type} transaction.",
-                "transaction_type": tx_type,
-                "classification": event_type,
-                "payment_channel": "BANK" if is_bank_channel else "VAULT",
-                "cash_paid": not is_bank_channel,
-                "date": p_date_str
-            }
+            payload=payload_dict,
         )
 
         operations = []
@@ -109,10 +149,13 @@ class TreasuryService:
                 "posting_date": p_date_str,
                 "branch_id": branch_id,
                 "officer_id": officer_id,
-                "transaction_type": tx_type,
+                "transaction_type": db_tx_type,
                 "amount": amount,
                 "reference": reference or "",
-                "remarks": remarks or ""
+                "remarks": remarks or "",
+                "payment_channel": payment_channel,
+                "is_reversal": False,
+                "category": tx_type,
             }
         })
 
@@ -135,19 +178,35 @@ class TreasuryService:
         tx_id, post_op = FinancialPostingEngine.post_event(uow, event, defer_commit=True)
         operations.append(post_op)
 
-        # Execute all accumulated operations atomically (ATOM-001)
-        uow.client.rpc("atomic_execute_operations", {"p_operations": operations}).execute()
+        # 4. Atomic Audit Log Entry
+        operations.append({
+            "type": "insert",
+            "table": "audit_logs",
+            "record": {
+                "user_id": officer_id,
+                "action": f"TREASURY_{tx_type}",
+                "description": (
+                    f"{tx_type} (₦{amount:,.2f}, channel={payment_channel}) on {p_date_str}: "
+                    f"{remarks or 'No remarks'}"
+                ),
+                "table_name": "treasury_transactions",
+                "record_id": record_id,
+            }
+        })
 
-        # Audit Log
+        # Execute all accumulated operations atomically
+        uow.client.rpc("atomic_execute_branch_treasury_ops", {"p_operations": operations}).execute()
+
+        # Supplementary User Audit Trail
         try:
             uow.audit.log_action(
                 user=officer,
-                role="Credit Officer",
+                role=actor_role,
                 action=f"Treasury Transaction: {tx_type}",
                 table_name="treasury_transactions",
                 record_id=record_id,
                 old_value=None,
-                new_value={"amount": amount}
+                new_value={"amount": amount, "payment_channel": payment_channel, "category": tx_type}
             )
         except Exception:
             pass
@@ -223,6 +282,7 @@ class TreasuryService:
             reversal_ev_map = {
                 "FeeCharged": "FeeReversed",
                 "ExpenseRecorded": "ExpenseReversed",
+                "BankExpenseRecorded": "BankExpenseReversed",
                 "SalaryPaid": "SalaryReversed",
                 "BankDeposited": "BankDepositReversed",
                 "BankWithdrawn": "BankWithdrawalReversed",
@@ -230,7 +290,7 @@ class TreasuryService:
                 "CashTransferred_HO_Out": "CashTransferred_HO_Out_Reversed",
                 "VaultAdjusted_In": "VaultAdjusted_In_Reversed",
             }
-            rev_event_type = reversal_ev_map.get(orig_ev_type, "ExpenseReversed")
+            rev_event_type = reversal_ev_map.get(orig_ev_type, "BankExpenseReversed" if orig_acc == "1050" else "ExpenseReversed")
             
             new_id = str(uuid.uuid4())
             from services.business_date_service import BusinessDateService
@@ -287,7 +347,7 @@ class TreasuryService:
             }]
             tx_id, post_op = FinancialPostingEngine.post_event(uow, rev_event, defer_commit=True)
             operations.append(post_op)
-            uow.client.rpc("atomic_execute_operations", {"p_operations": operations}).execute()
+            uow.client.rpc("atomic_execute_branch_treasury_ops", {"p_operations": operations}).execute()
             
             try:
                 uow.cashbook.rebuild_projection(uow, b_id_resolved, ev_target_date)
@@ -296,8 +356,45 @@ class TreasuryService:
             return new_id
 
         orig = res.data[0]
-        orig_type = orig.get("transaction_type")
+        if orig.get("is_reversal") or str(orig.get("reference") or "").startswith("REV-"):
+            raise ValueError("This treasury entry is already a reversal record and cannot be reversed again.")
+
+        # Idempotency guard: prevent duplicate reversal of the same original transaction
+        try:
+            res_existing_rev = (
+                uow.client.table("treasury_transactions")
+                .select("id")
+                .eq("reversal_of", original_tx_id)
+                .limit(1)
+                .execute()
+            )
+            if isinstance(getattr(res_existing_rev, "data", None), list) and res_existing_rev.data:
+                raise ValueError("This treasury transaction has already been reversed.")
+        except ValueError:
+            raise
+        except Exception:
+            pass
+
+        orig_type = str(orig.get("transaction_type") or "")
+        orig_category = str(orig.get("category") or orig_type)
         orig_acc = cls._detect_original_cash_account(uow, orig.get("reference") or original_tx_id)
+        bank_only_types = {
+            "SALARY",
+            "HO_TRANSFER_IN",
+            "HO_TRANSFER_OUT",
+            "INTER_BRANCH_IN",
+            "INTER_BRANCH_OUT",
+            "INTER_AREA_IN",
+            "INTER_AREA_OUT",
+            "ASSET_PROGRAM",
+        }
+        orig_channel = str(orig.get("payment_channel") or "").strip().upper()
+        if orig_channel not in ("BANK", "VAULT"):
+            orig_channel = (
+                "BANK"
+                if (orig_acc == "1050" or orig_type in bank_only_types or orig_category in {"BANK_OFFICE_EXPENSE", "OTHER_BANK_WITHDRAWAL", "STAFF_SALARY"})
+                else "VAULT"
+            )
         amount = float(orig.get("amount") or 0.0)
         branch_id = orig.get("branch_id")
         officer_id = orig.get("officer_id")
@@ -312,13 +409,19 @@ class TreasuryService:
             "ASSET_PROGRAM": ("ASSET_PROGRAM", "CashTransferred_HO_Out_Reversed"),
             "BANK_DEPOSIT": ("BANK_DEPOSIT", "BankDepositReversed"),
             "BANK_WITHDRAWAL": ("BANK_WITHDRAWAL", "BankWithdrawalReversed"),
-            "OFFICE_EXPENSE": ("OFFICE_EXPENSE", "ExpenseReversed"),
+            "OFFICE_EXPENSE": (
+                "OFFICE_EXPENSE",
+                "BankExpenseReversed" if orig_channel == "BANK" else "ExpenseReversed",
+            ),
             "SALARY": ("SALARY", "SalaryReversed"),
             "FLOAT": ("FLOAT", "VaultAdjusted_In_Reversed" if orig_acc == "1000" else "CashTransferred_HO_In_Reversed"),
-            "VAULT_ADJUSTMENT": ("VAULT_ADJUSTMENT", "ExpenseReversed")
+            "VAULT_ADJUSTMENT": ("VAULT_ADJUSTMENT", "ExpenseReversed"),
         }
 
-        comp_tx_type, rev_event_type = reversal_map.get(orig_type, ("OFFICE_EXPENSE", "ExpenseReversed"))
+        comp_tx_type, rev_event_type = reversal_map.get(
+            orig_type,
+            ("OFFICE_EXPENSE", "BankExpenseReversed" if orig_channel == "BANK" else "ExpenseReversed"),
+        )
         new_id = str(uuid.uuid4())
         from services.business_date_service import BusinessDateService
         if posting_date is not None:
@@ -351,7 +454,11 @@ class TreasuryService:
                 "transaction_type": comp_tx_type,
                 "amount": amount,
                 "reference": f"REV-{original_tx_id[:8]}",
-                "remarks": f"REVERSAL of {orig_type} #{original_tx_id[:8]}. Reason: {reason} (by {reversed_by})"
+                "remarks": f"Reversal of {orig_type} ({original_tx_id[:8]}): {reason} (Approved by {reversed_by})",
+                "payment_channel": orig_channel,
+                "is_reversal": True,
+                "reversal_of": original_tx_id,
+                "category": orig_category,
             }
         })
 
@@ -367,10 +474,12 @@ class TreasuryService:
                 "date": p_date_str,
                 "posting_date": p_date_str,
                 "reference": new_id,
-                "narration": f"REVERSAL of Treasury {orig_type} ({original_tx_id}). Reason: {reason}",
+                "narration": f"Reversal of Treasury {orig_type} ({original_tx_id}): {reason}",
                 "transaction_type": comp_tx_type,
-                "original_cash_account": orig_acc,
-                "classification": rev_event_type
+                "category": orig_category,
+                "payment_channel": orig_channel,
+                "original_cash_account": "1050" if orig_channel == "BANK" else orig_acc,
+                "classification": rev_event_type,
             }
         )
 
@@ -391,7 +500,19 @@ class TreasuryService:
         tx_id, post_op = FinancialPostingEngine.post_event(uow, rev_event, defer_commit=True)
         operations.append(post_op)
 
-        uow.client.rpc("atomic_execute_operations", {"p_operations": operations}).execute()
+        operations.append({
+            "type": "insert",
+            "table": "audit_logs",
+            "record": {
+                "user_id": officer_id,
+                "action": f"TREASURY_REVERSAL_{orig_type}",
+                "description": f"Reversed treasury {orig_type} ({original_tx_id}) for ₦{amount:,.2f}: {reason}",
+                "table_name": "treasury_transactions",
+                "record_id": new_id,
+            }
+        })
+
+        uow.client.rpc("atomic_execute_branch_treasury_ops", {"p_operations": operations}).execute()
 
         try:
             uow.cashbook.rebuild_projection(uow, branch_id, today_date)

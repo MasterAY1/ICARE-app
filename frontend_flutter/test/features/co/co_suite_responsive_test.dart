@@ -959,8 +959,8 @@ void main() {
         expect(find.byType(BarChart), findsOneWidget);
         expect(find.byType(PieChart), findsOneWidget);
         if (width < 900) {
-          await tester.ensureVisible(find.text('EOD Inputs').first);
-          await tester.tap(find.text('EOD Inputs').first);
+          await tester.ensureVisible(find.text('Deposits & Expenses').first);
+          await tester.tap(find.text('Deposits & Expenses').first);
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
           expect(find.text('Record Client Fee'), findsOneWidget);
@@ -976,8 +976,7 @@ void main() {
         themeMode: ThemeMode.light,
         failClientFees: true,
       );
-      await tester.ensureVisible(find.text('End of Day Balance & Outflows'));
-      await tester.tap(find.text('End of Day Balance & Outflows'));
+      await tester.ensureVisible(find.text('Bank Deposits & Field Cash Expenses'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.byType(CoInlineErrorCard), findsOneWidget);

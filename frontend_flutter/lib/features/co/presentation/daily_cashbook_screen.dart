@@ -58,10 +58,14 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
   int _mobileLedgerSubTab = 0; // 0: Inflows (Debit), 1: Outflows (Credit)
   bool _mobileShowAllLedgerItems = false;
 
-  // EOD Form Controllers (Opening Balance, Office Expenses, Bank Deposited)
+  // EOD Form & Itemized Treasury Controllers
   final TextEditingController _openingCtrl = TextEditingController();
-  final TextEditingController _expensesCtrl = TextEditingController();
-  final TextEditingController _bankDepCtrl = TextEditingController();
+  final TextEditingController _depositAmtCtrl = TextEditingController();
+  final TextEditingController _depositRefCtrl = TextEditingController();
+  final TextEditingController _depositReasonCtrl = TextEditingController();
+  final TextEditingController _expenseAmtCtrl = TextEditingController();
+  final TextEditingController _expenseRefCtrl = TextEditingController();
+  final TextEditingController _expenseReasonCtrl = TextEditingController();
 
   // Reversal Hub Controllers
   String? _selectedRevOptionId;
@@ -74,14 +78,20 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
   IconData _statusBannerIcon = Icons.check_circle_outline;
 
   bool _isSubmittingEod = false;
+  bool _isSubmittingDeposit = false;
+  bool _isSubmittingExpense = false;
   bool _isSubmittingReversal = false;
   String? _lastLoadedKey;
 
   @override
   void dispose() {
     _openingCtrl.dispose();
-    _expensesCtrl.dispose();
-    _bankDepCtrl.dispose();
+    _depositAmtCtrl.dispose();
+    _depositRefCtrl.dispose();
+    _depositReasonCtrl.dispose();
+    _expenseAmtCtrl.dispose();
+    _expenseRefCtrl.dispose();
+    _expenseReasonCtrl.dispose();
     _revReasonCtrl.dispose();
     super.dispose();
   }
@@ -99,20 +109,9 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
 
   void _populateEodControllers(Map<String, dynamic> data) {
     final inflows = (data['inflows'] as Map<String, dynamic>?) ?? {};
-    final outflows = (data['outflows'] as Map<String, dynamic>?) ?? {};
-
     final op = (inflows['opening_balance'] ?? 0.0) as num;
-    final exp = (outflows['office_expenses'] ?? 0.0) as num;
-    final bdep = (outflows['bank_deposit'] ?? 0.0) as num;
-
     _openingCtrl.text = _formatInputNum(op);
-    _expensesCtrl.text = _formatInputNum(exp);
-    _bankDepCtrl.text = _formatInputNum(bdep);
-
-    _initialEodTexts
-      ..['opening_balance'] = _openingCtrl.text
-      ..['office_expenses'] = _expensesCtrl.text
-      ..['bank_deposit'] = _bankDepCtrl.text;
+    _initialEodTexts['opening_balance'] = _openingCtrl.text;
   }
 
   void _syncReversalDefaults(List<Map<String, dynamic>> reversalOptions) {
@@ -265,24 +264,19 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
   Future<void> _handleSaveEod(bool isOpen, String openReason) async {
     if (!isOpen) {
       _showBanner(
-        'Cannot update End of Day inputs today ($openReason).',
+        'Cannot update Opening Balance today ($openReason).',
         'danger',
         Icons.error_outline,
       );
       return;
     }
 
-    double? changedAmount(String key, TextEditingController ctrl) {
-      final current = ctrl.text.replaceAll(',', '').trim();
-      if (_initialEodTexts[key] == current) {
-        return null;
-      }
-      return current.isEmpty ? 0.0 : (double.tryParse(current) ?? 0.0);
+    final currentOp = _openingCtrl.text.replaceAll(',', '').trim();
+    if (_initialEodTexts['opening_balance'] == currentOp) {
+      _showBanner('No change detected in Opening Balance.', 'warning', Icons.info_outline);
+      return;
     }
-
-    final opVal = changedAmount('opening_balance', _openingCtrl);
-    final expVal = changedAmount('office_expenses', _expensesCtrl);
-    final bdepVal = changedAmount('bank_deposit', _bankDepCtrl);
+    final opVal = currentOp.isEmpty ? 0.0 : (double.tryParse(currentOp) ?? 0.0);
 
     setState(() => _isSubmittingEod = true);
     try {
@@ -290,14 +284,63 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
       final payload = <String, dynamic>{
         'date': _dateStr,
         if (_selectedOfficer != null && _selectedOfficer!.isNotEmpty) 'officer': _selectedOfficer,
-        if (opVal != null) 'opening_balance': opVal,
-        if (expVal != null) 'office_expenses': expVal,
-        if (bdepVal != null) 'bank_deposit': bdepVal,
+        'opening_balance': opVal,
       };
 
       final res = await api.submitEodAdjustments(payload);
       _showBanner(
-        res['message'] ?? 'End of Day Opening Balance & Outflows Updated Successfully.',
+        res['message'] ?? 'Opening Balance updated successfully.',
+        'success',
+        Icons.check_circle_outline,
+      );
+      _lastLoadedKey = null;
+      ref.invalidate(coCashbookDataProvider(_currentKey));
+      ref.invalidate(coDashboardProvider);
+      ref.invalidate(clientFeesProvider(_currentKey));
+      ref.read(globalRefreshSignalProvider.notifier).state++;
+    } catch (e) {
+      _showBanner(
+        'Error updating Opening Balance: ${AppErrorDetails.from(e).message}',
+        'danger',
+        Icons.error_outline,
+      );
+    } finally {
+      if (mounted) setState(() => _isSubmittingEod = false);
+    }
+  }
+
+  Future<void> _handlePostCoBankDeposit(bool isOpen, String openReason) async {
+    if (!isOpen) {
+      _showBanner('Cannot post bank deposit today ($openReason).', 'danger', Icons.error_outline);
+      return;
+    }
+    final amt = double.tryParse(_depositAmtCtrl.text.replaceAll(',', '').trim()) ?? 0.0;
+    final reason = _depositReasonCtrl.text.trim();
+    final reference = _depositRefCtrl.text.trim();
+    if (amt <= 0) {
+      _showBanner('Enter a valid deposit amount greater than zero.', 'warning', Icons.warning_amber_rounded);
+      return;
+    }
+    if (reason.length < 3) {
+      _showBanner('Provide a brief deposit reason or narration.', 'warning', Icons.warning_amber_rounded);
+      return;
+    }
+
+    setState(() => _isSubmittingDeposit = true);
+    try {
+      final api = ref.read(coApiServiceProvider);
+      final res = await api.postBankDeposit(
+        amount: amt,
+        reason: reason,
+        reference: reference.isEmpty ? null : reference,
+        date: _dateStr,
+        officer: _selectedOfficer,
+      );
+      _depositAmtCtrl.clear();
+      _depositRefCtrl.clear();
+      _depositReasonCtrl.clear();
+      _showBanner(
+        res['message'] ?? 'Bank deposit recorded and deducted from unbanked vault cash.',
         'success',
         Icons.check_circle_outline,
       );
@@ -305,17 +348,59 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
       ref.invalidate(coCashbookDataProvider(_currentKey));
       ref.invalidate(coDashboardProvider);
       ref.read(globalRefreshSignalProvider.notifier).state++;
-      ref.invalidate(clientFeesProvider(_currentKey));
+    } catch (e) {
+      _showBanner('Bank deposit failed: ${AppErrorDetails.from(e).message}', 'danger', Icons.error_outline);
+    } finally {
+      if (mounted) setState(() => _isSubmittingDeposit = false);
+    }
+  }
+
+  Future<void> _handleSubmitCoCashExpense(bool isOpen, String openReason, bool isBmAuthority) async {
+    if (!isOpen) {
+      _showBanner('Cannot record local cash expense today ($openReason).', 'danger', Icons.error_outline);
+      return;
+    }
+    final amt = double.tryParse(_expenseAmtCtrl.text.replaceAll(',', '').trim()) ?? 0.0;
+    final reason = _expenseReasonCtrl.text.trim();
+    final reference = _expenseRefCtrl.text.trim();
+    if (amt <= 0) {
+      _showBanner('Enter a valid cash expense amount greater than zero.', 'warning', Icons.warning_amber_rounded);
+      return;
+    }
+    if (reason.length < 5) {
+      _showBanner('Provide a detailed operational reason (at least 5 characters) for auditability.', 'warning', Icons.warning_amber_rounded);
+      return;
+    }
+
+    setState(() => _isSubmittingExpense = true);
+    try {
+      final api = ref.read(coApiServiceProvider);
+      final res = await api.submitCashExpenseRequest(
+        amount: amt,
+        reason: reason,
+        reference: reference.isEmpty ? null : reference,
+        date: _dateStr,
+        officer: _selectedOfficer,
+      );
+      _expenseAmtCtrl.clear();
+      _expenseRefCtrl.clear();
+      _expenseReasonCtrl.clear();
+      _showBanner(
+        res['message'] ??
+            (isBmAuthority
+                ? 'Local cash expense posted with Branch Manager authority.'
+                : 'Cash expense request submitted for Branch Manager approval.'),
+        'success',
+        Icons.check_circle_outline,
+      );
+      _lastLoadedKey = null;
+      ref.invalidate(coCashbookDataProvider(_currentKey));
       ref.invalidate(coDashboardProvider);
       ref.read(globalRefreshSignalProvider.notifier).state++;
     } catch (e) {
-      _showBanner(
-        'Error updating End of Day inputs: ${AppErrorDetails.from(e).message}',
-        'danger',
-        Icons.error_outline,
-      );
+      _showBanner('Cash expense submission failed: ${AppErrorDetails.from(e).message}', 'danger', Icons.error_outline);
     } finally {
-      setState(() => _isSubmittingEod = false);
+      if (mounted) setState(() => _isSubmittingExpense = false);
     }
   }
 
@@ -517,6 +602,10 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
 
     final reversalOptions = (data['reversal_options'] as List?)?.cast<Map<String, dynamic>>() ?? [];
     final submittedReversals = (data['submitted_reversals'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+    final expenseRequests = (data['expense_requests'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+    final bankDeposits = (data['bank_deposits'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+    final roleStr = (user?.role ?? '').toString();
+    final isBmAuthority = {'BM', 'Branch Manager', 'Admin', 'Super Admin', 'Accountant'}.contains(roleStr);
 
     final isMobile = MediaQuery.of(context).size.width < 900;
     final notPaidCnt = (tally?['not_paid_count'] ?? 0) as int;
@@ -555,7 +644,14 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
           );
           break;
         case 1:
-          mobileTabContent = _buildEodForm(isOpen, openReason, isMobile: true);
+          mobileTabContent = _buildEodForm(
+            isOpen,
+            openReason,
+            expenseRequests: expenseRequests,
+            bankDeposits: bankDeposits,
+            isBmAuthority: isBmAuthority,
+            isMobile: true,
+          );
           break;
         case 2:
           mobileTabContent = tally != null
@@ -650,8 +746,15 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
           const SizedBox(height: 20),
         ],
 
-        // 3. End of Day / Global Outflows & Additional Collections Form (app.py L10874-11000)
-        _buildEodForm(isOpen, openReason, isMobile: false),
+        // 3. Itemized Bank Deposits & Field Cash Expense Requests
+        _buildEodForm(
+          isOpen,
+          openReason,
+          expenseRequests: expenseRequests,
+          bankDeposits: bankDeposits,
+          isBmAuthority: isBmAuthority,
+          isMobile: false,
+        ),
         const SizedBox(height: 20),
 
         // 4. Cashbook Error Correction & Reversal Hub (app.py L11078-11185)
@@ -1184,8 +1287,8 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
               tokens: tokens,
               index: 1,
               currentIndex: selectedTab,
-              label: 'EOD Inputs',
-              icon: Icons.tune_outlined,
+              label: 'Deposits & Expenses',
+              icon: Icons.account_balance_outlined,
               onTap: () => onSelect(1),
             ),
             const SizedBox(width: 4),
@@ -1675,8 +1778,216 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
     );
   }
 
-  Widget _buildEodForm(bool isOpen, String openReason, {bool isMobile = false}) {
+  String _formatExpenseStatusLabel(Map<String, dynamic> item) {
+    final pre = (item['status_label'] ?? '').toString().trim();
+    if (pre.isNotEmpty) return pre;
+    switch ((item['status'] ?? '').toString().trim().toUpperCase()) {
+      case 'APPROVED':
+        return 'Approved & Posted';
+      case 'REJECTED':
+        return 'Rejected';
+      default:
+        return 'Pending Branch Manager';
+    }
+  }
+
+  Widget _buildTreasuryPanelField({
+    required IcareSurfaceTokens tokens,
+    required String label,
+    required TextEditingController controller,
+    String? hint,
+    bool isNumber = false,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textSecondary),
+        ),
+        const SizedBox(height: 5),
+        TextField(
+          controller: controller,
+          keyboardType: isNumber ? const TextInputType.numberWithOptions(decimal: true) : TextInputType.text,
+          style: TextStyle(fontSize: 13.5, fontWeight: isNumber ? FontWeight.w700 : FontWeight.w500, color: tokens.textPrimary),
+          decoration: InputDecoration(
+            prefixText: isNumber ? '₦ ' : null,
+            prefixStyle: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: tokens.textMuted),
+            hintText: hint,
+            hintStyle: TextStyle(fontSize: 12.5, color: tokens.textMuted),
+            filled: true,
+            fillColor: tokens.surfaceSubtle,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: tokens.borderSubtle)),
+            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: tokens.borderSubtle)),
+            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: tokens.brandPrimary, width: 1.4)),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEodForm(
+    bool isOpen,
+    String openReason, {
+    required List<Map<String, dynamic>> expenseRequests,
+    required List<Map<String, dynamic>> bankDeposits,
+    required bool isBmAuthority,
+    bool isMobile = false,
+  }) {
     final tokens = IcareSurfaceTokens.of(context);
+    final bankDepositCard = Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: tokens.surfaceSubtle,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: tokens.successBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.account_balance_outlined, size: 17, color: tokens.successText),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Deposit Unbanked Cash to Bank',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Reduces physical unbanked vault cash and posts directly to the Branch Bank ledger.',
+            style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+          ),
+          const SizedBox(height: 12),
+          _buildTreasuryPanelField(
+            tokens: tokens,
+            label: 'Deposit Amount',
+            controller: _depositAmtCtrl,
+            hint: 'e.g., 8000',
+            isNumber: true,
+          ),
+          const SizedBox(height: 10),
+          _buildTreasuryPanelField(
+            tokens: tokens,
+            label: 'Deposit Slip / Reference (Optional)',
+            controller: _depositRefCtrl,
+            hint: 'e.g., SLIP-1042',
+          ),
+          const SizedBox(height: 10),
+          _buildTreasuryPanelField(
+            tokens: tokens,
+            label: 'Reason / Narration',
+            controller: _depositReasonCtrl,
+            hint: 'e.g., End of field collection bank deposit',
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            height: 40,
+            child: ElevatedButton.icon(
+              onPressed: (_isSubmittingDeposit || !isOpen) ? null : () => _handlePostCoBankDeposit(isOpen, openReason),
+              icon: _isSubmittingDeposit
+                  ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                  : const Icon(Icons.upload_outlined, size: 17),
+              label: Text(
+                _isSubmittingDeposit ? 'Recording Deposit...' : 'Record Bank Deposit',
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: tokens.brandPrimaryDark,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    final cashExpenseCard = Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: tokens.surfaceSubtle,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: tokens.warningBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.receipt_long_outlined, size: 17, color: tokens.warningText),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Local Field Cash Expense',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            isBmAuthority
+                ? 'Posts immediately with Branch Manager authority from collected field cash.'
+                : 'Submits an itemized request for Branch Manager approval before deducting from Vault Cash.',
+            style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+          ),
+          const SizedBox(height: 12),
+          _buildTreasuryPanelField(
+            tokens: tokens,
+            label: 'Expense Amount',
+            controller: _expenseAmtCtrl,
+            hint: 'e.g., 2000',
+            isNumber: true,
+          ),
+          const SizedBox(height: 10),
+          _buildTreasuryPanelField(
+            tokens: tokens,
+            label: 'Receipt / Reference (Optional)',
+            controller: _expenseRefCtrl,
+            hint: 'e.g., TRN-201',
+          ),
+          const SizedBox(height: 10),
+          _buildTreasuryPanelField(
+            tokens: tokens,
+            label: 'Operational Reason',
+            controller: _expenseReasonCtrl,
+            hint: 'e.g., Transport to client collection point',
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            height: 40,
+            child: ElevatedButton.icon(
+              onPressed: (_isSubmittingExpense || !isOpen)
+                  ? null
+                  : () => _handleSubmitCoCashExpense(isOpen, openReason, isBmAuthority),
+              icon: _isSubmittingExpense
+                  ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                  : Icon(isBmAuthority ? Icons.check_circle_outline : Icons.send_outlined, size: 16),
+              label: Text(
+                _isSubmittingExpense
+                    ? 'Submitting...'
+                    : (isBmAuthority ? 'Approve & Post Cash Expense' : 'Submit Cash Expense Request'),
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: tokens.warningDot,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
     return Material(
       color: tokens.surface,
       shape: RoundedRectangleBorder(
@@ -1687,17 +1998,17 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
-          initiallyExpanded: isMobile,
+          initiallyExpanded: true,
           iconColor: tokens.textMuted,
           collapsedIconColor: tokens.textMuted,
           tilePadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
           title: Row(
             children: [
-              Icon(Icons.tune_outlined, size: 18, color: tokens.textPrimary),
+              Icon(Icons.account_balance_outlined, size: 18, color: tokens.textPrimary),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'End of Day Balance & Outflows',
+                  'Bank Deposits & Field Cash Expenses',
                   style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
                 ),
               ),
@@ -1706,7 +2017,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
           subtitle: Padding(
             padding: const EdgeInsets.only(top: 2),
             child: Text(
-              'Record Opening Balance, Office Expenses, and Bank Deposits. Client fees are managed in Daily Collections.',
+              'Deposit unbanked field cash or request Branch Manager approval for local cash expenses. End-of-Day Close is completed in Master Cashbook.',
               style: TextStyle(fontSize: 12, color: tokens.textMuted),
             ),
           ),
@@ -1718,80 +2029,190 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
                 children: [
                   Divider(color: tokens.borderSubtle, height: 24),
 
-                  // Responsive EOD Form Inputs
                   LayoutBuilder(
                     builder: (context, constraints) {
-                      final isNarrow = constraints.maxWidth < 650;
+                      final isNarrow = constraints.maxWidth < 720;
                       if (isNarrow) {
                         return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            _buildNumberField('Opening Balance (B/F Cash)', _openingCtrl, step: 500),
+                            bankDepositCard,
                             const SizedBox(height: 12),
-                            _buildNumberField('Office Expenses', _expensesCtrl, step: 500),
-                            const SizedBox(height: 12),
-                            _buildNumberField('Bank Deposited', _bankDepCtrl, step: 500),
-                            const SizedBox(height: 16),
-                            _buildClientFeesHeaderAndNote(tokens, isCompact: true),
+                            cashExpenseCard,
                           ],
                         );
                       }
-                      return Column(
+                      return Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // Row 1: Opening Balance, Expenses, Bank Deposited
-                          Row(
-                            children: [
-                              Expanded(
-                                child: _buildNumberField('Opening Balance (B/F Cash)', _openingCtrl, step: 500),
-                              ),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: _buildNumberField('Office Expenses', _expensesCtrl, step: 500),
-                              ),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: _buildNumberField('Bank Deposited', _bankDepCtrl, step: 500),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 16),
-                          _buildClientFeesHeaderAndNote(tokens, isCompact: false),
+                          Expanded(child: bankDepositCard),
+                          const SizedBox(width: 14),
+                          Expanded(child: cashExpenseCard),
                         ],
                       );
                     },
                   ),
+
+                  if (expenseRequests.isNotEmpty) ...[
+                    const SizedBox(height: 18),
+                    Text(
+                      'Field Cash Expense Approval Status (${expenseRequests.length})',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                    ),
+                    const SizedBox(height: 8),
+                    ...expenseRequests.map((req) {
+                      final rawSt = (req['status'] ?? '').toString().toUpperCase();
+                      final isApproved = rawSt == 'APPROVED';
+                      final isRejected = rawSt == 'REJECTED';
+                      final pillBg = isApproved ? tokens.successBg : (isRejected ? tokens.dangerBg : tokens.warningBg);
+                      final pillFg = isApproved ? tokens.successText : (isRejected ? tokens.dangerText : tokens.warningText);
+                      final pillBorder = isApproved ? tokens.successBorder : (isRejected ? tokens.dangerBorder : tokens.warningBorder);
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.all(11),
+                        decoration: BoxDecoration(
+                          color: tokens.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: tokens.borderSubtle),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${CurrencyFormatter.formatNaira((req['amount'] as num?) ?? 0)} — ${req['reason'] ?? ''}',
+                                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    'Date: ${req['posting_date'] ?? _dateStr}${req['reference'] != null ? " • Ref: ${req['reference']}" : ""}${req['reviewed_by_name'] != null ? " • Reviewed by ${req['reviewed_by_name']}" : ""}',
+                                    style: TextStyle(fontSize: 11, color: tokens.textMuted),
+                                  ),
+                                  if (req['review_notes'] != null && req['review_notes'].toString().trim().isNotEmpty) ...[
+                                    const SizedBox(height: 3),
+                                    Text('Note: ${req['review_notes']}', style: TextStyle(fontSize: 11.5, color: pillFg, fontStyle: FontStyle.italic)),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: pillBg,
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: pillBorder),
+                              ),
+                              child: Text(
+                                _formatExpenseStatusLabel(req),
+                                style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: pillFg),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                  ],
+
+                  if (bankDeposits.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    Text(
+                      'Posted Deposits & Approved Expenses Today (${bankDeposits.length})',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                    ),
+                    const SizedBox(height: 8),
+                    ...bankDeposits.map((tx) {
+                      final isRev = tx['is_reversal'] == true;
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 7),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                        decoration: BoxDecoration(
+                          color: isRev ? tokens.dangerBg : tokens.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: isRev ? tokens.dangerBorder : tokens.borderSubtle),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    (tx['type_label'] ?? tx['transaction_type'] ?? 'Treasury Entry').toString(),
+                                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${tx['remarks'] ?? ''}${tx['reference'] != null ? " • Ref: ${tx['reference']}" : ""}',
+                                    style: TextStyle(fontSize: 11, color: tokens.textMuted),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              CurrencyFormatter.formatNaira((tx['amount'] as num?) ?? 0),
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: isRev ? tokens.dangerText : tokens.textPrimary,
+                                fontFeatures: const [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                  ],
+
+                  if (isBmAuthority) ...[
+                    const SizedBox(height: 18),
+                    Divider(color: tokens.borderSubtle),
+                    const SizedBox(height: 10),
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final isNarrow = constraints.maxWidth < 600;
+                        final btn = SizedBox(
+                          height: 44,
+                          child: OutlinedButton.icon(
+                            onPressed: (_isSubmittingEod || !isOpen) ? null : () => _handleSaveEod(isOpen, openReason),
+                            icon: _isSubmittingEod
+                                ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2))
+                                : const Icon(Icons.save_outlined, size: 17),
+                            label: Text(
+                              _isSubmittingEod ? 'Updating...' : 'Update Opening Balance',
+                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                        );
+                        if (isNarrow) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _buildNumberField('Opening Balance (B/F Cash)', _openingCtrl, step: 500),
+                              const SizedBox(height: 10),
+                              btn,
+                            ],
+                          );
+                        }
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Expanded(child: _buildNumberField('Opening Balance (B/F Cash)', _openingCtrl, step: 500)),
+                            const SizedBox(width: 12),
+                            btn,
+                          ],
+                        );
+                      },
+                    ),
+                  ],
+
+                  const SizedBox(height: 16),
+                  _buildClientFeesHeaderAndNote(tokens, isCompact: isMobile),
                   const SizedBox(height: 10),
                   _buildClientFeesList(),
-                  const SizedBox(height: 18),
-
-                  // Submit Action Button
-                  SizedBox(
-                    width: double.infinity,
-                    height: 44,
-                    child: ElevatedButton.icon(
-                      onPressed: (_isSubmittingEod || !isOpen) ? null : () => _handleSaveEod(isOpen, openReason),
-                      icon: _isSubmittingEod
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                            )
-                          : const Icon(Icons.save_outlined, size: 18),
-                      label: Text(
-                        _isSubmittingEod ? 'Saving & Posting to Ledger...' : 'Save Opening Balance & Outflows',
-                        style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: tokens.brandPrimaryDark,
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                        disabledBackgroundColor: tokens.surfaceSubtle,
-                        disabledForegroundColor: tokens.textMuted,
-                      ),
-                    ),
-                  ),
                 ],
               ),
             ),

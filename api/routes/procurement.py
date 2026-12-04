@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
-from api.dependencies import get_uow, require_role
+from api.dependencies import get_uow, require_role, require_role_with_super_admin
 from database.repositories.unit_of_work import SupabaseUnitOfWork
 from models.user import CurrentUser
 from services.asset_inventory_service import AssetInventoryService
@@ -146,7 +146,7 @@ def get_multi_branch_stock_matrix(
 @router.post("/receive-stock")
 def receive_stock_batch(
     payload: ReceiveStockBatchInput,
-    current_user: CurrentUser = Depends(require_role(_WRITE_ROLES)),
+    current_user: CurrentUser = Depends(require_role_with_super_admin(_WRITE_ROLES)),
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ) -> Dict[str, Any]:
     """Records supplier GRN stock receipts and updates Weighted Average Cost."""
@@ -179,7 +179,7 @@ def receive_stock_batch(
 @router.post("/transfer-stock")
 def transfer_stock_between_branches(
     payload: TransferStockInput,
-    current_user: CurrentUser = Depends(require_role(_WRITE_ROLES)),
+    current_user: CurrentUser = Depends(require_role_with_super_admin(_WRITE_ROLES)),
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ) -> Dict[str, Any]:
     """Transfers available physical stock from one branch to another."""
@@ -213,7 +213,7 @@ def transfer_stock_between_branches(
 @router.post("/write-off")
 def record_stock_write_off(
     payload: WriteOffStockInput,
-    current_user: CurrentUser = Depends(require_role(_WRITE_ROLES)),
+    current_user: CurrentUser = Depends(require_role_with_super_admin(_WRITE_ROLES)),
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ) -> Dict[str, Any]:
     """Records damaged or lost physical stock write-offs for P&L loss tracking."""
@@ -246,7 +246,7 @@ def record_stock_write_off(
 @router.post("/catalog-item")
 def upsert_catalog_item(
     payload: UpsertCatalogItemInput,
-    current_user: CurrentUser = Depends(require_role(_WRITE_ROLES)),
+    current_user: CurrentUser = Depends(require_role_with_super_admin(_WRITE_ROLES)),
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ) -> Dict[str, Any]:
     """Creates a new asset SKU or updates master cost/selling prices for an existing SKU."""
@@ -286,7 +286,7 @@ def upsert_catalog_item(
 @router.post("/catalog-prices/bulk")
 def bulk_update_catalog_prices(
     payload: BulkPriceUpdateInput,
-    current_user: CurrentUser = Depends(require_role(_WRITE_ROLES)),
+    current_user: CurrentUser = Depends(require_role_with_super_admin(_WRITE_ROLES)),
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ) -> Dict[str, Any]:
     """Batch-updates supplier cost prices and/or retail selling prices across catalog SKUs."""

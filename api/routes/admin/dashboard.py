@@ -64,13 +64,13 @@ def get_admin_operations(
             target_date = date.today()
     p_date_str = target_date.isoformat()
 
-    # 1. Consolidated Vault Cash (Account 1000) across all branches
+    # 1. Consolidated Vault Cash (Account 1000 by posting_date, unclamped) across all branches
     vault_cash_total = 0.0
     try:
         res_leg = uow.client.table("financial_ledger_entries") \
-            .select("amount, side") \
+            .select("amount, side, financial_transactions!inner(posting_date)") \
             .eq("account_code", "1000") \
-            .lte("created_at", f"{p_date_str}T23:59:59") \
+            .lte("financial_transactions.posting_date", p_date_str) \
             .execute()
         for r in (res_leg.data or []):
             amt = float(r.get("amount") or 0.0)
@@ -78,7 +78,7 @@ def get_admin_operations(
                 vault_cash_total += amt
             elif r.get("side") == "Credit":
                 vault_cash_total -= amt
-        vault_cash_total = max(0.0, vault_cash_total)
+        vault_cash_total = round(vault_cash_total, 2)
     except Exception:
         pass
 
@@ -168,7 +168,7 @@ def get_admin_operations(
             eod_q = uow.client.table("area_eod_confirmations").select("status").eq("branch_id", bid).eq("closure_date", p_date_str).execute()
             if eod_q.data:
                 eod_st = str(eod_q.data[0].get("status") or "").upper()
-                if eod_st in ["CONFIRMED", "CLOSED"]:
+                if eod_st in ["CONFIRMED", "CLOSED", "BRANCH_CONFIRMED", "AREA_LOCKED"]:
                     op_state = "CLOSED"
                 elif eod_st in ["PENDING", "READY_FOR_REVIEW"]:
                     op_state = "EOD_PENDING"
@@ -181,19 +181,19 @@ def get_admin_operations(
         except Exception:
             pass
 
-        # Branch vault cash today
+        # Branch vault cash today (strictly by posting_date, unclamped)
         b_vault = 0.0
         try:
             res_bv = uow.client.table("financial_ledger_entries") \
-                .select("amount, side") \
+                .select("amount, side, financial_transactions!inner(posting_date)") \
                 .eq("branch_id", bid) \
                 .eq("account_code", "1000") \
-                .lte("created_at", f"{p_date_str}T23:59:59") \
+                .lte("financial_transactions.posting_date", p_date_str) \
                 .execute()
             for r in (res_bv.data or []):
                 amt = float(r.get("amount") or 0.0)
                 b_vault += amt if r.get("side") == "Debit" else -amt
-            b_vault = max(0.0, b_vault)
+            b_vault = round(b_vault, 2)
         except Exception:
             pass
 
@@ -523,7 +523,7 @@ def get_risk_and_platform_health(
                 continue
             bid = str(row.get("branch_id") or "").strip()
             e_st = str(row.get("status") or "").upper()
-            if e_st in ["CONFIRMED", "CLOSED"] and bid:
+            if e_st in ["CONFIRMED", "CLOSED", "BRANCH_CONFIRMED", "AREA_LOCKED"] and bid:
                 confirmed_eod_branch_ids.add(bid)
             elif e_st in ["PENDING", "READY_FOR_REVIEW"] and bid:
                 pending_eod_cnt += 1

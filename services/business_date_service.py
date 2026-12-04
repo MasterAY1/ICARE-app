@@ -509,6 +509,28 @@ class BusinessDateService:
         closures = BusinessDateService.get_branch_closures(uow, branch_id)
         next_date = BusinessDateService.get_next_working_day(posting_date + timedelta(days=1), custom_closures=closures)
         next_date_str = next_date.isoformat()
+
+        # Guard: block EOD Day Close while CO field cash expense requests await BM approval
+        try:
+            res_btr = (
+                uow.client.table("branch_treasury_requests")
+                .select("id")
+                .eq("branch_id", branch_id)
+                .eq("posting_date", p_date_str)
+                .eq("request_kind", "CO_CASH_EXPENSE")
+                .eq("status", "PENDING_BM")
+                .execute()
+            )
+            pending_btr = getattr(res_btr, "data", None)
+            if isinstance(pending_btr, list) and len(pending_btr) > 0:
+                raise ValueError(
+                    f"Cannot close day: {len(pending_btr)} Credit Officer cash expense request(s) "
+                    f"are still pending Branch Manager approval for {p_date_str}."
+                )
+        except ValueError:
+            raise
+        except Exception:
+            pass
         
         user_uuid = None
         if closed_by:
@@ -523,6 +545,13 @@ class BusinessDateService:
                 user_uuid = None
                 
         try:
+            # 0. Rebuild live Master Cashbook projection before freezing so EOD captures exact ledger balance
+            try:
+                from services.master_cashbook_projection_builder import MasterCashbookProjectionBuilder
+                MasterCashbookProjectionBuilder.rebuild_master_projection(uow, branch_id, posting_date)
+            except Exception as ex_rb:
+                print(f"[EOD CLOSE] Pre-close Master projection rebuild notice: {ex_rb}")
+
             # 1. Freeze Master Cashbook
             res_mb = uow.client.table("master_cashbook").select("closing_balance").eq("branch_id", branch_id).eq("date", p_date_str).execute()
             closing_bal = float(res_mb.data[0]["closing_balance"]) if res_mb.data else 0.0
@@ -589,7 +618,7 @@ class BusinessDateService:
                 leg_rows = res_leg.data or []
                 deb = sum(float(r["amount"]) for r in leg_rows if r.get("side") == "Debit")
                 crd = sum(float(r["amount"]) for r in leg_rows if r.get("side") == "Credit")
-                vault_cash = max(0.0, deb - crd)
+                vault_cash = round(deb - crd, 2)
             except Exception:
                 pass
 

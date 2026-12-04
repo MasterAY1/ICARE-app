@@ -17,11 +17,14 @@ class ScheduleService:
         """
         Generates amortization schedule installments in the database for a loan based on product rules.
         """
-        # 1. Fetch loan product parameters via LoanProductEngine
+        # 1. Fetch loan product parameters via LoanProductEngine (preferring locked loan snapshot if present)
         from services.loan_product_engine import LoanProductEngine
         extra = loan.extra_fields if isinstance(getattr(loan, 'extra_fields', None), dict) else {}
         prod_cat = getattr(loan, 'product_category', None) or extra.get("product_category") or ("Asset" if getattr(loan, 'is_asset', False) else "Finance")
-        setup = LoanProductEngine.calculate_loan_setup(loan.amount, loan.product_type, prod_cat)
+        snapped_record = extra if "interest_rate_pct" in extra else None
+        setup = LoanProductEngine.calculate_loan_setup(
+            loan.amount, loan.product_type, prod_cat, uow=uow, product_record=snapped_record
+        )
         
         is_asset = "asset" in str(prod_cat).lower() or (loan.product_type and "asset" in str(loan.product_type).lower())
         cycle = setup.get("freq", "Weekly")

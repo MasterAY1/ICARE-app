@@ -4,11 +4,25 @@ from interfaces.unit_of_work import UnitOfWork
 
 class MasterCashbookProjectionBuilder:
     @staticmethod
+    def _is_credit_officer_user(u: dict) -> bool:
+        """Strictly identifies Credit Officer users without false-matching Accountant or Coordinator."""
+        if not isinstance(u, dict) or not u.get("id"):
+            return False
+        role_l = str(u.get("role") or "").strip().lower()
+        uname_l = str(u.get("username") or "").strip().lower()
+        return (
+            role_l in {"co", "credit officer", "officer"}
+            or "credit officer" in role_l
+            or uname_l.startswith("co_")
+            or (uname_l.startswith("co") and len(uname_l) >= 3 and uname_l[2].isdigit())
+        )
+
+    @staticmethod
     def rebuild_master_projection(uow: UnitOfWork, branch_id: str, posting_date: date) -> Optional[dict]:
         """
         Rebuilds the Master Cashbook projection row by aggregating all co_cashbooks for the branch,
         plus fetching branch-level treasury activities (HO transfers, inter-branch transfers, staff salaries,
-        office expenses, and loan disbursement pools).
+        office expenses, bank expenses, and loan disbursement pools).
         """
         if isinstance(posting_date, str):
             posting_date = date.fromisoformat(posting_date)
@@ -26,11 +40,7 @@ class MasterCashbookProjectionBuilder:
                 .eq("branch_id", branch_id).execute()
             co_user_ids = [
                 str(u["id"]) for u in (res_cos.data or [])
-                if isinstance(u, dict) and u.get("id") and (
-                    "co" in str(u.get("role") or "").lower()
-                    or "credit" in str(u.get("role") or "").lower()
-                    or str(u.get("username") or "").lower().startswith("co")
-                )
+                if MasterCashbookProjectionBuilder._is_credit_officer_user(u)
             ]
             if co_user_ids:
                 from services.co_cashbook_projection_builder import CoCashbookProjectionBuilder
@@ -382,7 +392,6 @@ class MasterCashbookProjectionBuilder:
                         p_type = str(payload.get("product_type") or "").lower()
                         cyc = str(payload.get("repayment_cycle") or "")
                         dur = int(payload.get("duration") or 0)
-                        totals["asset_credit_sales"] += princ
                         totals["loan_received_asset"] += princ
                         branch_treasury_asset += princ
                         bucket = CoCashbookProjectionBuilder._classify_loan_product(p_type or narr_l, cyc, dur)
@@ -423,6 +432,9 @@ class MasterCashbookProjectionBuilder:
                     elif event_type == "SalaryReversed":
                         totals["staff_salaries"] -= amt
                         totals["bank_withdrawal"] -= amt
+                    elif event_type == "BankExpenseReversed":
+                        totals["office_expenses"] -= amt
+                        totals["bank_withdrawal"] -= amt
                     elif event_type in ("SavingsWithdrawalReversed", "LapsPaidOutReversed") and tx_officer_id not in co_officer_ids:
                         is_laps_rev = (
                             event_type == "LapsPaidOutReversed"
@@ -454,6 +466,9 @@ class MasterCashbookProjectionBuilder:
                     elif event_type == "SalaryPaid":
                         totals["staff_salaries"] += amt
                         totals["bank_withdrawal"] += amt
+                    elif event_type == "BankExpenseRecorded":
+                        totals["office_expenses"] += amt
+                        totals["bank_withdrawal"] += amt
                     elif event_type == "CashTransferred_HO_In_Reversed":
                         tx_type = payload.get("transaction_type")
                         if tx_type == "INTER_BRANCH_IN":
@@ -471,7 +486,6 @@ class MasterCashbookProjectionBuilder:
                         princ = float(payload.get("amount") or amt)
                         act_cr = float(payload.get("active_credit") or princ)
                         if "asset" in cat.lower() or "asset" in p_type or "asset" in narr_l:
-                            totals["asset_credit_sales"] += princ
                             totals["loan_received_asset"] += princ
                             branch_treasury_asset += princ
                         else:
@@ -498,55 +512,7 @@ class MasterCashbookProjectionBuilder:
         except Exception as e:
             print(f"[SAVINGS TRACE] Master Cashbook failed to fetch branch ledger entries: {e}")
 
-        # 5. Fallback: If no direct loans aggregated from CO rows AND no branch treasury loans, fetch from loans table
-        if branch_treasury_finance == 0.0 and branch_treasury_asset == 0.0 and totals["fund_to_product_finance"] == 0.0 and not co_rows:
-            try:
-                res_loans = uow.client.table("loans") \
-                    .select("loan_amount, active_credit, product_category, extra_fields, loan_products(name, repayment_cycle, installments)") \
-                    .eq("branch_id", branch_id) \
-                    .eq("disbursement_date", p_date_str) \
-                    .in_("status", ["Active", "Approved", "Completed"]) \
-                    .execute()
-                
-                import json
-                for l in (res_loans.data or []):
-                    extra = l.get("extra_fields")
-                    if isinstance(extra, str):
-                        try:
-                            extra = json.loads(extra)
-                        except Exception:
-                            extra = {}
-                    if isinstance(extra, dict) and extra.get("is_legacy") is True:
-                        continue
-                    princ = float(l.get("loan_amount") or 0.0)
-                    act_cr = float(l.get("active_credit") or princ)
-                    lp = l.get("loan_products") or {}
-                    p_name = str(lp.get("name") or l.get("product_type") or "").lower()
-                    p_cat = str(l.get("product_category") or ("Asset" if "asset" in p_name else "Finance"))
-                    
-                    if "Asset" in p_cat or "asset" in p_name:
-                        totals["loan_received_asset"] += princ
-                        branch_treasury_asset += princ
-                    else:
-                        totals["fund_to_product_finance"] += princ
-                        branch_treasury_finance += princ
-                        
-                    cycle = lp.get("repayment_cycle") or l.get("repayment_cycle") or ("Daily" if "daily" in p_name else "Weekly")
-                    dur = int(l.get("duration") or 0)
-                    bucket = CoCashbookProjectionBuilder._classify_loan_product(p_name, cycle, dur)
-                    if bucket == "120d":
-                        totals["disb_120d"] = totals.get("disb_120d", 0.0) + act_cr
-                    elif bucket == "60d":
-                        totals["disb_60d"] = totals.get("disb_60d", 0.0) + act_cr
-                    elif bucket == "24w":
-                        totals["disb_24w"] = totals.get("disb_24w", 0.0) + act_cr
-                    elif bucket == "monthly":
-                        totals["disb_mth"] = totals.get("disb_mth", 0.0) + act_cr
-                    else:
-                        totals["disb_12w"] = totals.get("disb_12w", 0.0) + act_cr
-                
-            except Exception as e:
-                print(f"Master Cashbook failed to fetch direct loan disbursements: {e}")
+        # Ledger-exclusive source of truth (SOT-001 / FP-004): do not overlay operational loans table rows.
 
         # Roll CO Asset Loan principal out of asset_credit_sales into loan_received_asset (no double-counting)
         if has_explicit_asset_loan:
@@ -620,11 +586,15 @@ class MasterCashbookProjectionBuilder:
         except Exception:
             pass
 
-        total_inflows += adj_in + gl_vault_adj_in
+        if gl_vault_adj_in != 0.0:
+            effective_adj_in = round(gl_vault_adj_in, 2)
+            total_inflows += effective_adj_in
+        else:
+            effective_adj_in = round(adj_in, 2)
+            total_inflows += effective_adj_in
         total_outflows += adj_out
         closing_balance = total_inflows - total_outflows
 
-        effective_adj_in = round(adj_in + gl_vault_adj_in, 2)
         mb_data = {
             "date": p_date_str,
             "branch_id": branch_id,
@@ -643,8 +613,7 @@ class MasterCashbookProjectionBuilder:
         mb_data.update(totals)
 
         db_payload = {k: v for k, v in mb_data.items() if not k.startswith("_")}
-        # Persist only manual adj_in in DB so GL VaultAdjusted_In is never double-counted on rebuild
-        db_payload["adjustment_in"] = adj_in
+        db_payload["adjustment_in"] = effective_adj_in
         for _ in range(10):
             try:
                 uow.client.table("master_cashbook").upsert(db_payload, on_conflict="date,branch_id").execute()

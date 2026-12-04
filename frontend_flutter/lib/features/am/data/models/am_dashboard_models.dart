@@ -429,11 +429,68 @@ class PendingBranchReversalItemModel {
   }
 }
 
+class PendingBranchWithdrawalItemModel {
+  final String id;
+  final String branchId;
+  final String branchName;
+  final String postingDate;
+  final String category;
+  final String categoryLabel;
+  final double amount;
+  final String reason;
+  final String? reference;
+  final String? beneficiary;
+  final String requestedBy;
+  final String requestedByName;
+  final String status;
+  final String statusLabel;
+  final String createdAt;
+
+  PendingBranchWithdrawalItemModel({
+    required this.id,
+    required this.branchId,
+    required this.branchName,
+    required this.postingDate,
+    required this.category,
+    this.categoryLabel = '',
+    required this.amount,
+    required this.reason,
+    this.reference,
+    this.beneficiary,
+    this.requestedBy = '',
+    this.requestedByName = 'Branch Manager',
+    this.status = 'PENDING_AM',
+    this.statusLabel = 'Pending Area Manager',
+    this.createdAt = '',
+  });
+
+  factory PendingBranchWithdrawalItemModel.fromJson(Map<String, dynamic> json) {
+    return PendingBranchWithdrawalItemModel(
+      id: json['id']?.toString() ?? '',
+      branchId: json['branch_id']?.toString() ?? '',
+      branchName: json['branch_name']?.toString() ?? 'Branch',
+      postingDate: json['posting_date']?.toString() ?? '',
+      category: json['category']?.toString() ?? '',
+      categoryLabel: json['category_label']?.toString() ?? '',
+      amount: (json['amount'] as num?)?.toDouble() ?? 0.0,
+      reason: json['reason']?.toString() ?? '',
+      reference: json['reference']?.toString(),
+      beneficiary: json['beneficiary']?.toString(),
+      requestedBy: json['requested_by']?.toString() ?? '',
+      requestedByName: json['requested_by_name']?.toString() ?? 'Branch Manager',
+      status: json['status']?.toString() ?? 'PENDING_AM',
+      statusLabel: json['status_label']?.toString() ?? 'Pending Area Manager',
+      createdAt: json['created_at']?.toString() ?? '',
+    );
+  }
+}
+
 class AreaApprovalsHubModel {
   final List<PendingHighValueLoanItemModel> pendingHighValueLoans;
   final List<PendingBranchTransferItemModel> pendingBranchTransfers;
   final List<PendingBranchEodItemModel> pendingBranchEods;
   final List<PendingBranchReversalItemModel> pendingBranchReversals;
+  final List<PendingBranchWithdrawalItemModel> pendingBranchWithdrawals;
   final bool canLockArea;
 
   AreaApprovalsHubModel({
@@ -441,6 +498,7 @@ class AreaApprovalsHubModel {
     required this.pendingBranchTransfers,
     required this.pendingBranchEods,
     required this.pendingBranchReversals,
+    this.pendingBranchWithdrawals = const [],
     required this.canLockArea,
   });
 
@@ -460,6 +518,10 @@ class AreaApprovalsHubModel {
           [],
       pendingBranchReversals: (json['pending_branch_reversals'] as List<dynamic>?)
               ?.map((e) => PendingBranchReversalItemModel.fromJson(e as Map<String, dynamic>))
+              .toList() ??
+          [],
+      pendingBranchWithdrawals: (json['pending_branch_withdrawals'] as List<dynamic>?)
+              ?.map((e) => PendingBranchWithdrawalItemModel.fromJson(e as Map<String, dynamic>))
               .toList() ??
           [],
       canLockArea: json['can_lock_area'] ?? false,

@@ -232,6 +232,48 @@ class CoApiService {
     return response.data as Map<String, dynamic>;
   }
 
+  /// POST /api/v1/co/cashbook/bank-deposit
+  Future<Map<String, dynamic>> postBankDeposit({
+    required double amount,
+    required String reason,
+    String? reference,
+    String? date,
+    String? officer,
+  }) async {
+    final response = await _client.post(
+      '/api/v1/co/cashbook/bank-deposit',
+      data: {
+        'amount': amount,
+        'reason': reason,
+        if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
+        if (date != null && date.isNotEmpty) 'date': date,
+        if (officer != null && officer.isNotEmpty) 'officer': officer,
+      },
+    );
+    return response.data as Map<String, dynamic>;
+  }
+
+  /// POST /api/v1/co/cashbook/cash-expense-request
+  Future<Map<String, dynamic>> submitCashExpenseRequest({
+    required double amount,
+    required String reason,
+    String? reference,
+    String? date,
+    String? officer,
+  }) async {
+    final response = await _client.post(
+      '/api/v1/co/cashbook/cash-expense-request',
+      data: {
+        'amount': amount,
+        'reason': reason,
+        if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
+        if (date != null && date.isNotEmpty) 'date': date,
+        if (officer != null && officer.isNotEmpty) 'officer': officer,
+      },
+    );
+    return response.data as Map<String, dynamic>;
+  }
+
   /// POST /api/v1/co/cashbook/client-fee
   Future<Map<String, dynamic>> recordClientFee(Map<String, dynamic> payload) async {
     final response = await _client.post('/api/v1/co/cashbook/client-fee', data: payload);
@@ -306,6 +348,19 @@ class CoApiService {
   Future<Map<String, dynamic>> applyForLoan(Map<String, dynamic> payload) async {
     final response = await _client.post('/api/v1/co/origination/apply', data: payload);
     return response.data as Map<String, dynamic>;
+  }
+
+  /// GET /api/v1/co/origination/products
+  Future<List<Map<String, dynamic>>> getOriginationProducts({bool includeInactive = false}) async {
+    final response = await _client.get(
+      '/api/v1/co/origination/products',
+      queryParameters: includeInactive ? {'include_inactive': true} : null,
+    );
+    final raw = response.data;
+    if (raw is List) {
+      return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+    }
+    return const [];
   }
 
   /// GET /api/v1/co/origination/pending

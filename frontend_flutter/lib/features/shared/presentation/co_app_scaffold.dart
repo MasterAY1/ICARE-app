@@ -33,8 +33,10 @@ import '../../audit/presentation/providers/audit_providers.dart';
 import '../../reports/presentation/reports_export_screen.dart';
 import '../../onboarding/presentation/branch_onboarding_admin_screen.dart';
 import '../../admin/data/datasources/admin_api_service.dart';
+import '../../admin/data/datasources/system_admin_api_service.dart';
 import '../../admin/presentation/admin_dashboard_screen.dart';
 import '../../admin/presentation/admin_portfolio_screen.dart';
+import '../../admin/presentation/system_control_screen.dart';
 import '../../procurement/data/datasources/procurement_api_service.dart';
 import '../../procurement/presentation/asset_procurement_screen.dart';
 import '../../procurement/presentation/procurement_dashboard_screen.dart';
@@ -151,6 +153,10 @@ class CoAppScaffold extends ConsumerWidget {
         break;
       case 'Asset & Procurement':
         ref.read(procurementRefreshSignalProvider.notifier).state++;
+        break;
+      case 'System Control':
+        ref.read(systemControlRefreshSignalProvider.notifier).state++;
+        ref.read(globalRefreshSignalProvider.notifier).state++;
         break;
       default:
         ref.read(globalRefreshSignalProvider.notifier).state++;
@@ -513,6 +519,7 @@ class CoAppScaffold extends ConsumerWidget {
     } else if (isAdmin) {
       navItems = [
         'Dashboard',
+        'System Control',
         'Asset & Procurement',
         'Portfolio',
         'User Management',
@@ -527,6 +534,7 @@ class CoAppScaffold extends ConsumerWidget {
 
     const knownModulePages = <String>{
       'Dashboard',
+      'System Control',
       'Asset & Procurement',
       'Loan Origination',
       'Collections',
@@ -905,10 +913,10 @@ class CoAppScaffold extends ConsumerWidget {
     } else if (isAdmin || isDirector) {
       destinations = [
         (key: 'Dashboard', shortLabel: 'Dashboard', icon: Icons.dashboard_outlined, activeIcon: Icons.dashboard),
+        (key: 'System Control', shortLabel: 'System', icon: Icons.admin_panel_settings_outlined, activeIcon: Icons.admin_panel_settings),
         (key: 'Portfolio', shortLabel: 'Branches', icon: Icons.domain_outlined, activeIcon: Icons.domain),
         (key: 'Audit Ledger', shortLabel: 'Audit', icon: Icons.security_outlined, activeIcon: Icons.security),
         (key: 'Reports & Export', shortLabel: 'Reports', icon: Icons.analytics_outlined, activeIcon: Icons.analytics),
-        (key: 'User Management', shortLabel: 'Users', icon: Icons.people_alt_outlined, activeIcon: Icons.people_alt),
       ];
     } else if (isAccountManager) {
       destinations = [
@@ -1723,6 +1731,8 @@ class CoAppScaffold extends ConsumerWidget {
     switch (item) {
       case 'Dashboard':
         return active ? Icons.dashboard : Icons.dashboard_outlined;
+      case 'System Control':
+        return active ? Icons.admin_panel_settings : Icons.admin_panel_settings_outlined;
       case 'Asset & Procurement':
         return active ? Icons.inventory_2 : Icons.inventory_2_outlined;
       case 'Collections':
@@ -1882,6 +1892,30 @@ class CoAppScaffold extends ConsumerWidget {
         return (isBm || isAccountManager) ? const BmDashboardScreen() : const CoDashboardScreen();
       case 'Asset & Procurement':
         return const AssetProcurementScreen();
+      case 'System Control':
+        if (!isAdmin || isDirector) {
+          return Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: tokens.dangerBg,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: tokens.dangerBorder),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.gpp_bad_outlined, color: tokens.dangerDot, size: 22),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'You do not have permission to access System Control.',
+                    style: TextStyle(color: tokens.dangerText, fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+        return const SystemControlScreen();
       case 'Loan Origination':
         return const LoanOriginationScreen();
       case 'Collections':

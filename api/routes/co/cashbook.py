@@ -17,12 +17,18 @@ from api.schemas.cashbook import (
     OfficerOption,
     ReversalOption,
     SubmittedReversalRequest,
+    CoExpenseRequestItem,
+    CoTreasuryRecordItem,
+    CoBankDepositInput,
+    CoCashExpenseRequestInput,
 )
 from api.schemas.corrections import ReversalRequestInput, ReversalRequestResponse
 from api.schemas.financial_writes import EodAdjustmentsInput, EodAdjustmentsResponse
 from models.user import CurrentUser
 from services.business_date_service import BusinessDateService
+from services.branch_treasury_request_service import BranchTreasuryRequestService
 from services.rbac_scope_service import RBACScopeService
+from services.treasury_service import TreasuryService
 
 router = APIRouter(prefix="/api/v1/co/cashbook", tags=["CO Cashbook"])
 
@@ -368,6 +374,76 @@ def get_co_cashbook(
     except Exception as ex:
         print(f"Error loading reversal options: {ex}")
 
+    expense_requests: List[CoExpenseRequestItem] = []
+    try:
+        if branch_id and officer_id:
+            raw_exp_reqs = BranchTreasuryRequestService.list_requests(
+                uow=uow,
+                branch_ids=[branch_id],
+                posting_date=target_date,
+                request_kind="CO_CASH_EXPENSE",
+                officer_id=officer_id,
+            )
+            expense_requests = [
+                CoExpenseRequestItem(
+                    id=str(r.get("id") or ""),
+                    posting_date=str(r.get("posting_date") or iso_date),
+                    amount=float(r.get("amount") or 0.0),
+                    reason=str(r.get("reason") or ""),
+                    reference=r.get("reference"),
+                    officer_name=r.get("officer_name"),
+                    status=str(r.get("status") or ""),
+                    status_label=str(r.get("status_label") or ""),
+                    reviewed_by_name=r.get("reviewed_by_name"),
+                    review_notes=r.get("review_notes"),
+                    created_at=str(r.get("created_at") or ""),
+                )
+                for r in raw_exp_reqs
+            ]
+    except Exception:
+        expense_requests = []
+
+    bank_deposits: List[CoTreasuryRecordItem] = []
+    try:
+        if branch_id and officer_id:
+            res_co_tx = (
+                uow.client.table("treasury_transactions")
+                .select("*")
+                .eq("branch_id", branch_id)
+                .eq("officer_id", officer_id)
+                .eq("posting_date", iso_date)
+                .order("created_at", desc=True)
+                .execute()
+            )
+            co_tx_rows = getattr(res_co_tx, "data", None)
+            if isinstance(co_tx_rows, list):
+                for t in co_tx_rows:
+                    if not isinstance(t, dict):
+                        continue
+                    t_type = str(t.get("transaction_type") or "")
+                    t_chan = str(t.get("payment_channel") or "")
+                    t_cat = str(t.get("category") or "")
+                    t_is_rev = bool(t.get("is_reversal")) or str(t.get("reference") or "").startswith("REV-")
+                    bank_deposits.append(
+                        CoTreasuryRecordItem(
+                            id=str(t.get("id") or ""),
+                            transaction_type=t_type,
+                            type_label=BranchTreasuryRequestService.format_treasury_type_label(
+                                t_type,
+                                payment_channel=t_chan,
+                                category=t_cat,
+                                is_reversal=t_is_rev,
+                            ),
+                            amount=float(t.get("amount") or 0.0),
+                            posting_date=str(t.get("posting_date") or iso_date)[:10],
+                            remarks=str(t.get("remarks") or ""),
+                            reference=str(t["reference"]) if t.get("reference") else None,
+                            is_reversal=t_is_rev,
+                        )
+                    )
+    except Exception:
+        bank_deposits = []
+
     return CoCashbookResponse(
         date=iso_date,
         branch=target_branch,
@@ -384,6 +460,8 @@ def get_co_cashbook(
         can_select_officer=can_select_officer,
         reversal_options=reversal_options,
         submitted_reversals=submitted_reversals,
+        expense_requests=expense_requests,
+        bank_deposits=bank_deposits,
         active_loan_breakdown={
             "daily": d_act,
             "120d": d_act_120d,
@@ -392,6 +470,135 @@ def get_co_cashbook(
             "monthly": m_act,
         }
     )
+
+
+def _resolve_co_treasury_context(
+    current_user: CurrentUser,
+    uow: SupabaseUnitOfWork,
+    branch: Optional[str],
+    date_str: Optional[str],
+    officer_override: Optional[str],
+    action_label: str,
+) -> tuple[str, str, date, str, str]:
+    mgr_roles = {"BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive"}
+    can_manage = current_user.role in mgr_roles
+    if branch and not can_manage and branch != current_user.branch and branch != current_user.branch_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Credit Officers cannot post entries to another branch.",
+        )
+    target_branch = branch if (branch and can_manage) else current_user.branch
+    branch_id = uow.cashbook._resolve_branch_id(target_branch) or current_user.branch_id
+    check_branch_access(current_user, branch_id, action_label)
+
+    target_co = officer_override.strip() if (can_manage and officer_override) else current_user.username
+    if date_str:
+        try:
+            target_date = date.fromisoformat(date_str[:10])
+        except ValueError:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid date format. Use YYYY-MM-DD.")
+    else:
+        biz_dt = BusinessDateService.get_business_date(uow, branch_id or target_branch)
+        target_date = biz_dt if isinstance(biz_dt, date) else date.today()
+
+    try:
+        officer_uuid = TreasuryService._resolve_officer_id(uow, target_co)
+    except Exception:
+        officer_uuid = uow.loans._resolve_officer_id(target_co) or current_user.id
+
+    return target_branch, branch_id, target_date, target_co, str(officer_uuid)
+
+
+@router.post("/bank-deposit")
+def post_co_bank_deposit(
+    payload: CoBankDepositInput,
+    branch: Optional[str] = Query(None, description="Branch override for supervisory roles"),
+    current_user: CurrentUser = Depends(require_role(["CO", "Credit Officer", "Officer", "BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin"])),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    """Records an explicit append-only Vault-to-Bank cash deposit (DR 1050 / CR 1000) for a Credit Officer."""
+    try:
+        target_branch, branch_id, target_date, target_co, _ = _resolve_co_treasury_context(
+            current_user, uow, branch, payload.date, payload.officer, "record CO bank deposit"
+        )
+        tx_id = BranchTreasuryRequestService.post_direct_vault_bank_deposit(
+            uow=uow,
+            branch_name=target_branch,
+            branch_id=branch_id,
+            posting_date=target_date,
+            officer_username=target_co,
+            amount=payload.amount,
+            reason=payload.reason,
+            actor_username=current_user.username,
+            actor_role=current_user.role,
+            reference=payload.reference,
+        )
+        return {
+            "success": True,
+            "treasury_id": tx_id,
+            "message": f"Bank deposit (₦{payload.amount:,.2f}) recorded and deducted from unbanked vault cash.",
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+    except HTTPException:
+        raise
+    except Exception as ex:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Bank deposit failed: {ex}")
+
+
+@router.post("/cash-expense-request")
+def submit_co_cash_expense_request(
+    payload: CoCashExpenseRequestInput,
+    branch: Optional[str] = Query(None, description="Branch override for supervisory roles"),
+    current_user: CurrentUser = Depends(require_role(["CO", "Credit Officer", "Officer", "BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin", "Accountant"])),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    """
+    Submits a local physical field cash expense request for Branch Manager approval (CO role),
+    or posts immediately with BM authority when invoked by a Branch Manager/Admin/Accountant.
+    """
+    try:
+        target_branch, branch_id, target_date, target_co, officer_uuid = _resolve_co_treasury_context(
+            current_user, uow, branch, payload.date, payload.officer, "submit CO local cash expense"
+        )
+        bm_authority_roles = {"BM", "Branch Manager", "Admin", "Super Admin", "Accountant"}
+        if current_user.role in bm_authority_roles:
+            tx_id = BranchTreasuryRequestService.post_direct_local_cash_expense(
+                uow=uow,
+                branch_name=target_branch,
+                branch_id=branch_id,
+                posting_date=target_date,
+                officer_username=target_co,
+                amount=payload.amount,
+                reason=payload.reason,
+                bm_username=current_user.username,
+                actor_role=current_user.role,
+                reference=payload.reference,
+            )
+            return {
+                "success": True,
+                "status": "APPROVED",
+                "treasury_id": tx_id,
+                "message": f"Local cash expense (₦{payload.amount:,.2f}) approved and posted for {target_co}.",
+            }
+
+        req_by_id = str(current_user.id or officer_uuid)
+        return BranchTreasuryRequestService.submit_co_cash_expense(
+            uow=uow,
+            branch_id=branch_id,
+            posting_date=target_date,
+            officer_id=officer_uuid,
+            amount=payload.amount,
+            reason=payload.reason,
+            requested_by_id=req_by_id,
+            reference=payload.reference,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+    except HTTPException:
+        raise
+    except Exception as ex:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Cash expense submission failed: {ex}")
 
 
 @router.post("/reversal-request", response_model=ReversalRequestResponse)
@@ -542,41 +749,64 @@ def submit_eod_adjustments(
     if opening_changed:
         adjusted_fields.append(f"opening_balance={global_opening_val:,.2f}")
 
-    # Helper function to post delta with proper reversal handling
-    def _post_adjustment(d, ev_pos, ev_neg, agg_type, name, cur_val, new_val):
-        if abs(d) <= 0.001:
-            return
-        if d > 0:
-            ev_type = ev_pos
-            amt = d
-            narr = f"EOD {name} Update (Added ₦{amt:,.2f}, Total: ₦{new_val:,.2f})"
-        else:
-            ev_type = ev_neg
-            amt = abs(d)
-            narr = f"EOD {name} Adjustment (Reduced ₦{amt:,.2f}, Adjusted from ₦{cur_val:,.2f} to ₦{new_val:,.2f})"
+    # 3. Hardened EOD Operational Cash Movements:
+    #    - Negative deltas cannot silently erase posted totals; require a formal reversal request.
+    #    - Local cash expenses require Branch Manager authority (COs submit Cash Expense Requests).
+    #    - Positive bank deposits route atomically through BranchTreasuryRequestService.
+    exp_delta = global_expenses_val - cur_exp
+    bdep_delta = global_bank_dep_val - cur_bdep
 
-        ev = DomainEvent(
-            event_id=str(uuid.uuid4()),
-            aggregate_id=officer_uuid or str(uuid.uuid4()),
-            aggregate_type=agg_type,
-            event_type=ev_type,
-            payload={
-                "branch": current_user.branch,
-                "branch_id": b_uuid,
-                "officer": target_co,
-                "officer_id": officer_uuid,
-                "amount": amt,
-                "date": date_str,
-                "narration": narr
-            }
+    if exp_delta < -0.001 or bdep_delta < -0.001:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Posted bank deposits and local expenses cannot be silently reduced. "
+                "Please submit a formal Reversal Request so a compensating ledger entry is audited."
+            ),
         )
-        uow.event_store.append(ev)
-        FinancialPostingEngine.post_event(uow, ev)
-        adjusted_fields.append(f"{name}={new_val:,.2f}")
 
-    # 3. Post Delta Adjustments for EOD Operational Cash Movements (Expenses & Bank Deposits):
-    _post_adjustment(global_expenses_val - cur_exp, "ExpenseRecorded", "ExpenseReversed", "Expense", "Expense", cur_exp, global_expenses_val)
-    _post_adjustment(global_bank_dep_val - cur_bdep, "BankDeposited", "BankDepositReversed", "Treasury", "Bank Deposit", cur_bdep, global_bank_dep_val)
+    bm_authority_roles = {"BM", "Branch Manager", "Admin", "Super Admin", "Accountant"}
+    if exp_delta > 0.001:
+        if current_user.role not in bm_authority_roles:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "Local physical cash expenses require Branch Manager authorization. "
+                    "Submit an itemized Cash Expense Request for BM approval instead."
+                ),
+            )
+        try:
+            BranchTreasuryRequestService.post_direct_local_cash_expense(
+                uow=uow,
+                branch_name=current_user.branch,
+                branch_id=b_uuid,
+                posting_date=target_date,
+                officer_username=target_co,
+                amount=round(exp_delta, 2),
+                reason=f"BM-authorized local cash expense adjustment for {target_co}",
+                bm_username=current_user.username,
+                actor_role=current_user.role,
+            )
+            adjusted_fields.append(f"Expense={global_expenses_val:,.2f}")
+        except ValueError as ve:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+
+    if bdep_delta > 0.001:
+        try:
+            BranchTreasuryRequestService.post_direct_vault_bank_deposit(
+                uow=uow,
+                branch_name=current_user.branch,
+                branch_id=b_uuid,
+                posting_date=target_date,
+                officer_username=target_co,
+                amount=round(bdep_delta, 2),
+                reason=f"Vault cash bank deposit for {target_co}",
+                actor_username=current_user.username,
+                actor_role=current_user.role,
+            )
+            adjusted_fields.append(f"Bank Deposit={global_bank_dep_val:,.2f}")
+        except ValueError as ve:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
 
     # 4. Rebuild projection & emit audit log
     if officer_uuid and b_uuid:

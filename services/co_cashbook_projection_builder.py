@@ -405,9 +405,9 @@ class CoCashbookProjectionBuilder:
                             processed_bwd_events.add(ev_id)
                     continue
 
-            # Account 4000 Office Expenses (deduplicated against Vault 1000 leg)
+            # Account 4000 Office Expenses (strictly physical field cash ExpenseRecorded / ExpenseReversed, never BankExpenseRecorded)
             if acc == "4000":
-                if side == "Debit" and ("ExpenseRecorded", ev_id) not in processed_exp_events:
+                if side == "Debit" and event_type == "ExpenseRecorded" and ("ExpenseRecorded", ev_id) not in processed_exp_events:
                     office_expenses += amount
                     processed_exp_events.add(("ExpenseRecorded", ev_id))
                 elif side == "Credit" and event_type == "ExpenseReversed" and ("ExpenseReversed", ev_id) not in processed_exp_events:

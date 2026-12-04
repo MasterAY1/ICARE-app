@@ -34,12 +34,20 @@ class LoanService:
         b_date_str = b_date.strftime("%Y%m%d")
         ref_id = f"TXN-{b_date_str}-{uuid.uuid4().hex[:6].upper()}"
 
-        # 2. Calculate loan setup pricing parameters
-        is_asset_loan = bool(getattr(loan, 'is_asset', False) or getattr(loan, 'product_category', None) == "Asset" or loan.extra_fields.get("product_category") == "Asset" or "asset" in str(loan.product_type or "").lower())
+        # 2. Calculate loan setup pricing parameters (preferring locked loan snapshot if present, else DB loan_products)
+        extra_snap = loan.extra_fields if isinstance(getattr(loan, 'extra_fields', None), dict) else {}
+        is_asset_loan = bool(getattr(loan, 'is_asset', False) or getattr(loan, 'product_category', None) == "Asset" or extra_snap.get("product_category") == "Asset" or "asset" in str(loan.product_type or "").lower())
         prod_cat = "Asset" if is_asset_loan else "Finance"
-        setup = LoanProductEngine.calculate_loan_setup(loan.amount, loan.product_type, prod_cat)
+        snapped_record = extra_snap if "interest_rate_pct" in extra_snap else None
+        setup = LoanProductEngine.calculate_loan_setup(
+            loan.amount, loan.product_type, prod_cat, uow=uow, product_record=snapped_record
+        )
         
-        is_cash_and_carry = bool(loan.product_type and ("cash and carry" in str(loan.product_type).lower() or "cash & carry" in str(loan.product_type).lower()))
+        is_cash_and_carry = bool(
+            setup.get("is_one_time")
+            or setup.get("freq") == "One-Time"
+            or (loan.product_type and ("cash and carry" in str(loan.product_type).lower() or "cash & carry" in str(loan.product_type).lower()))
+        )
         
         # 3. Update Loan status and dates
         if not isinstance(loan.extra_fields, dict):
@@ -207,9 +215,11 @@ class LoanService:
                     total_upfront = upfront_interest + gap_fee
 
                 if markup_val > 0:
-                    rate = setup.get("rate", 0.12)
+                    rate = float(setup.get("rate", 0.12) or 0.0)
+                    markup_pct = float(setup.get("markup_rate_pct") if setup.get("markup_rate_pct") is not None else max(0.0, round(rate * 100.0 - 1.0, 2)))
+                    markup_pct_str = f"{markup_pct:g}%"
                     prod_lower = (loan.product_type or "").lower()
-                    is_20_pct = (rate == 0.21) or "120" in prod_lower or "24" in prod_lower or "6m" in prod_lower or "6 month" in prod_lower
+                    is_20_pct = (rate >= 0.16) or (markup_pct >= 15.0) or "120" in prod_lower or "24" in prod_lower or "6m" in prod_lower or "6 month" in prod_lower
                     markup_class = TransactionClassification.MARKUP_20.value if is_20_pct else TransactionClassification.MARKUP_11.value
 
                     event_markup = DomainEvent(
@@ -232,7 +242,7 @@ class LoanService:
                             "product_type": loan.product_type,
                             "classification": markup_class,
                             "cash_paid": False,
-                            "narration": f"Upfront Markup Charged ({'20%' if is_20_pct else '11%'}) ({loan.product_type}) for client {loan.client_name}"
+                            "narration": f"Upfront Markup Charged ({markup_pct_str}) ({loan.product_type}) for client {loan.client_name}"
                         }
                     )
                     add_event(event_markup)
@@ -248,7 +258,7 @@ class LoanService:
                             "fee_type": markup_class,
                             "amount": markup_val,
                             "reference": ref_id,
-                            "remarks": f"Upfront Markup Charged ({'20%' if is_20_pct else '11%'}) ({loan.product_type}) for client {loan.client_name}"
+                            "remarks": f"Upfront Markup Charged ({markup_pct_str}) ({loan.product_type}) for client {loan.client_name}"
                         }
                     })
 

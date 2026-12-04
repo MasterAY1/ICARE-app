@@ -20,6 +20,7 @@ from domain.queries import CashbookFilter
 from mappers.base_mappers import CashbookMapper
 from services.business_date_service import BusinessDateService
 from services.treasury_service import TreasuryService
+from services.branch_treasury_request_service import BranchTreasuryRequestService
 from services.correction_service import CorrectionService
 from services.financial_reconciliation_service import FinancialReconciliationService
 from services.rbac_scope_service import RBACScopeService
@@ -32,7 +33,13 @@ from api.schemas.master_cashbook import (
     TallyNotPaidClient,
     PendingReversalItem,
     TreasuryTransactionOption,
+    BranchTreasuryRequestItem,
     UnclosedPreviousDateItem,
+    BankDepositCreateRequest,
+    CashExpenseDirectCreateRequest,
+    BankFundingInCreateRequest,
+    BranchBankWithdrawalCreateRequest,
+    TreasuryRequestReviewRequest,
     MasterCashbookManualInputsRequest,
     CoAggregationResponse,
     OfficerOption,
@@ -140,6 +147,10 @@ def get_daily_master_cashbook(
         (cb_dict.get("adjustment_reason") if isinstance(cb_dict, dict) and cb_dict.get("adjustment_reason") is not None else getattr(cb_entry, "adjustment_reason", ""))
         or ""
     )
+    cb_status = str(
+        (cb_dict.get("status") if isinstance(cb_dict, dict) and cb_dict.get("status") is not None else getattr(cb_entry, "status", "Open"))
+        or "Open"
+    )
 
     funds_ho = _cb_val("funds_received_ho")
     funds_branch = _cb_val("funds_received_other_branch")
@@ -148,23 +159,15 @@ def get_daily_master_cashbook(
     xfer_ho = _cb_val("fund_transferred_ho")
     xfer_area = _cb_val("fund_to_other_area")
     manual_fund_asset = _cb_val("fund_to_asset_program")
-    proj_fund_finance = _cb_val("fund_to_product_finance")
+    auto_fund_finance = _cb_val("fund_to_product_finance")
     salaries = _cb_val("staff_salaries")
+    auto_disb_60d = _cb_val("disb_60d")
+    auto_disb_120d = _cb_val("disb_120d")
+    auto_disb_12w = _cb_val("disb_12w")
+    auto_disb_24w = _cb_val("disb_24w")
+    auto_disb_mth = _cb_val("disb_mth")
 
-    # 5-10. Concurrently Fetch Today Loans, Reconciliation Tally, Pending Reversals, and Treasury Transactions
-    def _fetch_today_loans():
-        try:
-            res_l = uow.client.table("loans") \
-                .select("loan_amount, active_credit, extra_fields, product_category, product_type, repayment_cycle, duration, loan_products(name, repayment_cycle, installments)") \
-                .eq("branch_id", branch_id) \
-                .or_(f"disbursement_date.eq.{iso_date},date.eq.{iso_date}") \
-                .in_("status", ["Active", "Approved", "Completed"]) \
-                .execute()
-            return res_l.data or []
-        except Exception as ex_loans:
-            print(f"Error fetching today loans: {ex_loans}")
-            return []
-
+    # 5-10. Concurrently Fetch Reconciliation Tally, Pending Reversals, Treasury Transactions, Unclosed Dates, and Governance Queues
     def _fetch_tally():
         try:
             return FinancialReconciliationService.get_daily_collection_arrears_tally(
@@ -195,10 +198,20 @@ def get_daily_master_cashbook(
             res_tx = uow.client.table("treasury_transactions") \
                 .select("*") \
                 .eq("branch_id", branch_id) \
+                .eq("posting_date", iso_date) \
+                .order("created_at", desc=True) \
+                .limit(50) \
+                .execute()
+            rows_day = res_tx.data or []
+            if rows_day:
+                return rows_day
+            res_recent = uow.client.table("treasury_transactions") \
+                .select("*") \
+                .eq("branch_id", branch_id) \
                 .order("created_at", desc=True) \
                 .limit(25) \
                 .execute()
-            return res_tx.data or []
+            return res_recent.data or []
         except Exception as ex_tx:
             print(f"Error fetching treasury transactions: {ex_tx}")
             return []
@@ -209,63 +222,85 @@ def get_daily_master_cashbook(
         except Exception:
             return []
 
-    with ThreadPoolExecutor(max_workers=5) as cb_exec:
-        fut_loans = cb_exec.submit(_fetch_today_loans)
+    def _fetch_branch_users():
+        try:
+            res_u = uow.client.table("app_users").select("id, username, full_name, role").eq("branch_id", branch_id).execute()
+            return res_u.data or []
+        except Exception:
+            return []
+
+    def _fetch_eod_status():
+        try:
+            res_e = uow.client.table("area_eod_confirmations") \
+                .select("status, notes") \
+                .eq("branch_id", branch_id) \
+                .eq("closure_date", iso_date) \
+                .limit(1) \
+                .execute()
+            return res_e.data[0] if res_e.data else None
+        except Exception:
+            return None
+
+    with ThreadPoolExecutor(max_workers=6) as cb_exec:
         fut_tally = cb_exec.submit(_fetch_tally)
         fut_rev = cb_exec.submit(_fetch_pending_reversals)
         fut_tx = cb_exec.submit(_fetch_treasury_tx)
         fut_unclosed = cb_exec.submit(_fetch_unclosed_dates)
+        fut_users = cb_exec.submit(_fetch_branch_users)
+        fut_eod = cb_exec.submit(_fetch_eod_status)
 
-        raw_loans_today = fut_loans.result()
         raw_tally = fut_tally.result()
         raw_pending_rev = fut_rev.result()
         raw_treasury_tx = fut_tx.result()
         raw_unclosed_dates = fut_unclosed.result()
+        raw_branch_users = fut_users.result()
+        raw_eod_row = fut_eod.result()
 
-    loans_rec_asset_today = 0.0
-    loans_fund_finance_today = 0.0
-    auto_disb_60d = 0.0
-    auto_disb_120d = 0.0
-    auto_disb_12w = 0.0
-    auto_disb_24w = 0.0
-    auto_disb_mth = 0.0
+    user_name_by_id = {
+        str(u.get("id")): str(u.get("full_name") or u.get("username") or "Staff")
+        for u in (raw_branch_users or [])
+        if isinstance(u, dict) and u.get("id")
+    }
+    officer_options: List[OfficerOption] = [
+        OfficerOption(
+            username=str(u.get("username") or ""),
+            full_name=str(u.get("full_name") or u.get("username") or ""),
+            display=(
+                f"{u.get('full_name')} ({u.get('username')})"
+                if u.get("full_name")
+                else str(u.get("username") or "")
+            ),
+        )
+        for u in (raw_branch_users or [])
+        if MasterCashbookProjectionBuilder._is_credit_officer_user(u)
+    ]
 
-    for loan in raw_loans_today:
-        if _is_legacy_loan(loan.get("extra_fields")):
-            continue
-        principal = float(loan.get("loan_amount") or 0.0)
-        active_cr = float(loan.get("active_credit") or principal)
-        cat = str(loan.get("product_category") or "Finance")
-        lp = loan.get("loan_products") or {}
-        prod = str(lp.get("name") or loan.get("product_type") or "").lower()
-        cyc = str(lp.get("repayment_cycle") or loan.get("repayment_cycle") or "")
-        dur = int(loan.get("duration") or lp.get("installments") or 0)
-
-        if "Asset" in cat or "asset" in prod:
-            loans_rec_asset_today += principal
-        else:
-            loans_fund_finance_today += principal
-
-        bucket = CoCashbookProjectionBuilder._classify_loan_product(prod, cyc, dur)
-        if bucket == "120d":
-            auto_disb_120d += active_cr
-        elif bucket == "60d":
-            auto_disb_60d += active_cr
-        elif bucket == "24w":
-            auto_disb_24w += active_cr
-        elif bucket == "monthly":
-            auto_disb_mth += active_cr
-        else:
-            auto_disb_12w += active_cr
-
-    if auto_loan_rec_asset == 0.0 and loans_rec_asset_today > 0:
-        auto_loan_rec_asset = loans_rec_asset_today
-    auto_fund_finance = proj_fund_finance if proj_fund_finance > 0 else loans_fund_finance_today
-    auto_disb_60d = _cb_val("disb_60d") or auto_disb_60d
-    auto_disb_120d = _cb_val("disb_120d") or auto_disb_120d
-    auto_disb_12w = _cb_val("disb_12w") or auto_disb_12w
-    auto_disb_24w = _cb_val("disb_24w") or auto_disb_24w
-    auto_disb_mth = _cb_val("disb_mth") or auto_disb_mth
+    pending_co_expenses_raw = BranchTreasuryRequestService.list_requests(
+        uow=uow,
+        branch_ids=[branch_id],
+        status_filter="PENDING_BM",
+        request_kind="CO_CASH_EXPENSE",
+    )
+    branch_withdrawals_raw = BranchTreasuryRequestService.list_requests(
+        uow=uow,
+        branch_ids=[branch_id],
+        posting_date=target_date,
+        request_kind="BRANCH_BANK_WITHDRAWAL",
+    )
+    # Also surface any PENDING_AM branch withdrawals from other open dates so nothing goes unseen
+    pending_am_other = [
+        r for r in BranchTreasuryRequestService.list_requests(
+            uow=uow,
+            branch_ids=[branch_id],
+            status_filter="PENDING_AM",
+            request_kind="BRANCH_BANK_WITHDRAWAL",
+        )
+        if r.get("posting_date") != iso_date
+    ]
+    seen_w_ids = {r["id"] for r in branch_withdrawals_raw}
+    for extra_w in pending_am_other:
+        if extra_w["id"] not in seen_w_ids:
+            branch_withdrawals_raw.append(extra_w)
 
     # 6. Opening Balance Resolution (preserve negative carry-forward unless projection had no prior lookup)
     auto_opening = _cb_val("opening_balance")
@@ -332,7 +367,16 @@ def get_daily_master_cashbook(
     # 9. Pending Branch Reversal Requests (app.py L11591-11609)
     # Batch enrich pending reversals with amount and client details
     r_rep_ids = [str(r["record_id"]) for r in raw_pending_rev if r.get("record_type") in ["Repayment", "Loan"]]
-    r_sav_ids = [str(r["record_id"]) for r in raw_pending_rev if r.get("record_type") in ["Savings", "SavingsDeposit", "individual_savings"]]
+    r_sav_ids = [
+        str(r["record_id"])
+        for r in raw_pending_rev
+        if r.get("record_type") in [
+            "Savings", "SavingsDeposit", "individual_savings",
+            "GroupSavings", "group_savings",
+            "InternalSavings", "internal_savings",
+            "LapsSavings", "laps_savings",
+        ]
+    ]
     r_try_ids = [str(r["record_id"]) for r in raw_pending_rev if r.get("record_type") in ["Treasury", "TreasuryTransaction", "Expense", "Salary", "Fee", "FeeCharged"]]
 
     r_rep_meta = {}
@@ -351,27 +395,39 @@ def get_daily_master_cashbook(
 
     r_sav_meta = {}
     if r_sav_ids:
-        try:
-            s_res = uow.client.table("individual_savings").select("id, deposit_amount, clients(name, client_code)").in_("id", r_sav_ids).execute()
-            for s in (s_res.data or []):
-                c_info = s.get("clients") or {} if isinstance(s.get("clients"), dict) else {}
-                r_sav_meta[str(s["id"])] = {
-                    "amount": float(s.get("deposit_amount") or 0.0),
-                    "client_name": c_info.get("name") or "Member",
-                    "client_code": c_info.get("client_code") or ""
-                }
-        except Exception:
-            pass
+        for sav_tbl, rel_expr, tag_label in (
+            ("individual_savings", "clients(name, client_code)", "Individual Savings"),
+            ("group_savings", "groups(name)", "Group Savings"),
+            ("internal_savings", "clients(name, client_code)", "Internal Savings"),
+            ("laps_savings", "clients(name, client_code)", "LAPS Savings"),
+        ):
+            try:
+                s_res = uow.client.table(sav_tbl).select(f"id, deposit_amount, withdrawal_amount, {rel_expr}").in_("id", r_sav_ids).execute()
+                for s in (s_res.data or []):
+                    rel_obj = s.get("groups") if sav_tbl == "group_savings" else s.get("clients")
+                    c_info = rel_obj if isinstance(rel_obj, dict) else {}
+                    r_sav_meta[str(s["id"])] = {
+                        "amount": float(s.get("deposit_amount") or s.get("withdrawal_amount") or 0.0),
+                        "client_name": c_info.get("name") or tag_label,
+                        "client_code": c_info.get("client_code") or tag_label
+                    }
+            except Exception:
+                pass
 
     r_try_meta = {}
     if r_try_ids:
         try:
-            t_res = uow.client.table("treasury_transactions").select("id, amount, remarks, transaction_type").in_("id", r_try_ids).execute()
+            t_res = uow.client.table("treasury_transactions").select("id, amount, remarks, transaction_type, payment_channel, category").in_("id", r_try_ids).execute()
             for t in (t_res.data or []):
+                type_lbl = BranchTreasuryRequestService.format_treasury_type_label(
+                    t.get("transaction_type"),
+                    payment_channel=t.get("payment_channel"),
+                    category=t.get("category"),
+                )
                 r_try_meta[str(t["id"])] = {
                     "amount": float(t.get("amount") or 0.0),
-                    "client_name": str(t.get("remarks") or t.get("transaction_type") or "Branch Treasury"),
-                    "client_code": str(t.get("transaction_type") or "TREASURY")
+                    "client_name": str(t.get("remarks") or type_lbl),
+                    "client_code": type_lbl,
                 }
         except Exception:
             pass
@@ -397,22 +453,40 @@ def get_daily_master_cashbook(
             status=str(req.get("status") or "Pending")
         ))
 
-    # 10. Recent Treasury Transactions for Flagging (app.py L11652-11671)
+    # 10. Treasury Transactions Activity & Flagging Options (clean corporate labels)
     treasury_tx_options: List[TreasuryTransactionOption] = []
     for t in raw_treasury_tx:
         t_id = str(t.get("id", ""))
         t_type = str(t.get("transaction_type") or "")
+        t_chan = str(t.get("payment_channel") or "")
+        t_cat = str(t.get("category") or "")
+        t_is_rev = bool(t.get("is_reversal")) or str(t.get("reference") or "").startswith("REV-")
         t_amt = float(t.get("amount") or 0.0)
         t_dt = str(t.get("posting_date") or t.get("created_at") or "")[:10]
         t_rem = str(t.get("remarks") or "")
-        lbl = f"[{t_type}] {t_dt} | ₦{t_amt:,.2f} — {t_rem[:30]} | Ref: {t_id[:8]}"
+        t_ref = str(t.get("reference") or "")
+        off_id = str(t.get("officer_id") or "")
+        off_name = user_name_by_id.get(off_id) if off_id else None
+        cat_lbl = BranchTreasuryRequestService.format_treasury_type_label(
+            t_type,
+            payment_channel=t_chan,
+            category=t_cat,
+            is_reversal=t_is_rev,
+        )
+        rem_short = (t_rem[:36] + "...") if len(t_rem) > 36 else t_rem
+        lbl = f"{cat_lbl} • {t_dt} • ₦{t_amt:,.2f}" + (f" ({rem_short})" if rem_short else "")
         treasury_tx_options.append(TreasuryTransactionOption(
             id=t_id,
             transaction_type=t_type,
             amount=t_amt,
             posting_date=t_dt,
             remarks=t_rem,
-            label=lbl
+            label=lbl,
+            officer_name=off_name,
+            reference=t_ref or None,
+            payment_channel=t_chan or None,
+            is_reversal=t_is_rev,
+            category_label=cat_lbl,
         ))
 
     inflows = MasterCashbookInflows(
@@ -487,6 +561,22 @@ def get_daily_master_cashbook(
         branch=target_branch,
         is_open=is_open,
         open_reason=open_reason,
+        status=cb_status,
+        eod_confirmation_status=(
+            str(raw_eod_row.get("status"))
+            if isinstance(raw_eod_row, dict) and raw_eod_row.get("status")
+            else None
+        ),
+        eod_notes=(
+            str(raw_eod_row.get("notes"))
+            if isinstance(raw_eod_row, dict) and raw_eod_row.get("notes")
+            else None
+        ),
+        can_close_day=bool(
+            is_open
+            and cb_status.lower() not in {"closed", "verified"}
+            and current_user.role in {"BM", "Branch Manager", "Admin", "Super Admin", "Accountant"}
+        ),
         inflows=inflows,
         outflows=outflows,
         total_inflows=total_inflows,
@@ -496,118 +586,251 @@ def get_daily_master_cashbook(
         tally=tally_model,
         pending_reversals=pending_reversals,
         treasury_transactions=treasury_tx_options,
+        officers=officer_options,
+        pending_co_expenses=[BranchTreasuryRequestItem(**item) for item in pending_co_expenses_raw],
+        branch_withdrawal_requests=[BranchTreasuryRequestItem(**item) for item in branch_withdrawals_raw],
         adjustment_reason=auto_adj_reason,
         unclosed_previous_dates=[UnclosedPreviousDateItem(**item) for item in (raw_unclosed_dates or [])]
     )
 
 
+def _resolve_bm_treasury_target(
+    current_user: CurrentUser,
+    uow: SupabaseUnitOfWork,
+    branch: Optional[str],
+    date_str: str,
+    action_label: str,
+) -> tuple[str, str, date, str]:
+    target_branch = (
+        branch
+        if (branch and current_user.role in ["AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive"])
+        else current_user.branch
+    )
+    branch_id = uow.cashbook._resolve_branch_id(target_branch)
+    check_branch_access(current_user, branch_id, action_label)
+    try:
+        target_date = date.fromisoformat(date_str[:10])
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid date format. Use YYYY-MM-DD.")
+    actor_user_id = current_user.id or TreasuryService._resolve_officer_id(uow, current_user.username)
+    return target_branch, branch_id, target_date, str(actor_user_id)
+
+
 @router.post("/daily/manual-entries")
 def save_master_cashbook_manual_entries(
     payload: MasterCashbookManualInputsRequest,
-    current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin"])),
+    current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin", "Accountant"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
-    Saves BM manual entries (Treasury movements, staff salaries, debt/adjustments)
-    and updates Master Cashbook projection (app.py L11488-11583).
+    Retired bulk-overwrite endpoint. Preserved cleanly with explicit guidance so every
+    treasury movement routes through governed append-only audit actions.
     """
-    branch_name = current_user.branch
-    branch_id = uow.cashbook._resolve_branch_id(branch_name)
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail=(
+            "Bulk overwriting of Master Cashbook totals has been retired. Use the governed "
+            "Treasury & Bank Operations actions (Bank Deposit, Local Cash Expense, Bank Funding In, "
+            "or Area Manager Bank Withdrawal Request) so every movement carries full audit attribution."
+        ),
+    )
 
+
+@router.post("/treasury/bank-deposit")
+def post_master_bank_deposit(
+    payload: BankDepositCreateRequest,
+    branch: Optional[str] = Query(None, description="Target branch name for multi-branch roles"),
+    current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "Admin", "Super Admin", "Accountant"])),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    """Records an explicit append-only Vault-to-Bank cash deposit (DR Bank / CR Vault)."""
     try:
-        target_date = date.fromisoformat(payload.date)
-    except ValueError:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid date format. Use YYYY-MM-DD.")
-
-    # Guard: Operational Date Open Check
-    is_open, open_reason = BusinessDateService.is_operational_open(uow, branch_id, target_date)
-    if not is_open:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Cannot save entries: Operational Activity Suspended ({open_reason})."
+        target_branch, branch_id, target_date, _ = _resolve_bm_treasury_target(
+            current_user, uow, branch, payload.date, "record branch bank deposit"
         )
+        tx_id = BranchTreasuryRequestService.post_direct_vault_bank_deposit(
+            uow=uow,
+            branch_name=target_branch,
+            branch_id=branch_id,
+            posting_date=target_date,
+            officer_username=(payload.officer or current_user.username).strip(),
+            amount=payload.amount,
+            reason=payload.reason,
+            actor_username=current_user.username,
+            actor_role=current_user.role,
+            reference=payload.reference,
+        )
+        return {
+            "success": True,
+            "treasury_id": tx_id,
+            "message": f"Vault-to-Bank cash deposit (₦{payload.amount:,.2f}) posted and reconciled.",
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+    except HTTPException:
+        raise
+    except Exception as ex:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Bank deposit failed: {ex}")
 
-    import uuid
-    from domain.entities.event_store import DomainEvent
-    from services.posting_engine import FinancialPostingEngine
-    from services.master_cashbook_projection_builder import MasterCashbookProjectionBuilder
 
-    user_identifier = current_user.username
-    posted_any = False
-
+@router.post("/treasury/cash-expense")
+def post_master_local_cash_expense(
+    payload: CashExpenseDirectCreateRequest,
+    branch: Optional[str] = Query(None, description="Target branch name for multi-branch roles"),
+    current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "Admin", "Super Admin", "Accountant"])),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    """Posts a BM-authorized local physical field cash expense (DR Expense / CR Vault)."""
     try:
-        cur_cb = MasterCashbookProjectionBuilder.rebuild_master_projection(uow, branch_id, target_date) or {}
-        try:
-            officer_uuid = TreasuryService._resolve_officer_id(uow, user_identifier)
-        except Exception:
-            officer_uuid = current_user.id
+        target_branch, branch_id, target_date, _ = _resolve_bm_treasury_target(
+            current_user, uow, branch, payload.date, "record local cash expense"
+        )
+        tx_id = BranchTreasuryRequestService.post_direct_local_cash_expense(
+            uow=uow,
+            branch_name=target_branch,
+            branch_id=branch_id,
+            posting_date=target_date,
+            officer_username=(payload.officer or current_user.username).strip(),
+            amount=payload.amount,
+            reason=payload.reason,
+            bm_username=current_user.username,
+            actor_role=current_user.role,
+            reference=payload.reference,
+        )
+        return {
+            "success": True,
+            "treasury_id": tx_id,
+            "message": f"BM-authorized local field cash expense (₦{payload.amount:,.2f}) posted.",
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+    except HTTPException:
+        raise
+    except Exception as ex:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Local cash expense failed: {ex}")
 
-        def _apply_treasury_delta(new_val: float, col: str, tx_type: str, rev_event_type: str, label: str) -> bool:
-            cur_val = float(cur_cb.get(col) or 0.0)
-            delta = float(new_val or 0.0) - cur_val
-            if delta > 0.001:
-                TreasuryService.post_treasury_transaction(
-                    uow, tx_type, delta, branch_name, user_identifier,
-                    remarks=f"{label}: {new_val}", posting_date=target_date
-                )
-                return True
-            if delta < -0.001:
-                amt_rev = abs(delta)
-                ev = DomainEvent(
-                    event_id=str(uuid.uuid4()),
-                    aggregate_id=str(uuid.uuid4()),
-                    aggregate_type="Treasury",
-                    event_type=rev_event_type,
-                    payload={
-                        "branch": branch_name,
-                        "branch_id": branch_id,
-                        "officer": user_identifier,
-                        "officer_id": officer_uuid,
-                        "amount": amt_rev,
-                        "transaction_type": tx_type,
-                        "date": target_date.isoformat(),
-                        "narration": f"BM Manual Adjustment ({label}: Reduced ₦{amt_rev:,.2f} to ₦{float(new_val or 0.0):,.2f})"
-                    }
-                )
-                uow.event_store.append(ev)
-                FinancialPostingEngine.post_event(uow, ev)
-                return True
-            return False
 
-        delta_ops = [
-            _apply_treasury_delta(payload.funds_received_ho, "funds_received_ho", "HO_TRANSFER_IN", "CashTransferred_HO_In_Reversed", "HO Funding"),
-            _apply_treasury_delta(payload.funds_received_other_branch, "funds_received_other_branch", "INTER_BRANCH_IN", "CashTransferred_HO_In_Reversed", "Branch Funding"),
-            _apply_treasury_delta(payload.funds_received_other_area, "funds_received_other_area", "INTER_AREA_IN", "CashTransferred_HO_In_Reversed", "Area Funding"),
-            _apply_treasury_delta(payload.fund_transferred_other_branch, "fund_transferred_other_branch", "INTER_BRANCH_OUT", "CashTransferred_HO_Out_Reversed", "Transfer to Branch"),
-            _apply_treasury_delta(payload.fund_transferred_ho, "fund_transferred_ho", "HO_TRANSFER_OUT", "CashTransferred_HO_Out_Reversed", "Transfer to HO"),
-            _apply_treasury_delta(payload.fund_to_other_area, "fund_to_other_area", "INTER_AREA_OUT", "CashTransferred_HO_Out_Reversed", "Transfer to Area"),
-            _apply_treasury_delta(payload.fund_to_asset_program, "fund_to_asset_program", "ASSET_PROGRAM", "CashTransferred_HO_Out_Reversed", "Fund to Asset Program"),
-            _apply_treasury_delta(payload.staff_salaries, "staff_salaries", "SALARY", "SalaryReversed", "Salary Payment"),
-        ]
-        if payload.office_expenses is not None:
-            delta_ops.append(_apply_treasury_delta(payload.office_expenses, "office_expenses", "OFFICE_EXPENSE", "ExpenseReversed", "Office Cash Expenses"))
-        if payload.bank_deposit is not None:
-            delta_ops.append(_apply_treasury_delta(payload.bank_deposit, "bank_deposit", "BANK_DEPOSIT", "BankDepositReversed", "Vault Cash Banked to Bank"))
-        posted_any = any(delta_ops)
+@router.post("/treasury/bank-funding-in")
+def post_master_bank_funding_in(
+    payload: BankFundingInCreateRequest,
+    branch: Optional[str] = Query(None, description="Target branch name for multi-branch roles"),
+    current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "Admin", "Super Admin", "Accountant"])),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    """Records branch bank funding received from Head Office, Other Branch, or Other Area."""
+    try:
+        target_branch, branch_id, target_date, _ = _resolve_bm_treasury_target(
+            current_user, uow, branch, payload.date, "record bank funding receipt"
+        )
+        tx_id = BranchTreasuryRequestService.post_direct_bank_funding_in(
+            uow=uow,
+            branch_name=target_branch,
+            branch_id=branch_id,
+            posting_date=target_date,
+            source_type=payload.source_type,
+            amount=payload.amount,
+            reason=payload.reason,
+            actor_username=current_user.username,
+            actor_role=current_user.role,
+            reference=payload.reference,
+        )
+        return {
+            "success": True,
+            "treasury_id": tx_id,
+            "message": f"Bank funding receipt (₦{payload.amount:,.2f}) recorded.",
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+    except HTTPException:
+        raise
+    except Exception as ex:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Bank funding entry failed: {ex}")
 
-        # Unconditionally save Adjustment In/Out & Reason so clearing down to 0.0 is always persisted
-        uow.client.table("master_cashbook").upsert({
-            "date": payload.date,
-            "branch_id": branch_id,
-            "adjustment_in": float(payload.adjustment_in or 0.0),
-            "adjustment_out": float(payload.adjustment_out or 0.0),
-            "adjustment_reason": payload.adjustment_reason.strip() if payload.adjustment_reason else None
-        }, on_conflict="date,branch_id").execute()
 
-        # Rebuild projection
-        MasterCashbookProjectionBuilder.rebuild_master_projection(uow, branch_id, target_date)
-        if target_date < BusinessDateService.get_nigeria_today():
-            BusinessDateService.rebuild_subsequent_open_cashbooks(uow, branch_id, after_date=target_date)
+@router.post("/treasury/withdrawal-request")
+def submit_branch_bank_withdrawal_request(
+    payload: BranchBankWithdrawalCreateRequest,
+    branch: Optional[str] = Query(None, description="Target branch name for multi-branch roles"),
+    current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "Admin", "Super Admin", "Accountant"])),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    """Submits a manual branch-level bank withdrawal request requiring Area Manager approval."""
+    try:
+        _, branch_id, target_date, actor_user_id = _resolve_bm_treasury_target(
+            current_user, uow, branch, payload.date, "submit branch bank withdrawal request"
+        )
+        return BranchTreasuryRequestService.submit_branch_bank_withdrawal(
+            uow=uow,
+            branch_id=branch_id,
+            posting_date=target_date,
+            category=payload.category,
+            amount=payload.amount,
+            reason=payload.reason,
+            requested_by_id=actor_user_id,
+            reference=payload.reference,
+            beneficiary=payload.beneficiary,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+    except HTTPException:
+        raise
+    except Exception as ex:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Bank withdrawal request failed: {ex}")
 
-        msg = "Treasury transactions posted and Cashbook projection rebuilt successfully!" if posted_any else "Cashbook projection updated and verified successfully!"
-        return {"success": True, "message": msg}
-    except Exception as e:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Failed to save manual entries: {e}")
+
+@router.post("/treasury/co-expenses/approve")
+def approve_co_cash_expense_request(
+    payload: TreasuryRequestReviewRequest,
+    branch: Optional[str] = Query(None, description="Target branch name for multi-branch roles"),
+    current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "Admin", "Super Admin", "Accountant"])),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    """Branch Manager approves a pending CO local field cash expense and posts DR 4000 / CR 1000."""
+    try:
+        _, branch_id, _, actor_user_id = _resolve_bm_treasury_target(
+            current_user, uow, branch, business_date_fallback := BusinessDateService.get_nigeria_today().isoformat(), "approve CO cash expense"
+        )
+        del business_date_fallback
+        return BranchTreasuryRequestService.approve_co_cash_expense(
+            uow=uow,
+            request_id=payload.request_id,
+            bm_user_id=actor_user_id,
+            branch_id=branch_id,
+            review_notes=payload.notes,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+    except HTTPException:
+        raise
+    except Exception as ex:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Cash expense approval failed: {ex}")
+
+
+@router.post("/treasury/co-expenses/reject")
+def reject_co_cash_expense_request(
+    payload: TreasuryRequestReviewRequest,
+    branch: Optional[str] = Query(None, description="Target branch name for multi-branch roles"),
+    current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "Admin", "Super Admin", "Accountant"])),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    """Branch Manager rejects a pending CO local field cash expense request."""
+    try:
+        _, branch_id, _, actor_user_id = _resolve_bm_treasury_target(
+            current_user, uow, branch, BusinessDateService.get_nigeria_today().isoformat(), "reject CO cash expense"
+        )
+        return BranchTreasuryRequestService.reject_co_cash_expense(
+            uow=uow,
+            request_id=payload.request_id,
+            bm_user_id=actor_user_id,
+            branch_id=branch_id,
+            review_notes=payload.notes or "",
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+    except HTTPException:
+        raise
+    except Exception as ex:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Cash expense rejection failed: {ex}")
 
 
 @router.get("/co-aggregation", response_model=CoAggregationResponse)
@@ -708,34 +931,14 @@ def get_co_aggregation(
                 t_exp = float(c.get("office_expenses") or 0)
                 t_bdep = float(c.get("bank_deposit") or 0)
                 t_ltrans = float(c.get("laps_returns") or 0)
+                d_act = float(c.get("disb_60d") or 0)
+                d_act_120d = float(c.get("disb_120d") or 0)
+                w_act_12 = float(c.get("disb_12w") or 0)
+                w_act_24 = float(c.get("disb_24w") or 0)
+                m_act = float(c.get("disb_mth") or 0)
                 left_total = float(c.get("total_inflows") or 0)
                 right_total = float(c.get("total_outflows") or 0)
                 closing_bal = float(c.get("closing_balance") or 0)
-
-            # Fetch active loans originated today by this CO
-            res_l = uow.client.table("loans") \
-                .select("loan_amount, active_credit, product_type, repayment_cycle, duration, extra_fields, loan_products(name, repayment_cycle, installments)") \
-                .eq("officer_id", officer_uuid).eq("branch_id", branch_id).or_(f"disbursement_date.eq.{iso_date},date.eq.{iso_date}") \
-                .in_("status", ["Active", "Approved", "Completed"]).execute()
-            for l in (res_l.data or []):
-                if _is_legacy_loan(l.get("extra_fields")):
-                    continue
-                act_cr = float(l.get("active_credit") or l.get("loan_amount") or 0.0)
-                lp = l.get("loan_products") or {}
-                p_name = str(lp.get("name") or l.get("product_type") or "").lower()
-                cycle = str(lp.get("repayment_cycle") or l.get("repayment_cycle") or "")
-                dur = int(l.get("duration") or lp.get("installments") or 0)
-                bucket = CoCashbookProjectionBuilder._classify_loan_product(p_name, cycle, dur)
-                if bucket == "120d":
-                    d_act_120d += act_cr
-                elif bucket == "60d":
-                    d_act += act_cr
-                elif bucket == "24w":
-                    w_act_24 += act_cr
-                elif bucket == "monthly":
-                    m_act += act_cr
-                else:
-                    w_act_12 += act_cr
         except Exception as e:
             print(f"Error loading CO projection: {e}")
 
@@ -870,6 +1073,10 @@ def execute_eod_day_close(
             return {"success": True, "message": msg}
         else:
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to execute EOD day close.")
+    except HTTPException:
+        raise
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
     except Exception as ex:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Error during EOD close: {ex}")
 
@@ -973,78 +1180,6 @@ def _build_monthly_ledger_dataframe(uow: SupabaseUnitOfWork, selected_branch: st
     ledger_df["date"] = pd.to_datetime(ledger_df["date"], errors='coerce').dt.strftime("%Y-%m-%d")
     ledger_df.sort_values(by="date", ascending=True, inplace=True)
     ledger_df.reset_index(drop=True, inplace=True)
-
-    # Dynamic Loan Disbursements Map (app.py L11989-12041)
-    loan_disb_map = {}
-    try:
-        b_id = uow.cashbook._resolve_branch_id(selected_branch)
-        res_all_l = uow.client.table("loans") \
-            .select("loan_amount, active_credit, extra_fields, product_category, disbursement_date, date, loan_products(name, repayment_cycle)") \
-            .eq("branch_id", b_id) \
-            .in_("status", ["Active", "Approved", "Completed"]) \
-            .execute()
-        for l_row in (res_all_l.data or []):
-            if _is_legacy_loan(l_row.get("extra_fields")):
-                continue
-            d_key = str(l_row.get("disbursement_date") or l_row.get("date") or "")[:10]
-            if not d_key:
-                continue
-            if d_key not in loan_disb_map:
-                loan_disb_map[d_key] = {
-                    "disb_60d": 0.0, "disb_120d": 0.0, "disb_12w": 0.0, "disb_24w": 0.0, "disb_mth": 0.0,
-                    "loan_asset": 0.0, "fund_finance": 0.0
-                }
-            princ = float(l_row.get("loan_amount") or 0.0)
-            act_cr = float(l_row.get("active_credit") or princ)
-            p_cat = str(l_row.get("product_category") or "Finance")
-            lp = l_row.get("loan_products") or {}
-            p_name = str(lp.get("name") or "").lower()
-
-            if "Asset" in p_cat or "asset" in p_name:
-                loan_disb_map[d_key]["loan_asset"] += princ
-            else:
-                loan_disb_map[d_key]["fund_finance"] += princ
-
-            if "120" in p_name:
-                loan_disb_map[d_key]["disb_120d"] += act_cr
-            elif "60" in p_name:
-                loan_disb_map[d_key]["disb_60d"] += act_cr
-            elif "24w" in p_name or "24" in p_name:
-                loan_disb_map[d_key]["disb_24w"] += act_cr
-            elif "12w" in p_name or "12" in p_name:
-                loan_disb_map[d_key]["disb_12w"] += act_cr
-            elif "3m" in p_name or "6m" in p_name or "month" in p_name:
-                loan_disb_map[d_key]["disb_mth"] += act_cr
-            else:
-                loan_disb_map[d_key]["disb_12w"] += act_cr
-    except Exception as ex_m_loans:
-        print(f"Error fetching monthly loans: {ex_m_loans}")
-
-    # Overlay dynamic disbursement numbers
-    for idx, row in ledger_df.iterrows():
-        d_str = str(row.get("date", ""))[:10]
-        if d_str in loan_disb_map:
-            d_info = loan_disb_map[d_str]
-            if float(row.get("disb_60d") or 0.0) == 0:
-                ledger_df.at[idx, "disb_60d"] = d_info["disb_60d"]
-            if float(row.get("disb_120d") or 0.0) == 0:
-                ledger_df.at[idx, "disb_120d"] = d_info["disb_120d"]
-            if float(row.get("disb_12w") or 0.0) == 0:
-                ledger_df.at[idx, "disb_12w"] = d_info["disb_12w"]
-            if float(row.get("disb_24w") or 0.0) == 0:
-                ledger_df.at[idx, "disb_24w"] = d_info["disb_24w"]
-            if float(row.get("disb_mth") or 0.0) == 0:
-                ledger_df.at[idx, "disb_mth"] = d_info["disb_mth"]
-            if d_info["loan_asset"] > 0 and float(row.get("loan_received_asset") or 0.0) == 0:
-                ledger_df.at[idx, "loan_received_asset"] = d_info["loan_asset"]
-            if d_info["fund_finance"] > 0 and float(row.get("fund_to_product_finance") or 0.0) == 0:
-                ledger_df.at[idx, "fund_to_product_finance"] = d_info["fund_finance"]
-            if d_info["fund_finance"] > 0 and float(row.get("loan_received_finance") or 0.0) == 0:
-                ledger_df.at[idx, "loan_received_finance"] = d_info["fund_finance"]
-        else:
-            for col in ["disb_60d", "disb_120d", "disb_12w", "disb_24w", "disb_mth"]:
-                if col not in ledger_df.columns or pd.isna(ledger_df.at[idx, col]):
-                    ledger_df.at[idx, col] = 0.0
 
     for c in display_cols:
         if c not in ledger_df.columns:
@@ -1290,6 +1425,21 @@ def flag_treasury_for_reversal(
 
     branch_id = uow.cashbook._resolve_branch_id(current_user.branch)
     try:
+        res_t = uow.client.table("treasury_transactions") \
+            .select("id, is_reversal, reference") \
+            .eq("id", payload.transaction_id) \
+            .eq("branch_id", branch_id) \
+            .limit(1) \
+            .execute()
+        if not res_t.data:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Treasury transaction not found for your branch.")
+        t_row = res_t.data[0]
+        if t_row.get("is_reversal") or str(t_row.get("reference") or "").startswith("REV-"):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A reversal entry cannot be reversed again.")
+        res_already = uow.client.table("treasury_transactions").select("id").eq("reversal_of", payload.transaction_id).limit(1).execute()
+        if res_already.data:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This treasury transaction has already been reversed.")
+
         req_id = CorrectionService.request_correction(
             uow=uow,
             record_id=payload.transaction_id,

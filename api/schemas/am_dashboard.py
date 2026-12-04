@@ -131,11 +131,30 @@ class PendingBranchReversalItem(BaseModel):
     created_at: str
 
 
+class PendingBranchWithdrawalItem(BaseModel):
+    id: str
+    branch_id: str
+    branch_name: str
+    posting_date: str
+    category: str
+    category_label: str = ""
+    amount: float = 0.0
+    reason: str
+    reference: Optional[str] = None
+    beneficiary: Optional[str] = None
+    requested_by: str = ""
+    requested_by_name: str = "Branch Manager"
+    status: str = "PENDING_AM"
+    status_label: str = "Pending Area Manager"
+    created_at: str = ""
+
+
 class AreaApprovalsHub(BaseModel):
     pending_high_value_loans: List[PendingHighValueLoanItem] = []
     pending_branch_transfers: List[PendingBranchTransferItem] = []
     pending_branch_eods: List[PendingBranchEodItem] = []
     pending_branch_reversals: List[PendingBranchReversalItem] = []
+    pending_branch_withdrawals: List[PendingBranchWithdrawalItem] = []
     can_lock_area: bool = False
 
 
@@ -205,6 +224,16 @@ class ApproveBranchReversalRequest(BaseModel):
 
 
 class RejectBranchReversalRequest(BaseModel):
+    request_id: str
+    reason: str
+
+
+class ApproveBranchWithdrawalRequest(BaseModel):
+    request_id: str
+    notes: Optional[str] = None
+
+
+class RejectBranchWithdrawalRequest(BaseModel):
     request_id: str
     reason: str
 

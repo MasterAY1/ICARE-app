@@ -89,6 +89,47 @@ class SubmittedReversalRequest(BaseModel):
     approved_by: Optional[str] = None
 
 
+class CoExpenseRequestItem(BaseModel):
+    id: str
+    posting_date: str
+    amount: float
+    reason: str
+    reference: Optional[str] = None
+    officer_name: Optional[str] = None
+    status: str
+    status_label: str
+    reviewed_by_name: Optional[str] = None
+    review_notes: Optional[str] = None
+    created_at: str = ""
+
+
+class CoTreasuryRecordItem(BaseModel):
+    id: str
+    transaction_type: str
+    type_label: str
+    amount: float
+    posting_date: str
+    remarks: str
+    reference: Optional[str] = None
+    is_reversal: bool = False
+
+
+class CoBankDepositInput(BaseModel):
+    amount: float
+    reason: str
+    reference: Optional[str] = None
+    date: Optional[str] = None
+    officer: Optional[str] = None
+
+
+class CoCashExpenseRequestInput(BaseModel):
+    amount: float
+    reason: str
+    reference: Optional[str] = None
+    date: Optional[str] = None
+    officer: Optional[str] = None
+
+
 class CoCashbookResponse(BaseModel):
     date: str
     branch: str
@@ -105,4 +146,6 @@ class CoCashbookResponse(BaseModel):
     can_select_officer: bool = False
     reversal_options: List[ReversalOption] = []
     submitted_reversals: List[SubmittedReversalRequest] = []
+    expense_requests: List[CoExpenseRequestItem] = []
+    bank_deposits: List[CoTreasuryRecordItem] = []
     active_loan_breakdown: Optional[Dict[str, float]] = None

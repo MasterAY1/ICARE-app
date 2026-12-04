@@ -613,6 +613,289 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
     }
   }
 
+  Future<void> _handleRejectTransfer(String transferId, String clientName) async {
+    final reasonCtrl = TextEditingController();
+    final confirm = await showIcareDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final tokens = IcareSurfaceTokens.of(ctx);
+        return AlertDialog(
+          backgroundColor: tokens.surfaceElevated,
+          title: Text('Reject Client Transfer', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: tokens.dangerText)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Provide a clear reason for rejecting the transfer request for $clientName.', style: TextStyle(fontSize: 13, color: tokens.textSecondary)),
+              const SizedBox(height: 12),
+              TextField(
+                controller: reasonCtrl,
+                maxLines: 3,
+                decoration: InputDecoration(
+                  labelText: 'Rejection Reason',
+                  hintText: 'State why this transfer cannot proceed...',
+                  filled: true,
+                  fillColor: tokens.surfaceSubtle,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () {
+                if (reasonCtrl.text.trim().length < 3) return;
+                Navigator.pop(ctx, true);
+              },
+              style: ElevatedButton.styleFrom(backgroundColor: tokens.dangerDot, foregroundColor: Colors.white),
+              child: const Text('Confirm Reject', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        );
+      },
+    );
+    final reason = reasonCtrl.text.trim();
+    reasonCtrl.dispose();
+    if (confirm != true || reason.isEmpty) return;
+
+    setState(() => _isProcessing = true);
+    try {
+      final api = ref.read(amApiServiceProvider);
+      final res = await api.rejectTransfer(transferId: transferId, reason: reason);
+      _showFlash(res['message'] ?? 'Transfer request rejected.');
+      ref.invalidate(amDashboardDataProvider);
+    } catch (e) {
+      _showFlash('Failed to reject transfer: ${AppErrorDetails.from(e).message}');
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
+  Future<void> _handleApproveBranchWithdrawal(PendingBranchWithdrawalItemModel item) async {
+    final notesCtrl = TextEditingController();
+    final confirm = await showIcareDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final tokens = IcareSurfaceTokens.of(ctx);
+        return AlertDialog(
+          backgroundColor: tokens.surfaceElevated,
+          title: Text('Approve Branch Bank Withdrawal', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: tokens.textPrimary)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Approve ${item.categoryLabel.isNotEmpty ? item.categoryLabel : item.category} of ${CurrencyFormatter.format(item.amount)} for ${item.branchName} (${item.postingDate})?',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tokens.textPrimary),
+              ),
+              const SizedBox(height: 6),
+              Text('Reason: ${item.reason}', style: TextStyle(fontSize: 12.5, color: tokens.textSecondary)),
+              if (item.beneficiary != null && item.beneficiary!.isNotEmpty)
+                Text('Beneficiary: ${item.beneficiary}', style: TextStyle(fontSize: 12, color: tokens.textMuted)),
+              const SizedBox(height: 8),
+              Text('Approving posts this outflow strictly against the Branch Bank ledger (zero Vault cash change).',
+                  style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
+              const SizedBox(height: 12),
+              TextField(
+                controller: notesCtrl,
+                maxLines: 2,
+                decoration: InputDecoration(
+                  labelText: 'Approval Note (Optional)',
+                  filled: true,
+                  fillColor: tokens.surfaceSubtle,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: ElevatedButton.styleFrom(backgroundColor: tokens.brandPrimaryDark, foregroundColor: Colors.white),
+              child: const Text('Approve & Post', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        );
+      },
+    );
+    final notes = notesCtrl.text.trim();
+    notesCtrl.dispose();
+    if (confirm != true) return;
+
+    setState(() => _isProcessing = true);
+    try {
+      final api = ref.read(amApiServiceProvider);
+      final res = await api.approveBranchWithdrawal(requestId: item.id, notes: notes.isEmpty ? null : notes);
+      _showFlash(res['message'] ?? 'Branch bank withdrawal approved and posted.');
+      ref.invalidate(amDashboardDataProvider);
+    } catch (e) {
+      _showFlash('Withdrawal approval failed: ${AppErrorDetails.from(e).message}');
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
+  Future<void> _handleRejectBranchWithdrawal(PendingBranchWithdrawalItemModel item) async {
+    final notesCtrl = TextEditingController();
+    final confirm = await showIcareDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final tokens = IcareSurfaceTokens.of(ctx);
+        return AlertDialog(
+          backgroundColor: tokens.surfaceElevated,
+          title: Text('Reject Branch Bank Withdrawal', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: tokens.dangerText)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Reject ${CurrencyFormatter.format(item.amount)} bank withdrawal request from ${item.branchName}?',
+                style: TextStyle(fontSize: 13, color: tokens.textSecondary),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: notesCtrl,
+                maxLines: 3,
+                decoration: InputDecoration(
+                  labelText: 'Rejection Reason',
+                  hintText: 'State why this bank withdrawal was declined...',
+                  filled: true,
+                  fillColor: tokens.surfaceSubtle,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () {
+                if (notesCtrl.text.trim().length < 3) return;
+                Navigator.pop(ctx, true);
+              },
+              style: ElevatedButton.styleFrom(backgroundColor: tokens.dangerDot, foregroundColor: Colors.white),
+              child: const Text('Confirm Reject', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        );
+      },
+    );
+    final notes = notesCtrl.text.trim();
+    notesCtrl.dispose();
+    if (confirm != true || notes.isEmpty) return;
+
+    setState(() => _isProcessing = true);
+    try {
+      final api = ref.read(amApiServiceProvider);
+      final res = await api.rejectBranchWithdrawal(requestId: item.id, notes: notes);
+      _showFlash(res['message'] ?? 'Branch bank withdrawal rejected.');
+      ref.invalidate(amDashboardDataProvider);
+    } catch (e) {
+      _showFlash('Failed to reject withdrawal: ${AppErrorDetails.from(e).message}');
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
+  Future<void> _handleApproveBranchReversal(PendingBranchReversalItemModel item) async {
+    final confirm = await showIcareDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final tokens = IcareSurfaceTokens.of(ctx);
+        return AlertDialog(
+          backgroundColor: tokens.surfaceElevated,
+          title: Text('Approve Branch Reversal', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: tokens.textPrimary)),
+          content: Text(
+            'Approve compensating reversal of ${CurrencyFormatter.format(item.amount)} for ${item.branchName}?\n\nDetails: ${item.description}\nReason: ${item.reason}',
+            style: TextStyle(fontSize: 13, color: tokens.textSecondary),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: ElevatedButton.styleFrom(backgroundColor: tokens.brandPrimaryDark, foregroundColor: Colors.white),
+              child: const Text('Approve Reversal', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirm != true) return;
+
+    setState(() => _isProcessing = true);
+    try {
+      final api = ref.read(amApiServiceProvider);
+      final res = await api.approveBranchReversal(item.requestId);
+      _showFlash(res['message'] ?? 'Branch reversal approved.');
+      ref.invalidate(amDashboardDataProvider);
+    } catch (e) {
+      _showFlash('Failed to approve branch reversal: ${AppErrorDetails.from(e).message}');
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
+  Future<void> _handleRejectBranchReversal(PendingBranchReversalItemModel item) async {
+    final reasonCtrl = TextEditingController();
+    final confirm = await showIcareDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final tokens = IcareSurfaceTokens.of(ctx);
+        return AlertDialog(
+          backgroundColor: tokens.surfaceElevated,
+          title: Text('Reject Branch Reversal', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: tokens.dangerText)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Provide a reason for rejecting this ${CurrencyFormatter.format(item.amount)} reversal request from ${item.branchName}.',
+                  style: TextStyle(fontSize: 13, color: tokens.textSecondary)),
+              const SizedBox(height: 12),
+              TextField(
+                controller: reasonCtrl,
+                maxLines: 3,
+                decoration: InputDecoration(
+                  labelText: 'Rejection Reason',
+                  filled: true,
+                  fillColor: tokens.surfaceSubtle,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () {
+                if (reasonCtrl.text.trim().length < 3) return;
+                Navigator.pop(ctx, true);
+              },
+              style: ElevatedButton.styleFrom(backgroundColor: tokens.dangerDot, foregroundColor: Colors.white),
+              child: const Text('Confirm Reject', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        );
+      },
+    );
+    final reason = reasonCtrl.text.trim();
+    reasonCtrl.dispose();
+    if (confirm != true || reason.isEmpty) return;
+
+    setState(() => _isProcessing = true);
+    try {
+      final api = ref.read(amApiServiceProvider);
+      final res = await api.rejectBranchReversal(item.requestId, reason);
+      _showFlash(res['message'] ?? 'Branch reversal rejected.');
+      ref.invalidate(amDashboardDataProvider);
+    } catch (e) {
+      _showFlash('Failed to reject branch reversal: ${AppErrorDetails.from(e).message}');
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
   Future<void> _handleDownloadAreaExcel() async {
     setState(() => _isProcessing = true);
     try {
@@ -1151,7 +1434,11 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
   // =========================================================================
   Widget _buildMobileSectionSwitcher(AreaApprovalsHubModel approvals, int branchCount) {
     final tokens = IcareSurfaceTokens.of(context);
-    final pendingCount = approvals.pendingBranchEods.length + approvals.pendingHighValueLoans.length + approvals.pendingBranchTransfers.length;
+    final pendingCount = approvals.pendingBranchEods.length +
+        approvals.pendingBranchWithdrawals.length +
+        approvals.pendingBranchReversals.length +
+        approvals.pendingHighValueLoans.length +
+        approvals.pendingBranchTransfers.length;
     final sections = [
       (label: 'Overview', badge: null),
       (label: 'Branches', badge: '$branchCount'),
@@ -2097,9 +2384,28 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
   // =========================================================================
   // SECTION 2: AREA APPROVALS HUB
   // =========================================================================
+  String _formatEodStatusLabel(String rawStatus, bool isConfirmed) {
+    if (isConfirmed) return 'Confirmed';
+    switch (rawStatus.trim().toUpperCase()) {
+      case 'PENDING_AM_SIGN_OFF':
+        return 'Ready for Sign-Off';
+      case 'BRANCH_NOT_CLOSED':
+        return 'Awaiting Branch Close';
+      case 'RETURNED':
+      case 'REJECTED':
+        return 'Returned to Branch';
+      case 'PENDING':
+        return 'Pending Review';
+      default:
+        return rawStatus.replaceAll('_', ' ');
+    }
+  }
+
   Widget _buildAreaApprovalsHub(AreaApprovalsHubModel approvals, bool isMobile, {String areaName = 'Area 1'}) {
     final tokens = IcareSurfaceTokens.of(context);
     final eodCount = approvals.pendingBranchEods.length;
+    final withdrawalCount = approvals.pendingBranchWithdrawals.length;
+    final reversalCount = approvals.pendingBranchReversals.length;
     final loanCount = approvals.pendingHighValueLoans.length;
     final transferCount = approvals.pendingBranchTransfers.length;
 
@@ -2109,6 +2415,8 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
 
     final tabs = [
       'Branch EOD Sign-Off ($eodCount)',
+      'Bank Withdrawals ($withdrawalCount)',
+      'Branch Reversals ($reversalCount)',
       'High-Value Loans > ₦300k ($loanCount)',
       'Inter-Branch Transfers ($transferCount)',
       'Monthly Reports ($monthlyPendingCount)',
@@ -2236,6 +2544,10 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
 
           if (_activeApprovalTab.startsWith('Branch EOD'))
             _buildBranchEodApprovalsTab(approvals.pendingBranchEods, isMobile)
+          else if (_activeApprovalTab.startsWith('Bank Withdrawals'))
+            _buildBranchWithdrawalsApprovalsTab(approvals.pendingBranchWithdrawals, isMobile)
+          else if (_activeApprovalTab.startsWith('Branch Reversals'))
+            _buildBranchReversalsApprovalsTab(approvals.pendingBranchReversals, isMobile)
           else if (_activeApprovalTab.startsWith('High-Value Loans'))
             _buildHighValueLoansApprovalsTab(approvals.pendingHighValueLoans, isMobile)
           else if (_activeApprovalTab.startsWith('Inter-Branch Transfers'))
@@ -2339,7 +2651,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                         borderRadius: BorderRadius.circular(4),
                       ),
                       child: Text(
-                        isConfirmed ? 'CONFIRMED' : e.status,
+                        _formatEodStatusLabel(e.status, isConfirmed),
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.bold,
@@ -2503,7 +2815,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                             borderRadius: BorderRadius.circular(4),
                           ),
                           child: Text(
-                            isConfirmed ? 'CONFIRMED' : e.status,
+                            _formatEodStatusLabel(e.status, isConfirmed),
                             style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.bold,
@@ -2730,6 +3042,265 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
     );
   }
 
+  Widget _buildBranchWithdrawalsApprovalsTab(List<PendingBranchWithdrawalItemModel> withdrawals, bool isMobile) {
+    final tokens = IcareSurfaceTokens.of(context);
+    if (withdrawals.isEmpty) {
+      return _buildEmptyQueueCard(
+        icon: Icons.account_balance_outlined,
+        title: 'Zero Pending Branch Bank Withdrawals',
+        subtitle: 'All branch bank expense, salary, and transfer withdrawal requests are up to date.',
+      );
+    }
+
+    return Column(
+      children: withdrawals.map((w) {
+        final catLabel = w.categoryLabel.isNotEmpty ? w.categoryLabel : w.category.replaceAll('_', ' ');
+        return Container(
+          margin: EdgeInsets.only(bottom: isMobile ? 12 : 10),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: tokens.warningBg,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: tokens.warningBorder),
+          ),
+          child: isMobile
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${w.branchName} • $catLabel',
+                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: tokens.textPrimary),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          CurrencyFormatter.format(w.amount),
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: tokens.dangerText,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text('Date: ${w.postingDate} • Requested by: ${w.requestedByName}', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
+                    if (w.beneficiary != null && w.beneficiary!.isNotEmpty)
+                      Text('Beneficiary: ${w.beneficiary}', style: TextStyle(fontSize: 11.5, color: tokens.textSecondary)),
+                    if (w.reference != null && w.reference!.isNotEmpty)
+                      Text('Reference: ${w.reference}', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
+                    const SizedBox(height: 4),
+                    Text('Reason: ${w.reason}', style: TextStyle(fontSize: 12.5, color: tokens.textPrimary)),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: _isProcessing ? null : () => _handleRejectBranchWithdrawal(w),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: tokens.dangerText,
+                              side: BorderSide(color: tokens.dangerBorder),
+                            ),
+                            child: const Text('Reject', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: ElevatedButton(
+                            onPressed: _isProcessing ? null : () => _handleApproveBranchWithdrawal(w),
+                            style: ElevatedButton.styleFrom(backgroundColor: tokens.brandPrimaryDark, foregroundColor: Colors.white),
+                            child: const Text('Approve & Post', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                )
+              : Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(color: tokens.infoBg, borderRadius: BorderRadius.circular(8)),
+                      child: Icon(Icons.account_balance_outlined, color: tokens.infoText, size: 20),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Text('${w.branchName} • $catLabel', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: tokens.textPrimary)),
+                              const SizedBox(width: 10),
+                              Text(
+                                CurrencyFormatter.format(w.amount),
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13.5,
+                                  color: tokens.dangerText,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Date: ${w.postingDate} • By: ${w.requestedByName}${w.beneficiary != null && w.beneficiary!.isNotEmpty ? " • Beneficiary: ${w.beneficiary}" : ""}${w.reference != null && w.reference!.isNotEmpty ? " • Ref: ${w.reference}" : ""}',
+                            style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                          ),
+                          const SizedBox(height: 2),
+                          Text('Reason: ${w.reason}', style: TextStyle(fontSize: 12.5, color: tokens.textSecondary)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    OutlinedButton(
+                      onPressed: _isProcessing ? null : () => _handleRejectBranchWithdrawal(w),
+                      style: OutlinedButton.styleFrom(foregroundColor: tokens.dangerText, side: BorderSide(color: tokens.dangerBorder)),
+                      child: const Text('Reject', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton(
+                      onPressed: _isProcessing ? null : () => _handleApproveBranchWithdrawal(w),
+                      style: ElevatedButton.styleFrom(backgroundColor: tokens.brandPrimaryDark, foregroundColor: Colors.white),
+                      child: const Text('Approve & Post', style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold)),
+                    ),
+                  ],
+                ),
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _buildBranchReversalsApprovalsTab(List<PendingBranchReversalItemModel> reversals, bool isMobile) {
+    final tokens = IcareSurfaceTokens.of(context);
+    if (reversals.isEmpty) {
+      return _buildEmptyQueueCard(
+        icon: Icons.history_toggle_off_outlined,
+        title: 'Zero Pending Branch Reversals',
+        subtitle: 'No branch correction or reversal requests await Area Manager review.',
+      );
+    }
+
+    return Column(
+      children: reversals.map((r) {
+        return Container(
+          margin: EdgeInsets.only(bottom: isMobile ? 12 : 10),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: tokens.surfaceSubtle,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: tokens.borderSubtle),
+          ),
+          child: isMobile
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${r.branchName} • ${r.recordType}',
+                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: tokens.textPrimary),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          CurrencyFormatter.format(r.amount),
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 13.5,
+                            color: tokens.warningText,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(r.description, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textPrimary)),
+                    const SizedBox(height: 4),
+                    Text('Requested by: ${r.requestedBy}', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
+                    Text('Reason: ${r.reason}', style: TextStyle(fontSize: 12, color: tokens.textSecondary)),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: _isProcessing ? null : () => _handleRejectBranchReversal(r),
+                            style: OutlinedButton.styleFrom(foregroundColor: tokens.dangerText, side: BorderSide(color: tokens.dangerBorder)),
+                            child: const Text('Reject', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: ElevatedButton(
+                            onPressed: _isProcessing ? null : () => _handleApproveBranchReversal(r),
+                            style: ElevatedButton.styleFrom(backgroundColor: tokens.brandPrimaryDark, foregroundColor: Colors.white),
+                            child: const Text('Approve Reversal', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                )
+              : Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(color: tokens.warningBg, borderRadius: BorderRadius.circular(8)),
+                      child: Icon(Icons.undo_outlined, color: tokens.warningText, size: 20),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Text('${r.branchName} • ${r.recordType}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: tokens.textPrimary)),
+                              const SizedBox(width: 10),
+                              Text(
+                                CurrencyFormatter.format(r.amount),
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13.5,
+                                  color: tokens.warningText,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text('${r.description} • By: ${r.requestedBy}', style: TextStyle(fontSize: 12, color: tokens.textMuted)),
+                          Text('Reason: ${r.reason}', style: TextStyle(fontSize: 12.5, color: tokens.textSecondary)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    OutlinedButton(
+                      onPressed: _isProcessing ? null : () => _handleRejectBranchReversal(r),
+                      style: OutlinedButton.styleFrom(foregroundColor: tokens.dangerText, side: BorderSide(color: tokens.dangerBorder)),
+                      child: const Text('Reject', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton(
+                      onPressed: _isProcessing ? null : () => _handleApproveBranchReversal(r),
+                      style: ElevatedButton.styleFrom(backgroundColor: tokens.brandPrimaryDark, foregroundColor: Colors.white),
+                      child: const Text('Approve', style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold)),
+                    ),
+                  ],
+                ),
+        );
+      }).toList(),
+    );
+  }
+
   Widget _buildTransfersApprovalsTab(List<PendingBranchTransferItemModel> transfers, bool isMobile) {
     final tokens = IcareSurfaceTokens.of(context);
     if (transfers.isEmpty) {
@@ -2778,18 +3349,35 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                   style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
                 ),
                 const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: _isProcessing ? null : () => _handleSignOffTransfer(t.transferId, t.clientName),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: tokens.brandPrimaryDark,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 11),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: _isProcessing ? null : () => _handleRejectTransfer(t.transferId, t.clientName),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: tokens.dangerText,
+                          side: BorderSide(color: tokens.dangerBorder),
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
+                        child: const Text('Reject', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                      ),
                     ),
-                    child: const Text('Sign Off Client Transfer', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
-                  ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: ElevatedButton(
+                        onPressed: _isProcessing ? null : () => _handleSignOffTransfer(t.transferId, t.clientName),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: tokens.brandPrimaryDark,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
+                        child: const Text('Sign Off Client Transfer', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -2824,6 +3412,12 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                   ],
                 ),
               ),
+              OutlinedButton(
+                onPressed: _isProcessing ? null : () => _handleRejectTransfer(t.transferId, t.clientName),
+                style: OutlinedButton.styleFrom(foregroundColor: tokens.dangerText, side: BorderSide(color: tokens.dangerBorder)),
+                child: const Text('Reject', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+              ),
+              const SizedBox(width: 8),
               ElevatedButton(
                 onPressed: _isProcessing ? null : () => _handleSignOffTransfer(t.transferId, t.clientName),
                 style: ElevatedButton.styleFrom(backgroundColor: tokens.brandPrimaryDark, foregroundColor: Colors.white),
@@ -3076,7 +3670,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                     children: [
                       Text('Active Credit: ${CurrencyFormatter.format(b.closingCredit)}', style: TextStyle(fontSize: 11.5, color: tokens.infoText, fontWeight: FontWeight.bold)),
                       Text(
-                        b.isGlBalanced ? 'GL: Balanced' : 'GL: Unbalanced',
+                        b.isGlBalanced ? 'Ledger Balanced' : 'Ledger Unbalanced',
                         style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: b.isGlBalanced ? tokens.successText : tokens.dangerText),
                       ),
                     ],

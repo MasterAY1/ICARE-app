@@ -110,6 +110,8 @@ class FinancialPostingEngine:
                     "LapsRestoredToSavings": ("2030", "2000"),
                     "FeeReversed": ("3000", "1000"),
                     "ExpenseReversed": ("1000", "4000"),
+                    "BankExpenseRecorded": ("4000", "1050"),
+                    "BankExpenseReversed": ("1050", "4000"),
                     "BankDepositReversed": ("1000", "1050"),
                     "BankWithdrawalReversed": ("1050", "1000"),
                     "SalaryReversed": ("1050", "4100"),
@@ -202,8 +204,6 @@ class FinancialPostingEngine:
             elif event.event_type == "LapsRestoredToSavings":
                 debit_acc = "2030"
                 credit_acc = "2000"
-            if event.event_type == "FeeOffsetFromSavings" and str(payload.get("fee_type", "")).lower() == "other":
-                credit_acc = "1000"  # Vault cash: clears prior recorded collection cash shortage without fee income
 
             debit = LedgerEntry(
                 entry_id=None,
@@ -303,6 +303,21 @@ class FinancialPostingEngine:
         if original_tx.status == "Reversed":
             raise ValueError(f"Transaction {transaction_id} is already reversed")
 
+        try:
+            existing_rev = (
+                uow.client.table("financial_transactions")
+                .select("transaction_id")
+                .eq("reversal_of", transaction_id)
+                .limit(1)
+                .execute()
+            )
+            if isinstance(getattr(existing_rev, "data", None), list) and existing_rev.data:
+                raise ValueError(f"Transaction {transaction_id} is already reversed")
+        except ValueError:
+            raise
+        except Exception:
+            pass
+
         # 2. Fetch original entries
         original_entries = uow.ledger.get_transaction_entries(transaction_id)
 
@@ -326,10 +341,26 @@ class FinancialPostingEngine:
         elif isinstance(target_rev_date, str):
             target_rev_date = date.fromisoformat(target_rev_date[:10])
 
-        # 4. Construct reversing transaction header
+        import uuid
+        rev_evt_id = str(uuid.uuid4())
+        rev_event = DomainEvent(
+            event_id=rev_evt_id,
+            aggregate_id=transaction_id,
+            aggregate_type="Ledger",
+            event_type="JournalEntryReversed",
+            payload={
+                "original_transaction_id": transaction_id,
+                "branch_id": original_tx.branch_id,
+                "date": target_rev_date.isoformat(),
+                "narration": narration or f"Offsetting Reversal of {transaction_id}",
+            }
+        )
+        uow.event_store.append(rev_event)
+
+        # 4. Construct reversing transaction header (append-only; original header stays immutable per BR-ACCT-003)
         reversing_tx = FinancialTransaction(
             transaction_id=None,
-            event_id=None,
+            event_id=rev_evt_id,
             posting_date=target_rev_date,
             branch_id=original_tx.branch_id,
             officer_id=original_tx.officer_id,
@@ -340,13 +371,10 @@ class FinancialPostingEngine:
             currency_code=original_tx.currency_code
         )
 
-        # 5. Insert reversing journal header and entries
+        # 5. Insert reversing journal header and entries (no UPDATE on financial_transactions)
         reversal_id = uow.ledger.create_transaction(reversing_tx, reversing_entries)
 
-        # 6. Update original transaction header status to 'Reversed'
-        uow.client.table("financial_transactions").update({"status": "Reversed"}).eq("transaction_id", transaction_id).execute()
-
-        # 7. Rebuild Cashbook projection
+        # 6. Rebuild Cashbook projection
         uow.cashbook.rebuild_projection(uow, original_tx.branch_id, original_tx.posting_date)
         if original_tx.posting_date != reversing_tx.posting_date:
             uow.cashbook.rebuild_projection(uow, original_tx.branch_id, reversing_tx.posting_date)

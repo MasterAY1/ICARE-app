@@ -20,15 +20,16 @@ final activeProcurementStockOpModeProvider = StateProvider<int>((ref) => 0);
 final activeProcurementCostFilterProvider =
     StateProvider<String>((ref) => 'ALL');
 
-/// Strict client-side write permission check: only Procurement Officer / Asset Manager.
+/// Write permission check aligned with backend Procurement routes:
+/// Procurement Officer, Asset Manager, and Super Admin (Admin stays read-only).
 bool isProcurementOperatorRole(AuthUser? user) {
-  final role = (user?.role ?? '').trim().toLowerCase();
+  final role = (user?.role ?? '').trim().toLowerCase().replaceAll('_', ' ');
   return role == 'procurement officer' ||
-      role == 'procurement_officer' ||
       role == 'asset manager' ||
-      role == 'asset_manager' ||
       role == 'procurement' ||
-      role == 'po';
+      role == 'po' ||
+      role == 'super admin' ||
+      role == 'superadmin';
 }
 
 /// Asset Catalog & Procurement Operations workspace.
