@@ -1,6 +1,29 @@
 // Dart Data Models for Phase 10: User Management.
 // Strongly typed, null-safe models matching api/schemas/users.py.
 
+class HeadOfficeUnitOptionModel {
+  final String unitId;
+  final String code;
+  final String name;
+  final String? description;
+
+  HeadOfficeUnitOptionModel({
+    required this.unitId,
+    required this.code,
+    required this.name,
+    this.description,
+  });
+
+  factory HeadOfficeUnitOptionModel.fromJson(Map<String, dynamic> json) {
+    return HeadOfficeUnitOptionModel(
+      unitId: json['unit_id']?.toString() ?? '',
+      code: json['code']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      description: json['description']?.toString(),
+    );
+  }
+}
+
 class UserListItemModel {
   final String id;
   final String username;
@@ -8,6 +31,10 @@ class UserListItemModel {
   final String role;
   final String? branchName;
   final String? branchId;
+  final String orgScope;
+  final String? headOfficeUnitId;
+  final String? headOfficeUnitName;
+  final String? headOfficeUnitCode;
   final bool isActive;
   final String? createdAt;
   final String? lastLogin;
@@ -20,6 +47,10 @@ class UserListItemModel {
     required this.role,
     this.branchName,
     this.branchId,
+    this.orgScope = 'BRANCH',
+    this.headOfficeUnitId,
+    this.headOfficeUnitName,
+    this.headOfficeUnitCode,
     required this.isActive,
     this.createdAt,
     this.lastLogin,
@@ -27,6 +58,7 @@ class UserListItemModel {
   });
 
   factory UserListItemModel.fromJson(Map<String, dynamic> json) {
+    final rawScope = json['org_scope']?.toString().trim().toUpperCase() ?? '';
     return UserListItemModel(
       id: json['id']?.toString() ?? '',
       username: json['username']?.toString() ?? '',
@@ -34,11 +66,33 @@ class UserListItemModel {
       role: json['role']?.toString() ?? '',
       branchName: json['branch_name']?.toString(),
       branchId: json['branch_id']?.toString(),
+      orgScope: (rawScope == 'HEAD_OFFICE' || rawScope == 'AREA' || rawScope == 'BRANCH')
+          ? rawScope
+          : 'BRANCH',
+      headOfficeUnitId: json['head_office_unit_id']?.toString(),
+      headOfficeUnitName: json['head_office_unit_name']?.toString(),
+      headOfficeUnitCode: json['head_office_unit_code']?.toString(),
       isActive: json['is_active'] == true,
       createdAt: json['created_at']?.toString(),
       lastLogin: json['last_login']?.toString(),
       extraFields: json['extra_fields'] is Map<String, dynamic> ? json['extra_fields'] as Map<String, dynamic> : null,
     );
+  }
+
+  bool get isHeadOfficeOrArea =>
+      orgScope == 'HEAD_OFFICE' || orgScope == 'AREA';
+
+  String get displayLocationLabel {
+    if (isHeadOfficeOrArea) {
+      if (headOfficeUnitName != null && headOfficeUnitName!.trim().isNotEmpty) {
+        return 'Head Office • ${headOfficeUnitName!.trim()}';
+      }
+      return 'Head Office';
+    }
+    if (branchName != null && branchName!.trim().isNotEmpty) {
+      return branchName!.trim();
+    }
+    return 'Head Office';
   }
 }
 
@@ -46,11 +100,13 @@ class UserListResponseModel {
   final List<UserListItemModel> users;
   final int totalCount;
   final List<BranchOptionItemModel> availableBranches;
+  final List<HeadOfficeUnitOptionModel> availableHeadOfficeUnits;
 
   UserListResponseModel({
     required this.users,
     required this.totalCount,
     this.availableBranches = const [],
+    this.availableHeadOfficeUnits = const [],
   });
 
   factory UserListResponseModel.fromJson(Map<String, dynamic> json) {
@@ -63,6 +119,12 @@ class UserListResponseModel {
       availableBranches: (json['available_branches'] as List<dynamic>?)
               ?.map(
                 (e) => BranchOptionItemModel.fromJson(e as Map<String, dynamic>),
+              )
+              .toList() ??
+          [],
+      availableHeadOfficeUnits: (json['available_head_office_units'] as List<dynamic>?)
+              ?.map(
+                (e) => HeadOfficeUnitOptionModel.fromJson(e as Map<String, dynamic>),
               )
               .toList() ??
           [],
@@ -385,6 +447,10 @@ class LoginHistoryItemModel {
   final String? sessionId;
   final String? logoutTime;
   final int failedAttempts;
+  final String? ipAddress;
+  final String? deviceName;
+  final String? browser;
+  final String? operatingSystem;
 
   LoginHistoryItemModel({
     this.id,
@@ -394,6 +460,10 @@ class LoginHistoryItemModel {
     this.sessionId,
     this.logoutTime,
     required this.failedAttempts,
+    this.ipAddress,
+    this.deviceName,
+    this.browser,
+    this.operatingSystem,
   });
 
   factory LoginHistoryItemModel.fromJson(Map<String, dynamic> json) {
@@ -405,6 +475,10 @@ class LoginHistoryItemModel {
       sessionId: json['session_id']?.toString(),
       logoutTime: json['logout_time']?.toString(),
       failedAttempts: (json['failed_attempts'] as num?)?.toInt() ?? 0,
+      ipAddress: json['ip_address']?.toString(),
+      deviceName: json['device_name']?.toString(),
+      browser: json['browser']?.toString(),
+      operatingSystem: json['operating_system']?.toString(),
     );
   }
 }

@@ -88,3 +88,82 @@ class MfaSetupBundle {
     );
   }
 }
+
+class EmailVerificationRequestResult {
+  final bool success;
+  final String message;
+  final String maskedEmail;
+  final int cooldownSeconds;
+
+  const EmailVerificationRequestResult({
+    required this.success,
+    required this.message,
+    required this.maskedEmail,
+    this.cooldownSeconds = 60,
+  });
+
+  factory EmailVerificationRequestResult.fromJson(Map<String, dynamic> json) {
+    return EmailVerificationRequestResult(
+      success: json['success'] != false,
+      message: json['message']?.toString() ?? 'Verification code sent.',
+      maskedEmail: json['masked_email']?.toString() ?? '',
+      cooldownSeconds: (json['cooldown_seconds'] as num?)?.toInt() ?? 60,
+    );
+  }
+}
+
+class Email2faEnableResult {
+  final bool success;
+  final String message;
+  final String mfaMethod;
+  final List<String> backupCodes;
+  final AuthUser user;
+
+  const Email2faEnableResult({
+    required this.success,
+    required this.message,
+    required this.mfaMethod,
+    required this.backupCodes,
+    required this.user,
+  });
+
+  factory Email2faEnableResult.fromJson(Map<String, dynamic> json) {
+    final rawUser = json['user'];
+    final userMap = rawUser is Map
+        ? Map<String, dynamic>.from(rawUser)
+        : <String, dynamic>{};
+    return Email2faEnableResult(
+      success: json['success'] != false,
+      message: json['message']?.toString() ?? 'Email Two-Factor Authentication enabled.',
+      mfaMethod: json['mfa_method']?.toString() ?? 'email_otp',
+      backupCodes: (json['backup_codes'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const [],
+      user: AuthUser.fromJson(userMap),
+    );
+  }
+}
+
+class SessionRevokeOthersResult {
+  final bool success;
+  final String message;
+  final String? accessToken;
+  final String? csrfToken;
+
+  const SessionRevokeOthersResult({
+    required this.success,
+    required this.message,
+    this.accessToken,
+    this.csrfToken,
+  });
+
+  factory SessionRevokeOthersResult.fromJson(Map<String, dynamic> json) {
+    return SessionRevokeOthersResult(
+      success: json['success'] != false,
+      message: json['message']?.toString() ?? 'All other active sessions have been signed out.',
+      accessToken: json['access_token']?.toString(),
+      csrfToken: json['csrf_token']?.toString(),
+    );
+  }
+}

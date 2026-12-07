@@ -88,12 +88,20 @@ class AuditLogService:
                 user_id = getattr(current_user, "id", None)
                 username = username_override or getattr(current_user, "username", None) or username
                 role = role_override or getattr(current_user, "role", None) or role
-                branch = (
+                raw_branch = (
                     branch_override
                     or getattr(current_user, "branch", None)
                     or getattr(current_user, "branch_name", None)
-                    or branch
                 )
+                if raw_branch and str(raw_branch).strip().lower() != "unknown":
+                    branch = str(raw_branch).strip()
+                else:
+                    org_scope = str(getattr(current_user, "org_scope", "") or "").upper()
+                    ho_unit = str(getattr(current_user, "head_office_unit_name", "") or "").strip()
+                    if org_scope in ("HEAD_OFFICE", "AREA"):
+                        branch = f"Head Office — {ho_unit}" if ho_unit else "Head Office"
+                    else:
+                        branch = branch
                 if role in ("Area Manager", "AM", "AREA_MANAGER"):
                     area_manager = username
 

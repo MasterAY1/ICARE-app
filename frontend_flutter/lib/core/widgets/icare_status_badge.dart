@@ -28,7 +28,18 @@ class IcareStatusBadge extends StatelessWidget {
     final s = status.toLowerCase().trim();
     IcareBadgeVariant v;
 
-    if (s.contains('complet') || s.contains('balanc') && !s.contains('unbal') || s.contains('approv') || s.contains('active') || s.contains('paid') && !s.contains('not') && !s.contains('part')) {
+    if (s.contains('inactive') ||
+        s.contains('savings only') ||
+        s.contains('dormant') ||
+        s.contains('closed')) {
+      v = IcareBadgeVariant.neutral;
+    } else if (s.contains('suspend')) {
+      v = IcareBadgeVariant.danger;
+    } else if (s.contains('complet') ||
+        (s.contains('balanc') && !s.contains('unbal')) ||
+        s.contains('approv') ||
+        s.contains('active') ||
+        (s.contains('paid') && !s.contains('not') && !s.contains('part'))) {
       v = IcareBadgeVariant.success;
     } else if (s.contains('unbal') || s.contains('overdue') || s.contains('danger') || s.contains('reject') || s.contains('defaulter') || s.contains('not paid')) {
       v = IcareBadgeVariant.danger;

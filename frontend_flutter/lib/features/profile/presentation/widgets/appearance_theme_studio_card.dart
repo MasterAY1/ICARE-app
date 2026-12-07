@@ -4,8 +4,13 @@ import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/theme/theme_controller.dart';
 import '../../../../core/widgets/icare_card.dart';
 
+enum ThemeSyncStatus { idle, saving, saved, error }
+
 class AppearanceThemeStudioCard extends StatelessWidget {
   final AppAppearanceSettings settings;
+  final ThemeSyncStatus syncStatus;
+  final String? syncErrorMessage;
+  final VoidCallback? onRetrySync;
   final ValueChanged<ThemeMode> onThemeModeChanged;
   final ValueChanged<IcareAccentPreset> onAccentPresetChanged;
   final ValueChanged<bool> onCompactDensityChanged;
@@ -16,6 +21,9 @@ class AppearanceThemeStudioCard extends StatelessWidget {
   const AppearanceThemeStudioCard({
     super.key,
     required this.settings,
+    this.syncStatus = ThemeSyncStatus.idle,
+    this.syncErrorMessage,
+    this.onRetrySync,
     required this.onThemeModeChanged,
     required this.onAccentPresetChanged,
     required this.onCompactDensityChanged,
@@ -193,6 +201,94 @@ class AppearanceThemeStudioCard extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (syncStatus == ThemeSyncStatus.saving)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: tokens.brandPrimary,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Saving...',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: tokens.textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else if (syncStatus == ThemeSyncStatus.saved)
+                    Container(
+                      margin: const EdgeInsets.only(right: 6),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: tokens.successBg,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: tokens.successBorder),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.check_circle_outline,
+                              size: 12, color: tokens.successText),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Saved',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: tokens.successText,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else if (syncStatus == ThemeSyncStatus.error)
+                    InkWell(
+                      onTap: onRetrySync,
+                      borderRadius: BorderRadius.circular(999),
+                      child: Tooltip(
+                        message: syncErrorMessage ??
+                            'Could not sync preferences to server',
+                        child: Container(
+                          margin: const EdgeInsets.only(right: 6),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: tokens.warningBg,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: tokens.warningBorder),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.sync_problem_outlined,
+                                  size: 12, color: tokens.warningText),
+                              const SizedBox(width: 4),
+                              Text(
+                                'Retry Sync',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: tokens.warningText,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                   TextButton(
                     onPressed: () {
                       _triggerHaptic();

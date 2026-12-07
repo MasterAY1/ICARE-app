@@ -11,6 +11,8 @@ import '../../../core/errors/app_error_formatter.dart';
 import '../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/auth_state.dart';
+import '../../../core/auth/role_utils.dart';
+import '../../admin/data/datasources/system_admin_api_service.dart';
 import '../../shared/presentation/co_app_scaffold.dart';
 import 'package:frontend_flutter/core/theme/icare_motion.dart';
 import '../../../core/widgets/icare_card.dart';
@@ -55,6 +57,45 @@ final monthlyLedgerProvider = FutureProvider.family<MonthlyLedgerData, String>((
   return api.getMonthlyLedger(month: month, year: year, branch: branch);
 });
 
+final masterCashbookAdminBranchesProvider = FutureProvider<List<String>>((ref) async {
+  final auth = ref.watch(authControllerProvider);
+  final role = auth is AuthStateAuthenticated ? auth.user.role : '';
+  if (!IcareRoleUtils.isAdmin(role) &&
+      !IcareRoleUtils.isAuditor(role) &&
+      !IcareRoleUtils.isDirector(role) &&
+      !IcareRoleUtils.isAccountManager(role)) {
+    return const <String>[];
+  }
+  try {
+    if (IcareRoleUtils.isAdmin(role)) {
+      final raw = await ref.watch(systemAdminApiServiceProvider).listBranches();
+      final names = raw
+          .where((b) =>
+              b['is_active'] != false &&
+              b['is_operational'] != false &&
+              (b['code']?.toString().trim().toUpperCase() ?? '') != 'HO' &&
+              (b['name']?.toString().trim().toLowerCase() ?? '') != 'head office')
+          .map((b) => (b['name']?.toString() ?? '').trim())
+          .where((n) => n.isNotEmpty)
+          .toSet()
+          .toList()
+        ..sort();
+      return names;
+    }
+    final now = DateTime.now();
+    final monthly = await ref
+        .watch(masterCashbookApiServiceProvider)
+        .getMonthlyLedger(month: now.month, year: now.year);
+    return monthly.availableBranches
+        .map((n) => n.trim())
+        .where((n) => n.isNotEmpty && n.toLowerCase() != 'head office')
+        .toList()
+      ..sort();
+  } catch (_) {
+    return const <String>[];
+  }
+});
+
 /// Branch Manager Master Cashbook & Branch Treasury Workspace.
 /// Backed by Vault Cash, Bank Ledger reconciliation, and MasterCashbookProjectionBuilder.
 /// Strict Zero-Emoji Governance (Material/SVG Icons only).
@@ -68,12 +109,23 @@ class MasterCashbookScreen extends ConsumerStatefulWidget {
 class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> with SingleTickerProviderStateMixin {
   late TabController _tabController;
 
-  bool get _isAm {
+  bool get _isAmRole {
     final auth = ref.watch(authControllerProvider);
     final user = auth is AuthStateAuthenticated ? auth.user : null;
     final role = (user?.role ?? '').trim().toLowerCase();
     return role == 'area manager' || role == 'am';
   }
+
+  bool get _isAdminRole {
+    final auth = ref.watch(authControllerProvider);
+    final user = auth is AuthStateAuthenticated ? auth.user : null;
+    return IcareRoleUtils.isAdmin(user?.role) ||
+        IcareRoleUtils.isAuditor(user?.role) ||
+        IcareRoleUtils.isDirector(user?.role) ||
+        IcareRoleUtils.isAccountManager(user?.role);
+  }
+
+  bool get _isAm => _isAmRole || _isAdminRole;
 
   void _changeActiveBranch(String newBranch) {
     setState(() {
@@ -807,10 +859,20 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
     final user = auth is AuthStateAuthenticated ? auth.user : null;
     final role = (user?.role ?? '').trim().toLowerCase();
     final isAm = role == 'area manager' || role == 'am';
-    if (isAm) {
-      return user?.assignedBranches.isNotEmpty == true ? user!.assignedBranches : (user?.branch.isNotEmpty == true ? [user!.branch] : <String>[]);
+    if (IcareRoleUtils.isAdmin(user?.role) ||
+        IcareRoleUtils.isAuditor(user?.role) ||
+        IcareRoleUtils.isDirector(user?.role) ||
+        IcareRoleUtils.isAccountManager(user?.role)) {
+      final adminBranches = ref.watch(masterCashbookAdminBranchesProvider).valueOrNull ?? const <String>[];
+      if (adminBranches.isNotEmpty) return adminBranches;
+      final b = (user?.branch ?? '').trim();
+      return (b.isNotEmpty && b.toLowerCase() != 'head office') ? [b] : <String>[];
     }
-    return user?.branch.isNotEmpty == true ? [user!.branch] : <String>[];
+    if (isAm) {
+      return user?.assignedBranches.isNotEmpty == true ? user!.assignedBranches : <String>[];
+    }
+    final b = (user?.branch ?? '').trim();
+    return (b.isNotEmpty && b.toLowerCase() != 'head office') ? [b] : <String>[];
   }
 
   @override
@@ -845,6 +907,19 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
       }
     });
 
+    // Ensure Head Office institutional users start on first operational branch when loaded asynchronously
+    if (_isAdminRole &&
+        (_selectedBranchTab1 == null ||
+            _selectedBranchTab1!.isEmpty ||
+            _selectedBranchTab1 == 'Head Office')) {
+      final avail = _getAvailableBranches();
+      if (avail.isNotEmpty && avail.first != 'Head Office') {
+        Future.microtask(() {
+          if (mounted) _changeActiveBranch(avail.first);
+        });
+      }
+    }
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final isMobile = constraints.maxWidth < 680;
@@ -869,6 +944,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
   Widget _buildHeader(bool isMobile) {
     final tokens = IcareSurfaceTokens.of(context);
     final isAm = _isAm;
+    final isAdminRole = _isAdminRole;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -881,7 +957,9 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    isAm ? 'Area Supervisory Master Cashbook' : 'Branch Manager Master Cashbook',
+                    isAdminRole
+                        ? 'Enterprise Supervisory Master Cashbook'
+                        : (isAm ? 'Area Supervisory Master Cashbook' : 'Branch Manager Master Cashbook'),
                     style: TextStyle(
                       fontSize: isMobile ? 20 : 25,
                       fontWeight: FontWeight.w700,
@@ -891,9 +969,11 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    isAm
-                        ? 'Regional Treasury & Supervised Branch Vault Audit'
-                        : 'Branch Treasury & Vault Cashbook',
+                    isAdminRole
+                        ? 'Institution-Wide Branch Vault Cashbook & Audit Inspection'
+                        : (isAm
+                            ? 'Regional Treasury & Supervised Branch Vault Audit'
+                            : 'Branch Treasury & Vault Cashbook'),
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w500,

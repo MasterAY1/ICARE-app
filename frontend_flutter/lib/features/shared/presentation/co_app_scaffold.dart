@@ -23,7 +23,11 @@ import '../../co/presentation/withdrawal_operations_screen.dart';
 import '../../co/presentation/portfolio_overview_screen.dart';
 import '../../co/presentation/daily_cashbook_screen.dart';
 import '../../bm/presentation/bm_dashboard_screen.dart';
+import '../../bm/presentation/branch_stock_screen.dart';
+import '../../bm/presentation/groups_members_screen.dart';
 import '../../bm/presentation/master_cashbook_screen.dart';
+import '../../bm/presentation/providers/branch_stock_providers.dart';
+import '../../bm/presentation/providers/groups_directory_providers.dart';
 import '../../bm/presentation/providers/user_management_providers.dart';
 import '../../bm/presentation/user_management_screen.dart';
 import '../../am/presentation/am_dashboard_screen.dart';
@@ -40,6 +44,9 @@ import '../../admin/presentation/system_control_screen.dart';
 import '../../procurement/data/datasources/procurement_api_service.dart';
 import '../../procurement/presentation/asset_procurement_screen.dart';
 import '../../procurement/presentation/procurement_dashboard_screen.dart';
+import '../../hr/data/hr_api_service.dart';
+import '../../hr/presentation/hr_dashboard_screen.dart';
+import '../../hr/presentation/hr_workforce_logs_screen.dart';
 import '../../auth/presentation/login_screen.dart';
 
 /// Active page state provider for Streamlit-style radio navigation
@@ -77,6 +84,8 @@ class CoAppScaffold extends ConsumerWidget {
     bool isAm,
     bool isAdmin, {
     bool isDirector = false,
+    bool isAuditor = false,
+    bool isHr = false,
     bool isAccountManager = false,
     bool isProcurement = false,
   }) {
@@ -100,6 +109,8 @@ class CoAppScaffold extends ConsumerWidget {
           isAm,
           isAdmin,
           isDirector: isDirector,
+          isAuditor: isAuditor,
+          isHr: isHr,
           isAccountManager: isAccountManager,
           isProcurement: isProcurement,
         ),
@@ -114,6 +125,8 @@ class CoAppScaffold extends ConsumerWidget {
     bool isAm, {
     bool isAdmin = false,
     bool isDirector = false,
+    bool isAuditor = false,
+    bool isHr = false,
     bool isAccountManager = false,
     bool isProcurement = false,
   }) async {
@@ -125,7 +138,11 @@ class CoAppScaffold extends ConsumerWidget {
       case 'Dashboard':
         if (isProcurement) {
           ref.read(procurementRefreshSignalProvider.notifier).state++;
-        } else if (isAdmin || isDirector) {
+        } else if (isHr) {
+          ref.invalidate(hrDashboardProvider);
+          invalidateAllUserManagementProviders(ref);
+          ref.read(globalRefreshSignalProvider.notifier).state++;
+        } else if (isAdmin || isDirector || isAuditor || isAccountManager) {
           ref.invalidate(adminOperationsProvider);
           ref.invalidate(institutionPerformanceProvider);
           ref.invalidate(adminRiskHealthProvider);
@@ -136,7 +153,7 @@ class CoAppScaffold extends ConsumerWidget {
           try {
             await ref.read(amDashboardDataProvider.future);
           } catch (_) {}
-        } else if (isBm || isAccountManager) {
+        } else if (isBm) {
           ref.invalidate(masterDailyCashbookProvider);
           ref.invalidate(coAggregationProvider);
           ref.invalidate(monthlyLedgerProvider);
@@ -187,6 +204,12 @@ class CoAppScaffold extends ConsumerWidget {
       case 'Portfolio':
         ref.invalidate(portfolioDataProvider);
         break;
+      case 'Groups & Members':
+        invalidateGroupsDirectoryProviders(ref);
+        break;
+      case 'Stock Inventory':
+        invalidateBranchStockProviders(ref);
+        break;
       case 'CO Cashbook':
         ref.invalidate(coCashbookDataProvider);
         ref.invalidate(clientFeesProvider);
@@ -197,6 +220,9 @@ class CoAppScaffold extends ConsumerWidget {
         ref.invalidate(monthlyLedgerProvider);
         break;
       case 'User Management':
+        invalidateAllUserManagementProviders(ref);
+        break;
+      case 'Workforce Logs':
         invalidateAllUserManagementProviders(ref);
         break;
       case 'Audit Ledger':
@@ -372,10 +398,14 @@ class CoAppScaffold extends ConsumerWidget {
     final role = user.role.trim();
     final isBm = IcareRoleUtils.isBm(role);
     final isDirector = IcareRoleUtils.isDirector(role);
+    final isAuditor = IcareRoleUtils.isAuditor(role);
+    final isHr = IcareRoleUtils.isHr(role);
     final isAccountManager = IcareRoleUtils.isAccountManager(role);
     final isProcurement = IcareRoleUtils.isProcurement(role);
     final isAdmin = IcareRoleUtils.isAdmin(role);
     final isAm = IcareRoleUtils.isAm(role);
+    final isHeadOfficeOrArea = IcareRoleUtils.isHeadOfficeRole(role) || IcareRoleUtils.isAreaRole(role);
+    final hoUnitName = user.headOfficeUnitName;
 
     ref.listen<AsyncValue<SyncResult>>(offlineSyncEventsProvider, (_, next) {
       final res = next.valueOrNull;
@@ -399,6 +429,8 @@ class CoAppScaffold extends ConsumerWidget {
           isAm,
           isAdmin: isAdmin,
           isDirector: isDirector,
+          isAuditor: isAuditor,
+          isHr: isHr,
           isAccountManager: isAccountManager,
           isProcurement: isProcurement,
         );
@@ -424,6 +456,8 @@ class CoAppScaffold extends ConsumerWidget {
               isAm,
               isAdmin: isAdmin,
               isDirector: isDirector,
+              isAuditor: isAuditor,
+              isHr: isHr,
               isAccountManager: isAccountManager,
               isProcurement: isProcurement,
             );
@@ -487,27 +521,50 @@ class CoAppScaffold extends ConsumerWidget {
             ? const Color(0xFF0284C7)
             : (isDirector
                 ? const Color(0xFF6D28D9)
-                : (isProcurement
-                    ? const Color(0xFF0D9488)
-                    : (isAdmin
-                        ? const Color(0xFF7C3AED)
-                        : (isAm
-                            ? const Color(0xFF0F766E)
-                            : const Color(0xFF8CC63F))))));
+                : (isAuditor
+                    ? const Color(0xFF334155)
+                    : (isHr
+                        ? const Color(0xFFBE123C)
+                        : (isProcurement
+                            ? const Color(0xFF0D9488)
+                            : (isAdmin
+                                ? const Color(0xFF7C3AED)
+                                : (isAm
+                                    ? const Color(0xFF0F766E)
+                                    : const Color(0xFF8CC63F))))))));
 
     List<String> navItems;
     if (isBm) {
-      navItems = ['Dashboard', 'Withdrawal Operations', 'Portfolio', 'Master Cashbook', 'User Management', 'Audit Ledger', 'Reports & Export'];
+      navItems = ['Dashboard', 'Withdrawal Operations', 'Portfolio', 'Groups & Members', 'Stock Inventory', 'Master Cashbook', 'User Management', 'Audit Ledger', 'Reports & Export'];
     } else if (isDirector) {
       navItems = [
         'Dashboard',
+        'Stock Inventory',
         'Portfolio',
         'Audit Ledger',
         'Reports & Export',
       ];
+    } else if (isAuditor) {
+      navItems = [
+        'Dashboard',
+        'Asset & Procurement',
+        'Stock Inventory',
+        'Portfolio',
+        'Groups & Members',
+        'Master Cashbook',
+        'Audit Ledger',
+        'Reports & Export',
+      ];
+    } else if (isHr) {
+      navItems = [
+        'Dashboard',
+        'User Management',
+        'Workforce Logs',
+      ];
     } else if (isAccountManager) {
       navItems = [
         'Dashboard',
+        'Stock Inventory',
         'Master Cashbook',
         'Reports & Export',
       ];
@@ -515,19 +572,34 @@ class CoAppScaffold extends ConsumerWidget {
       navItems = [
         'Dashboard',
         'Asset & Procurement',
+        'Stock Inventory',
       ];
     } else if (isAdmin) {
       navItems = [
         'Dashboard',
         'System Control',
         'Asset & Procurement',
+        'Stock Inventory',
         'Portfolio',
+        'Groups & Members',
+        'Master Cashbook',
+        'Branch Onboarding',
         'User Management',
         'Audit Ledger',
         'Reports & Export',
       ];
     } else if (isAm) {
-      navItems = ['Dashboard', 'Portfolio', 'Master Cashbook', 'Branch Onboarding', 'User Management', 'Audit Ledger', 'Reports & Export'];
+      navItems = [
+        'Dashboard',
+        'Stock Inventory',
+        'Portfolio',
+        'Groups & Members',
+        'Master Cashbook',
+        'Branch Onboarding',
+        'User Management',
+        'Audit Ledger',
+        'Reports & Export',
+      ];
     } else {
       navItems = ['Dashboard', 'Loan Origination', 'Collections', 'Withdrawal Operations', 'Portfolio', 'CO Cashbook'];
     }
@@ -536,14 +608,17 @@ class CoAppScaffold extends ConsumerWidget {
       'Dashboard',
       'System Control',
       'Asset & Procurement',
+      'Stock Inventory',
       'Loan Origination',
       'Collections',
       'Withdrawal Operations',
       'Portfolio',
+      'Groups & Members',
       'CO Cashbook',
       'Master Cashbook',
       'Branch Onboarding',
       'User Management',
+      'Workforce Logs',
       'Audit Ledger',
       'Audit Center',
       'Reports & Export',
@@ -638,6 +713,8 @@ class CoAppScaffold extends ConsumerWidget {
                     isAm: isAm,
                     isAdmin: isAdmin,
                     isDirector: isDirector,
+                    isAuditor: isAuditor,
+                    isHr: isHr,
                     isAccountManager: isAccountManager,
                     isProcurement: isProcurement,
                   ),
@@ -665,6 +742,8 @@ class CoAppScaffold extends ConsumerWidget {
                       isAm,
                       isAdmin: isAdmin,
                       isDirector: isDirector,
+                      isAuditor: isAuditor,
+                      isHr: isHr,
                       isAccountManager: isAccountManager,
                       isProcurement: isProcurement,
                     );
@@ -728,6 +807,8 @@ class CoAppScaffold extends ConsumerWidget {
                 badgeColor,
                 navItems,
                 resolvedPage,
+                isHeadOfficeOrArea: isHeadOfficeOrArea,
+                headOfficeUnitName: hoUnitName,
               ),
             ),
       bottomNavigationBar: isDesktop
@@ -741,6 +822,8 @@ class CoAppScaffold extends ConsumerWidget {
               isAm,
               isAdmin,
               isDirector: isDirector,
+              isAuditor: isAuditor,
+              isHr: isHr,
               isAccountManager: isAccountManager,
               isProcurement: isProcurement,
             ),
@@ -782,8 +865,12 @@ class CoAppScaffold extends ConsumerWidget {
                           isAm: isAm,
                           isAdmin: isAdmin,
                           isDirector: isDirector,
+                          isAuditor: isAuditor,
+                          isHr: isHr,
                           isAccountManager: isAccountManager,
                           isProcurement: isProcurement,
+                          isHeadOfficeOrArea: isHeadOfficeOrArea,
+                          headOfficeUnitName: hoUnitName,
                         ),
                       ),
 
@@ -804,6 +891,8 @@ class CoAppScaffold extends ConsumerWidget {
                               isAm,
                               isAdmin: isAdmin,
                               isDirector: isDirector,
+                              isAuditor: isAuditor,
+                              isHr: isHr,
                               isAccountManager: isAccountManager,
                               isProcurement: isProcurement,
                             );
@@ -815,7 +904,14 @@ class CoAppScaffold extends ConsumerWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 if (resolvedPage != 'Settings & Profile') ...[
-                                  _buildWelcomeBanner(context, displayName, branchName, roleBadge),
+                                  _buildWelcomeBanner(
+                                    context,
+                                    displayName,
+                                    branchName,
+                                    roleBadge,
+                                    isHeadOfficeOrArea: isHeadOfficeOrArea,
+                                    headOfficeUnitName: hoUnitName,
+                                  ),
                                   const SizedBox(height: 24),
                                 ],
 
@@ -828,6 +924,8 @@ class CoAppScaffold extends ConsumerWidget {
                                   isAm,
                                   isAdmin,
                                   isDirector: isDirector,
+                                  isAuditor: isAuditor,
+                                  isHr: isHr,
                                   isAccountManager: isAccountManager,
                                   isProcurement: isProcurement,
                                 ),
@@ -853,6 +951,8 @@ class CoAppScaffold extends ConsumerWidget {
                         isAm,
                         isAdmin: isAdmin,
                         isDirector: isDirector,
+                        isAuditor: isAuditor,
+                        isHr: isHr,
                         isAccountManager: isAccountManager,
                         isProcurement: isProcurement,
                       );
@@ -865,7 +965,15 @@ class CoAppScaffold extends ConsumerWidget {
                         children: [
                           // Welcome Banner
                           if (resolvedPage != 'Settings & Profile' && (!isMobile || resolvedPage != 'Dashboard')) ...[
-                            _buildWelcomeBanner(context, displayName, branchName, roleBadge, isMobile: isMobile),
+                            _buildWelcomeBanner(
+                              context,
+                              displayName,
+                              branchName,
+                              roleBadge,
+                              isMobile: isMobile,
+                              isHeadOfficeOrArea: isHeadOfficeOrArea,
+                              headOfficeUnitName: hoUnitName,
+                            ),
                             SizedBox(height: isMobile ? 12 : 20),
                           ],
 
@@ -878,6 +986,8 @@ class CoAppScaffold extends ConsumerWidget {
                             isAm,
                             isAdmin,
                             isDirector: isDirector,
+                            isAuditor: isAuditor,
+                            isHr: isHr,
                             isAccountManager: isAccountManager,
                             isProcurement: isProcurement,
                           ),
@@ -901,6 +1011,8 @@ class CoAppScaffold extends ConsumerWidget {
     bool isAm,
     bool isAdmin, {
     bool isDirector = false,
+    bool isAuditor = false,
+    bool isHr = false,
     bool isAccountManager = false,
     bool isProcurement = false,
   }) {
@@ -910,7 +1022,13 @@ class CoAppScaffold extends ConsumerWidget {
         (key: 'Dashboard', shortLabel: 'Overview', icon: Icons.analytics_outlined, activeIcon: Icons.analytics),
         (key: 'Asset & Procurement', shortLabel: 'Asset Hub', icon: Icons.inventory_2_outlined, activeIcon: Icons.inventory_2),
       ];
-    } else if (isAdmin || isDirector) {
+    } else if (isHr) {
+      destinations = [
+        (key: 'Dashboard', shortLabel: 'Dashboard', icon: Icons.dashboard_outlined, activeIcon: Icons.dashboard),
+        (key: 'User Management', shortLabel: 'Staff', icon: Icons.people_alt_outlined, activeIcon: Icons.people_alt),
+        (key: 'Workforce Logs', shortLabel: 'Logs', icon: Icons.receipt_long_outlined, activeIcon: Icons.receipt_long),
+      ];
+    } else if (isAdmin || isDirector || isAuditor) {
       destinations = [
         (key: 'Dashboard', shortLabel: 'Dashboard', icon: Icons.dashboard_outlined, activeIcon: Icons.dashboard),
         (key: 'System Control', shortLabel: 'System', icon: Icons.admin_panel_settings_outlined, activeIcon: Icons.admin_panel_settings),
@@ -1028,10 +1146,20 @@ class CoAppScaffold extends ConsumerWidget {
     );
   }
 
-  static String _formatBranchLocation(String branchName, {bool isAdmin = false}) {
+  static String _formatBranchLocation(
+    String branchName, {
+    bool isAdmin = false,
+    bool isHeadOfficeOrArea = false,
+    String headOfficeUnitName = '',
+  }) {
     final clean = branchName.trim();
-    if (isAdmin || clean.toLowerCase() == 'head office' || clean.toLowerCase() == 'headquarters' || clean.isEmpty) {
-      return 'Head Office';
+    if (isAdmin ||
+        isHeadOfficeOrArea ||
+        clean.toLowerCase() == 'head office' ||
+        clean.toLowerCase() == 'headquarters' ||
+        clean.isEmpty) {
+      final unit = headOfficeUnitName.trim();
+      return unit.isNotEmpty ? 'Head Office • $unit' : 'Head Office';
     }
     return '$clean Branch';
   }
@@ -1046,8 +1174,10 @@ class CoAppScaffold extends ConsumerWidget {
     String branchName,
     Color badgeColor,
     List<String> navItems,
-    String activePage,
-  ) {
+    String activePage, {
+    bool isHeadOfficeOrArea = false,
+    String headOfficeUnitName = '',
+  }) {
     final tokens = IcareSurfaceTokens.of(context);
     return Column(
       children: [
@@ -1127,7 +1257,12 @@ class CoAppScaffold extends ConsumerWidget {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        _formatBranchLocation(branchName, isAdmin: roleBadge == 'Admin' || roleBadge == 'Super Admin' || roleBadge == 'Director'),
+                        _formatBranchLocation(
+                          branchName,
+                          isAdmin: roleBadge == 'Admin' || roleBadge == 'Super Admin' || roleBadge == 'Director',
+                          isHeadOfficeOrArea: isHeadOfficeOrArea,
+                          headOfficeUnitName: headOfficeUnitName,
+                        ),
                         style: const TextStyle(
                           color: Color(0xE2FFFFFF),
                           fontSize: 12,
@@ -1256,6 +1391,8 @@ class CoAppScaffold extends ConsumerWidget {
     required bool isAm,
     required bool isAdmin,
     bool isDirector = false,
+    bool isAuditor = false,
+    bool isHr = false,
     bool isAccountManager = false,
     bool isProcurement = false,
   }) {
@@ -1302,6 +1439,8 @@ class CoAppScaffold extends ConsumerWidget {
                 isAm,
                 isAdmin: isAdmin,
                 isDirector: isDirector,
+                isAuditor: isAuditor,
+                isHr: isHr,
                 isAccountManager: isAccountManager,
                 isProcurement: isProcurement,
               );
@@ -1392,8 +1531,12 @@ class CoAppScaffold extends ConsumerWidget {
     required bool isAm,
     required bool isAdmin,
     bool isDirector = false,
+    bool isAuditor = false,
+    bool isHr = false,
     bool isAccountManager = false,
     bool isProcurement = false,
+    bool isHeadOfficeOrArea = false,
+    String headOfficeUnitName = '',
   }) {
     final tokens = IcareSurfaceTokens.of(context);
     return Column(
@@ -1505,25 +1648,34 @@ class CoAppScaffold extends ConsumerWidget {
                             const SizedBox(height: 4),
                             Row(
                               children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                                  decoration: BoxDecoration(
-                                    color: badgeColor,
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    roleBadge,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 9,
-                                      fontWeight: FontWeight.w700,
+                                Flexible(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                    decoration: BoxDecoration(
+                                      color: badgeColor,
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      roleBadge,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 9,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                     ),
                                   ),
                                 ),
                                 const SizedBox(width: 6),
                                 Expanded(
                                   child: Text(
-                                    _formatBranchLocation(branchName, isAdmin: roleBadge == 'Admin' || roleBadge == 'Super Admin' || roleBadge == 'Director'),
+                                    _formatBranchLocation(
+                                      branchName,
+                                      isAdmin: roleBadge == 'Admin' || roleBadge == 'Super Admin' || roleBadge == 'Director',
+                                      isHeadOfficeOrArea: isHeadOfficeOrArea,
+                                      headOfficeUnitName: headOfficeUnitName,
+                                    ),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
@@ -1563,6 +1715,8 @@ class CoAppScaffold extends ConsumerWidget {
                     isAm: isAm,
                     isAdmin: isAdmin,
                     isDirector: isDirector,
+                    isAuditor: isAuditor,
+                    isHr: isHr,
                     isAccountManager: isAccountManager,
                     isProcurement: isProcurement,
                   ),
@@ -1577,6 +1731,8 @@ class CoAppScaffold extends ConsumerWidget {
                       isAm,
                       isAdmin: isAdmin,
                       isDirector: isDirector,
+                      isAuditor: isAuditor,
+                      isHr: isHr,
                       isAccountManager: isAccountManager,
                       isProcurement: isProcurement,
                     ),
@@ -1741,6 +1897,10 @@ class CoAppScaffold extends ConsumerWidget {
         return active ? Icons.person_add_alt_1 : Icons.person_add_alt_1_outlined;
       case 'Portfolio':
         return active ? Icons.folder_shared : Icons.folder_shared_outlined;
+      case 'Groups & Members':
+        return active ? Icons.groups : Icons.groups_outlined;
+      case 'Stock Inventory':
+        return active ? Icons.warehouse : Icons.warehouse_outlined;
       case 'Branch Onboarding':
         return active ? Icons.domain_add : Icons.domain_add_outlined;
       case 'CO Cashbook':
@@ -1751,6 +1911,8 @@ class CoAppScaffold extends ConsumerWidget {
         return active ? Icons.currency_exchange : Icons.currency_exchange_outlined;
       case 'User Management':
         return active ? Icons.people_alt : Icons.people_alt_outlined;
+      case 'Workforce Logs':
+        return active ? Icons.receipt_long : Icons.receipt_long_outlined;
       case 'Audit Ledger':
       case 'Audit Center':
         return active ? Icons.security : Icons.security_outlined;
@@ -1765,13 +1927,22 @@ class CoAppScaffold extends ConsumerWidget {
   }
 
   /// Welcome Banner (app.py L1991-2000)
-  Widget _buildWelcomeBanner(BuildContext context, String displayName, String branchName, String roleBadge, {bool isMobile = false}) {
+  Widget _buildWelcomeBanner(
+    BuildContext context,
+    String displayName,
+    String branchName,
+    String roleBadge, {
+    bool isMobile = false,
+    bool isHeadOfficeOrArea = false,
+    String headOfficeUnitName = '',
+  }) {
     final tokens = IcareSurfaceTokens.of(context);
     final hour = DateTime.now().hour;
     final greeting = hour < 12 ? 'Good morning' : (hour < 17 ? 'Good afternoon' : 'Good evening');
     final formattedDate = DateFormat('EEEE, MMMM d, yyyy').format(DateTime.now());
     final isAm = roleBadge == 'Area Manager' || roleBadge == 'AM';
     final isBm = roleBadge == 'Branch Manager' || roleBadge == 'BM';
+    final hoDisplay = headOfficeUnitName.trim().isNotEmpty ? 'Head Office • ${headOfficeUnitName.trim()}' : 'Head Office';
 
     if (isMobile) {
       return Container(
@@ -1794,10 +1965,10 @@ class CoAppScaffold extends ConsumerWidget {
             const SizedBox(width: 6),
             Expanded(
               child: Text(
-                roleBadge == 'Admin'
-                    ? 'Head Office · $formattedDate'
-                    : (isAm
-                        ? 'Regional Supervisory Command · $formattedDate'
+                isAm
+                    ? 'Regional Supervisory Command · $formattedDate'
+                    : (isHeadOfficeOrArea || roleBadge == 'Admin' || roleBadge == 'Super Admin'
+                        ? '$hoDisplay · $formattedDate'
                         : (isBm
                             ? '$branchName Branch Command · $formattedDate'
                             : '${_formatBranchLocation(branchName)} · $formattedDate')),
@@ -1851,10 +2022,10 @@ class CoAppScaffold extends ConsumerWidget {
               children: [
                 TextSpan(text: '$roleBadge — '),
                 TextSpan(
-                  text: roleBadge == 'Admin'
-                      ? 'Head Office'
-                      : (isAm
-                          ? 'Regional Command Center'
+                  text: isAm
+                      ? 'Regional Command Center'
+                      : (isHeadOfficeOrArea || roleBadge == 'Admin' || roleBadge == 'Super Admin'
+                          ? hoDisplay
                           : (isBm
                               ? '$branchName Branch Command'
                               : _formatBranchLocation(branchName))),
@@ -1880,6 +2051,8 @@ class CoAppScaffold extends ConsumerWidget {
     bool isAm,
     bool isAdmin, {
     bool isDirector = false,
+    bool isAuditor = false,
+    bool isHr = false,
     bool isAccountManager = false,
     bool isProcurement = false,
   }) {
@@ -1887,13 +2060,14 @@ class CoAppScaffold extends ConsumerWidget {
     switch (page) {
       case 'Dashboard':
         if (isProcurement) return const ProcurementDashboardScreen();
-        if (isAdmin || isDirector) return const AdminDashboardScreen();
+        if (isHr) return const HrDashboardScreen();
+        if (isAdmin || isDirector || isAuditor || isAccountManager) return const AdminDashboardScreen();
         if (isAm) return const AmDashboardScreen();
-        return (isBm || isAccountManager) ? const BmDashboardScreen() : const CoDashboardScreen();
+        return isBm ? const BmDashboardScreen() : const CoDashboardScreen();
       case 'Asset & Procurement':
         return const AssetProcurementScreen();
       case 'System Control':
-        if (!isAdmin || isDirector) {
+        if (!isAdmin || isDirector || isAuditor || isHr) {
           return Container(
             padding: const EdgeInsets.all(24),
             decoration: BoxDecoration(
@@ -1923,18 +2097,112 @@ class CoAppScaffold extends ConsumerWidget {
       case 'Withdrawal Operations':
         return const WithdrawalOperationsScreen();
       case 'Portfolio':
-        if (isAdmin || isDirector) return const AdminPortfolioScreen();
+        if (isAdmin || isDirector || isAuditor) return const AdminPortfolioScreen();
         if (isAm) return const AmPortfolioScreen();
         return const PortfolioOverviewScreen();
+      case 'Groups & Members':
+        if (!isBm && !isAm && !isAdmin && !isAuditor) {
+          return Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: tokens.dangerBg,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: tokens.dangerBorder),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.gpp_bad_outlined, color: tokens.dangerDot, size: 22),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'You do not have permission to access the Groups & Members Directory.',
+                    style: TextStyle(color: tokens.dangerText, fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+        return const GroupsMembersScreen();
+      case 'Stock Inventory':
+        if (!(isBm || isDirector || isAuditor || isAccountManager || isProcurement || isAdmin || isAm)) {
+          return Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: tokens.dangerBg,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: tokens.dangerBorder),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.gpp_bad_outlined, color: tokens.dangerDot, size: 22),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'You do not have permission to access Stock Inventory.',
+                    style: TextStyle(color: tokens.dangerText, fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+        return const BranchStockScreen();
       case 'CO Cashbook':
         return const DailyCashbookScreen();
       case 'Master Cashbook':
         return const MasterCashbookScreen();
+      case 'Workforce Logs':
+        if (!isHr && !isAdmin) {
+          return Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: tokens.dangerBg,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: tokens.dangerBorder),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.gpp_bad_outlined, color: tokens.dangerDot, size: 22),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'You do not have permission to access Workforce Logs.',
+                    style: TextStyle(color: tokens.dangerText, fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+        return const HrWorkforceLogsScreen();
       case 'Audit Ledger':
       case 'Audit Center':
+        if (isHr) {
+          return Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: tokens.dangerBg,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: tokens.dangerBorder),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.gpp_bad_outlined, color: tokens.dangerDot, size: 22),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Financial Audit Ledgers are restricted. Use Workforce Logs for HR activity and login records.',
+                    style: TextStyle(color: tokens.dangerText, fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
         return const AuditLedgerScreen();
       case 'User Management':
-        if (isDirector || isAccountManager || isProcurement || (!isAdmin && !isBm && !isAm)) {
+        if (isDirector || isAuditor || isAccountManager || isProcurement || (!isAdmin && !isHr && !isBm && !isAm)) {
           return Container(
             padding: const EdgeInsets.all(24),
             decoration: BoxDecoration(

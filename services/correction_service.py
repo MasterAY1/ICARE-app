@@ -120,7 +120,12 @@ class CorrectionService:
         approver_uuid = CorrectionService._resolve_user_id(uow, approved_by)
 
         # Four-Eyes Principle Guard (BR-ERR-001): Check before claiming Processing so self-approval never orphans lock
-        if req.get("requested_by") and approver_uuid and str(req.get("requested_by")) == str(approver_uuid):
+        req_owner = str(req.get("requested_by") or "").strip().lower()
+        approver_tokens = {
+            str(approver_uuid or "").strip().lower(),
+            str(approved_by or "").strip().lower(),
+        } - {""}
+        if req_owner and req_owner in approver_tokens:
             raise ValueError("Four-Eyes Principle violation: The initiator of a correction request cannot approve their own request.")
 
         # Atomic status lock: transition status from Pending to Processing

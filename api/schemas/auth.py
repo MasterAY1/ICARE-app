@@ -17,16 +17,24 @@ class UserInfo(BaseModel):
     username: str
     full_name: str
     role: str
-    branch: str
-    branch_id: str
+    branch: str = ""
+    branch_id: str = ""
+    org_scope: str = "BRANCH"
+    head_office_unit_id: Optional[str] = None
+    head_office_unit_name: Optional[str] = None
+    head_office_unit_code: Optional[str] = None
     assigned_branches: List[str] = []
     assigned_branch_ids: List[str] = []
     allowed_products: List[str] = []
     phone: Optional[str] = None
     email: Optional[str] = None
+    email_verified: bool = False
+    email_verified_at: Optional[str] = None
     avatar_url: Optional[str] = None
     bio: Optional[str] = None
     mfa_enabled: bool = False
+    mfa_method: str = ""
+    password_changed_at: Optional[str] = None
     is_misc_savings_manager: bool = False
     created_at: Optional[str] = None
     last_login: Optional[str] = None
@@ -39,6 +47,8 @@ class LoginResponse(BaseModel):
     user: Optional[UserInfo] = None
     mfa_required: bool = False
     mfa_token: Optional[str] = None
+    mfa_method: Optional[str] = None
+    mfa_destination: Optional[str] = None
     password_change_required: bool = False
     temp_token: Optional[str] = None
     csrf_token: Optional[str] = None
@@ -144,6 +154,64 @@ class ChangeOwnPasswordRequest(BaseModel):
 
 
 class ChangeOwnPasswordResponse(BaseModel):
+    success: bool
+    message: str
+    access_token: Optional[str] = None
+    csrf_token: Optional[str] = None
+
+
+class EmailVerificationRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=120, description="Email address (e.g. Gmail) to verify via OTP")
+
+
+class EmailVerificationRequestResponse(BaseModel):
+    success: bool
+    message: str
+    masked_email: str
+    cooldown_seconds: int = 60
+
+
+class EmailVerificationConfirmRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=120)
+    code: str = Field(..., min_length=6, max_length=12)
+
+
+class EmailVerificationConfirmResponse(BaseModel):
+    success: bool
+    message: str
+    user: UserInfo
+
+
+class Email2FAEnableResponse(BaseModel):
+    success: bool
+    message: str
+    mfa_method: str = "email_otp"
+    backup_codes: List[str] = []
+    user: UserInfo
+
+
+class MFAResendRequest(BaseModel):
+    mfa_token: str = Field(..., min_length=1)
+
+
+class MFAResendResponse(BaseModel):
+    success: bool
+    message: str
+    mfa_destination: str = ""
+    cooldown_seconds: int = 60
+
+
+class ForgotPasswordRequest(BaseModel):
+    identifier: str = Field(..., min_length=2, max_length=120, description="Staff username or verified email address")
+
+
+class ForgotPasswordConfirmRequest(BaseModel):
+    identifier: str = Field(..., min_length=2, max_length=120)
+    code: str = Field(..., min_length=6, max_length=12)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class RevokeOtherSessionsResponse(BaseModel):
     success: bool
     message: str
     access_token: Optional[str] = None

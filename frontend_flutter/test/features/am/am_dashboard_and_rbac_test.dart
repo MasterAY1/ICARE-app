@@ -527,6 +527,7 @@ void main() {
 
           expect(find.text('Dashboard'), findsOneWidget);
           expect(find.text('Portfolio'), findsOneWidget);
+          expect(find.text('Groups & Members'), findsOneWidget);
           expect(
             find.text('Withdrawal Operations'),
             findsNothing,

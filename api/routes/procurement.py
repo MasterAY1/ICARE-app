@@ -14,9 +14,19 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 from api.dependencies import get_uow, require_role, require_role_with_super_admin
+from api.schemas.branch_stock import (
+    CreateHoDispatchRequest,
+    RequestInterBranchTransferRequest,
+    ReviewAdjustmentRequest,
+    ReviewMonthlyStockReportRequest,
+    ReviewRequisitionRequest,
+    ReviewTransferRequest,
+    UpdateHoReorderLevelRequest,
+)
 from database.repositories.unit_of_work import SupabaseUnitOfWork
 from models.user import CurrentUser
 from services.asset_inventory_service import AssetInventoryService
+from services.branch_stock_service import BranchStockService
 
 router = APIRouter(prefix="/api/v1/procurement", tags=["Asset & Procurement"])
 
@@ -26,6 +36,7 @@ _READ_ROLES = [
     "Admin",
     "Super Admin",
     "Director",
+    "Auditor",
 ]
 _WRITE_ROLES = [
     "Procurement Officer",
@@ -41,7 +52,8 @@ class ReceiveStockLineInput(BaseModel):
 
 
 class ReceiveStockBatchInput(BaseModel):
-    branch_id: str = Field(..., min_length=1)
+    branch_id: Optional[str] = None
+    destination_type: Optional[str] = None
     reference_code: Optional[str] = ""
     supplier_name: Optional[str] = ""
     remarks: Optional[str] = ""
@@ -149,7 +161,16 @@ def receive_stock_batch(
     current_user: CurrentUser = Depends(require_role_with_super_admin(_WRITE_ROLES)),
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ) -> Dict[str, Any]:
-    """Records supplier GRN stock receipts and updates Weighted Average Cost."""
+    """Records supplier GRN stock receipts (into HO Warehouse or branch) and updates Weighted Average Cost."""
+    eff_dest = (
+        "HO_WAREHOUSE"
+        if (
+            str(payload.destination_type or "").strip().upper() == "HO_WAREHOUSE"
+            or not payload.branch_id
+            or str(payload.branch_id).strip().upper() == "HO_WAREHOUSE"
+        )
+        else "BRANCH"
+    )
     try:
         res = AssetInventoryService.receive_stock_batch(
             uow=uow,
@@ -159,6 +180,7 @@ def receive_stock_batch(
             supplier_name=payload.supplier_name or "",
             remarks=payload.remarks or "",
             performed_by=current_user.username,
+            destination_type=eff_dest,
         )
     except ValueError as ve:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
@@ -170,8 +192,8 @@ def receive_stock_batch(
         current_user,
         "PROCUREMENT_RECEIVE_STOCK",
         f"Received {res['total_units_received']} unit(s) across {res['total_lines']} SKU(s) at {res['branch_name']} (Ref: {res.get('reference_code') or 'N/A'})",
-        "branch_asset_inventory",
-        res["branch_id"],
+        "ho_warehouse_inventory" if eff_dest == "HO_WAREHOUSE" else "branch_asset_inventory",
+        str(res.get("branch_id") or "HO_WAREHOUSE"),
     )
     return res
 
@@ -310,3 +332,229 @@ def bulk_update_catalog_prices(
         "BULK",
     )
     return res
+
+
+def _handle_proc_stock_err(exc: Exception) -> HTTPException:
+    if isinstance(exc, PermissionError):
+        return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    if isinstance(exc, LookupError) and not isinstance(exc, (KeyError, IndexError)):
+        return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    if isinstance(exc, ValueError):
+        return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc))
+
+
+@router.get("/ho-warehouse")
+def get_ho_warehouse_stock(
+    category: Optional[str] = Query(None),
+    search: Optional[str] = Query(None),
+    in_stock_only: bool = Query(False),
+    current_user: CurrentUser = Depends(require_role(_READ_ROLES)),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    try:
+        return BranchStockService.get_ho_warehouse_stock(
+            uow=uow,
+            current_user=current_user,
+            category=category,
+            search=search,
+            in_stock_only=in_stock_only,
+        )
+    except Exception as exc:
+        raise _handle_proc_stock_err(exc)
+
+
+@router.patch("/ho-warehouse/reorder-level")
+def update_ho_warehouse_reorder_level(
+    payload: UpdateHoReorderLevelRequest,
+    current_user: CurrentUser = Depends(require_role_with_super_admin(_WRITE_ROLES)),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    try:
+        return BranchStockService.update_ho_reorder_level(
+            uow=uow,
+            current_user=current_user,
+            item_id=payload.item_id,
+            reorder_level=payload.reorder_level,
+        )
+    except Exception as exc:
+        raise _handle_proc_stock_err(exc)
+
+
+@router.get("/dispatches")
+def list_institution_dispatches(
+    branch_id: Optional[str] = Query(None),
+    status_filter: Optional[str] = Query(None, alias="status"),
+    current_user: CurrentUser = Depends(require_role(_READ_ROLES)),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    try:
+        return BranchStockService.list_dispatches(
+            uow=uow,
+            current_user=current_user,
+            branch_id=branch_id,
+            status_filter=status_filter,
+            all_branches=(branch_id is None),
+        )
+    except Exception as exc:
+        raise _handle_proc_stock_err(exc)
+
+
+@router.post("/dispatches/ho-send")
+def dispatch_from_ho_warehouse(
+    payload: CreateHoDispatchRequest,
+    current_user: CurrentUser = Depends(require_role_with_super_admin(_WRITE_ROLES)),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    try:
+        return BranchStockService.create_ho_dispatch(
+            uow=uow,
+            current_user=current_user,
+            payload=payload.model_dump(),
+        )
+    except Exception as exc:
+        raise _handle_proc_stock_err(exc)
+
+
+@router.post("/transfers/ho-send")
+def dispatch_inter_branch_by_ho(
+    payload: RequestInterBranchTransferRequest,
+    current_user: CurrentUser = Depends(require_role_with_super_admin(_WRITE_ROLES)),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    data = payload.model_dump()
+    data["auto_dispatch"] = True
+    try:
+        return BranchStockService.request_inter_branch_transfer(
+            uow=uow,
+            current_user=current_user,
+            payload=data,
+        )
+    except Exception as exc:
+        raise _handle_proc_stock_err(exc)
+
+
+@router.post("/transfers/{dispatch_id}/review")
+def review_inter_branch_transfer(
+    dispatch_id: str,
+    payload: ReviewTransferRequest,
+    current_user: CurrentUser = Depends(require_role_with_super_admin(_WRITE_ROLES)),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    try:
+        return BranchStockService.review_inter_branch_transfer(
+            uow=uow,
+            current_user=current_user,
+            dispatch_id=dispatch_id,
+            payload=payload.model_dump(),
+        )
+    except Exception as exc:
+        raise _handle_proc_stock_err(exc)
+
+
+@router.get("/requisitions")
+def list_institution_requisitions(
+    branch_id: Optional[str] = Query(None),
+    status_filter: Optional[str] = Query(None, alias="status"),
+    current_user: CurrentUser = Depends(require_role(_READ_ROLES)),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    try:
+        return BranchStockService.list_requisitions(
+            uow=uow,
+            current_user=current_user,
+            branch_id=branch_id,
+            status_filter=status_filter,
+            all_branches=(branch_id is None),
+        )
+    except Exception as exc:
+        raise _handle_proc_stock_err(exc)
+
+
+@router.post("/requisitions/{requisition_id}/review")
+def review_branch_requisition(
+    requisition_id: str,
+    payload: ReviewRequisitionRequest,
+    current_user: CurrentUser = Depends(require_role_with_super_admin(_WRITE_ROLES)),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    try:
+        return BranchStockService.review_requisition(
+            uow=uow,
+            current_user=current_user,
+            requisition_id=requisition_id,
+            payload=payload.model_dump(),
+        )
+    except Exception as exc:
+        raise _handle_proc_stock_err(exc)
+
+
+@router.get("/adjustments")
+def list_institution_adjustments(
+    branch_id: Optional[str] = Query(None),
+    status_filter: Optional[str] = Query(None, alias="status"),
+    current_user: CurrentUser = Depends(require_role(_READ_ROLES)),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    try:
+        return BranchStockService.list_adjustment_requests(
+            uow=uow,
+            current_user=current_user,
+            branch_id=branch_id,
+            status_filter=status_filter,
+            all_branches=(branch_id is None),
+        )
+    except Exception as exc:
+        raise _handle_proc_stock_err(exc)
+
+
+@router.post("/adjustments/{request_id}/review")
+def review_branch_adjustment(
+    request_id: str,
+    payload: ReviewAdjustmentRequest,
+    current_user: CurrentUser = Depends(require_role_with_super_admin(_WRITE_ROLES)),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    try:
+        return BranchStockService.review_adjustment_request(
+            uow=uow,
+            current_user=current_user,
+            request_id=request_id,
+            payload=payload.model_dump(),
+        )
+    except Exception as exc:
+        raise _handle_proc_stock_err(exc)
+
+
+@router.get("/monthly-reports")
+def list_institution_monthly_stock_reports(
+    status_filter: Optional[str] = Query(None, alias="status"),
+    current_user: CurrentUser = Depends(require_role(_READ_ROLES)),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    try:
+        return BranchStockService.list_institution_monthly_reports(
+            uow=uow,
+            current_user=current_user,
+            status_filter=status_filter,
+        )
+    except Exception as exc:
+        raise _handle_proc_stock_err(exc)
+
+
+@router.post("/monthly-reports/{report_id}/review")
+def review_institution_monthly_stock_report(
+    report_id: str,
+    payload: ReviewMonthlyStockReportRequest,
+    current_user: CurrentUser = Depends(require_role_with_super_admin(_WRITE_ROLES)),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    try:
+        return BranchStockService.review_monthly_stock_report(
+            uow=uow,
+            current_user=current_user,
+            report_id=report_id,
+            payload=payload.model_dump(),
+        )
+    except Exception as exc:
+        raise _handle_proc_stock_err(exc)

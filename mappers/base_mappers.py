@@ -278,17 +278,57 @@ class RepaymentMapper:
 class UserMapper:
     @staticmethod
     def to_domain(dto: dict) -> User:
-        b_name = dto.get("branch_name", "")
-        if dto.get("branches") and isinstance(dto.get("branches"), dict):
-            b_name = dto.get("branches", {}).get("name", b_name)
-            
-        role_name = dto.get("role", "")
+        from config.roles import get_role_org_scope
+
+        raw_bname = dto.get("branch_name")
+        b_name = "" if raw_bname is None else str(raw_bname)
+        branches_rel = dto.get("branches")
+        if isinstance(branches_rel, list):
+            branches_rel = branches_rel[0] if branches_rel else None
+        if isinstance(branches_rel, dict) and branches_rel.get("name"):
+            b_name = str(branches_rel.get("name") or "")
+
+        role_name = str(dto.get("role") or "")
         ur = dto.get("user_roles")
         if ur and isinstance(ur, list) and len(ur) > 0:
-            role_name = ur[0].get("roles", {}).get("name", role_name)
-            
+            role_obj = ur[0].get("roles")
+            if isinstance(role_obj, list):
+                role_obj = role_obj[0] if role_obj else {}
+            if isinstance(role_obj, dict) and role_obj.get("name"):
+                role_name = str(role_obj.get("name") or role_name)
+
+        raw_bid = dto.get("branch_id")
+        clean_bid = "" if raw_bid is None or str(raw_bid).strip().lower() in ("", "none", "null") else str(raw_bid).strip()
+
+        raw_ho_id = dto.get("head_office_unit_id")
+        ho_unit_id = None if raw_ho_id is None or str(raw_ho_id).strip().lower() in ("", "none", "null") else str(raw_ho_id).strip()
+        ho_unit_name = ""
+        ho_unit_code = ""
+        ho_rel = dto.get("head_office_units")
+        if isinstance(ho_rel, list):
+            ho_rel = ho_rel[0] if ho_rel else None
+        if isinstance(ho_rel, dict):
+            if not ho_unit_id and ho_rel.get("unit_id"):
+                ho_unit_id = str(ho_rel.get("unit_id"))
+            ho_unit_name = str(ho_rel.get("name") or "")
+            ho_unit_code = str(ho_rel.get("code") or "")
+
+        raw_scope = str(dto.get("org_scope") or "").strip().upper()
+        if raw_scope in ("HEAD_OFFICE", "AREA", "BRANCH"):
+            org_scope = raw_scope
+        elif not clean_bid:
+            org_scope = get_role_org_scope(role_name)
+        else:
+            org_scope = "BRANCH"
+
         pwd = dto.get("password_hash", dto.get("password", ""))
-        
+        extra = dict(dto.get("extra_fields") or {}) if isinstance(dto.get("extra_fields"), dict) else {}
+        if dto.get("email") and not extra.get("email"):
+            extra["email"] = str(dto.get("email")).strip()
+        if dto.get("email_verified_at") and not extra.get("email_verified"):
+            extra["email_verified"] = True
+            extra["email_verified_at"] = str(dto.get("email_verified_at"))
+
         return User(
             id=str(dto.get("id")),
             username=str(dto.get("username")),
@@ -297,11 +337,15 @@ class UserMapper:
             branch_name=b_name,
             password_hash=pwd,
             created_at=_parse_datetime(dto.get("created_at")),
-            branch_id=str(dto.get("branch_id", "")),
+            branch_id=clean_bid,
             is_active=dto.get("is_active", True),
             last_login=_parse_datetime(dto.get("last_login")),
             last_activity=_parse_datetime(dto.get("last_activity")),
-            extra_fields=dto.get("extra_fields") if isinstance(dto.get("extra_fields"), dict) else {}
+            extra_fields=extra,
+            org_scope=org_scope,
+            head_office_unit_id=ho_unit_id,
+            head_office_unit_name=ho_unit_name,
+            head_office_unit_code=ho_unit_code,
         )
 
 class CashbookMapper:

@@ -16,3 +16,7 @@ class User:
     last_login: Optional[datetime] = None
     last_activity: Optional[datetime] = None
     extra_fields: Optional[dict] = None
+    org_scope: str = "BRANCH"
+    head_office_unit_id: Optional[str] = None
+    head_office_unit_name: str = ""
+    head_office_unit_code: str = ""

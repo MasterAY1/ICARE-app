@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/errors/app_error_formatter.dart';
@@ -134,6 +135,18 @@ class _ScGroupsTabState extends ConsumerState<ScGroupsTab> {
     }
   }
 
+  Future<void> _resyncSequence(Map<String, dynamic> group) async {
+    final gid = group['group_id']?.toString() ?? '';
+    final name = group['name']?.toString() ?? 'Group';
+    try {
+      final res = await ref.read(systemAdminApiServiceProvider).resyncGroupSequence(gid);
+      widget.onFlash('Resynced "$name" sequence to ${res['current_member_sequence']}.');
+      await _load();
+    } catch (e) {
+      widget.onFlash(AppErrorDetails.from(e).message, isError: true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
@@ -253,6 +266,11 @@ class _ScGroupsTabState extends ConsumerState<ScGroupsTab> {
                           icon: const Icon(Icons.edit_outlined, size: 15),
                           label: const Text('Edit'),
                         ),
+                        if (!isDel)
+                          TextButton(
+                            onPressed: () => _resyncSequence(g),
+                            child: const Text('Sync Seq'),
+                          ),
                         if (widget.isSuperAdmin)
                           IconButton(
                             tooltip: isDel ? 'Restore Group' : 'Archive Group',
@@ -829,6 +847,8 @@ class _MemberManagerDialogState extends State<_MemberManagerDialog> {
   bool _saving = false;
   String? _error;
   List<Map<String, dynamic>> _loans = [];
+  List<Map<String, dynamic>> _normalizedGuarantors = [];
+  List<Map<String, dynamic>> _documents = [];
 
   static const _manualTargets = <String>{
     'Inactive (Savings Only)',
@@ -868,19 +888,167 @@ class _MemberManagerDialogState extends State<_MemberManagerDialog> {
   }
 
   Future<void> _loadDetail() async {
+    final cid = widget.member['client_id'].toString();
     try {
-      final res = await widget.api.getMemberDetail(widget.member['client_id'].toString());
+      final res = await widget.api.getMemberDetail(cid);
+      Map<String, dynamic> gRes = const {};
+      Map<String, dynamic> dRes = const {};
+      try {
+        gRes = await widget.api.getMemberGuarantors(cid);
+      } catch (_) {}
+      try {
+        dRes = await widget.api.getMemberDocuments(cid);
+      } catch (_) {}
+
       final guar = (res['guarantor'] as Map?)?.cast<String, dynamic>() ?? {};
       final loans = (res['loans'] as List<dynamic>? ?? const []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      final normGuars = (gRes['normalized_guarantors'] as List<dynamic>? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      final docs = (dRes['documents'] as List<dynamic>? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
       if (!mounted) return;
       setState(() {
         _guarNameCtrl.text = guar['full_name']?.toString() ?? guar['name']?.toString() ?? '';
         _guarPhoneCtrl.text = guar['phone']?.toString() ?? '';
         _loans = loans;
+        _normalizedGuarantors = normGuars;
+        _documents = docs;
         _loadingDetail = false;
       });
     } catch (_) {
       if (mounted) setState(() => _loadingDetail = false);
+    }
+  }
+
+  Future<void> _openEditGuarantorDialog(Map<String, dynamic> g) async {
+    final nameCtrl = TextEditingController(text: g['name']?.toString() ?? '');
+    final phoneCtrl = TextEditingController(text: g['phone']?.toString() ?? '');
+    final addrCtrl = TextEditingController(text: g['address']?.toString() ?? '');
+    final occCtrl = TextEditingController(text: g['occupation']?.toString() ?? '');
+    final idCtrl = TextEditingController(text: g['id_number']?.toString() ?? '');
+    bool busy = false;
+    String? err;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Edit Linked Guarantor'),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (err != null) Text(err!, style: const TextStyle(color: Colors.red, fontSize: 12.5)),
+                  TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Full Name', border: OutlineInputBorder())),
+                  const SizedBox(height: 8),
+                  TextField(controller: phoneCtrl, decoration: const InputDecoration(labelText: 'Phone', border: OutlineInputBorder())),
+                  const SizedBox(height: 8),
+                  TextField(controller: addrCtrl, decoration: const InputDecoration(labelText: 'Address', border: OutlineInputBorder())),
+                  const SizedBox(height: 8),
+                  TextField(controller: occCtrl, decoration: const InputDecoration(labelText: 'Occupation', border: OutlineInputBorder())),
+                  const SizedBox(height: 8),
+                  TextField(controller: idCtrl, decoration: const InputDecoration(labelText: 'ID Number', border: OutlineInputBorder())),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: busy ? null : () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      if (nameCtrl.text.trim().isEmpty) {
+                        setS(() => err = 'Guarantor name is required.');
+                        return;
+                      }
+                      setS(() => busy = true);
+                      try {
+                        await widget.api.updateGuarantor(g['guarantor_id'].toString(), {
+                          'name': nameCtrl.text.trim(),
+                          'phone': phoneCtrl.text.trim(),
+                          'address': addrCtrl.text.trim(),
+                          'occupation': occCtrl.text.trim(),
+                          'id_number': idCtrl.text.trim(),
+                        });
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } catch (e) {
+                        setS(() {
+                          err = AppErrorDetails.from(e).message;
+                          busy = false;
+                        });
+                      }
+                    },
+              child: Text(busy ? 'Saving...' : 'Save Guarantor'),
+            ),
+          ],
+        ),
+      ),
+    );
+    for (final c in [nameCtrl, phoneCtrl, addrCtrl, occCtrl, idCtrl]) {
+      c.dispose();
+    }
+    if (saved == true) {
+      widget.onSaved('Updated linked guarantor details.');
+      await _loadDetail();
+    }
+  }
+
+  Future<void> _deleteStorageDoc(Map<String, dynamic> doc) async {
+    final reasonCtrl = TextEditingController();
+    String? err;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Remove Stored Document'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Delete ${doc['bucket']}/${doc['path']} from storage?'),
+              const SizedBox(height: 8),
+              if (err != null) Text(err!, style: const TextStyle(color: Colors.red, fontSize: 12.5)),
+              TextField(
+                controller: reasonCtrl,
+                decoration: const InputDecoration(labelText: 'Audit Reason (>= 5 chars)', border: OutlineInputBorder()),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () {
+                if (reasonCtrl.text.trim().length < 5) {
+                  setS(() => err = 'Reason must be at least 5 characters.');
+                  return;
+                }
+                Navigator.pop(ctx, true);
+              },
+              child: const Text('Remove'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final reason = reasonCtrl.text.trim();
+    reasonCtrl.dispose();
+    if (ok != true) return;
+    try {
+      await widget.api.deleteStorageObject(
+        bucket: doc['bucket'].toString(),
+        path: doc['path'].toString(),
+        reason: reason,
+      );
+      widget.onSaved('Removed stored KYC document cleanly.');
+      await _loadDetail();
+    } catch (e) {
+      if (mounted) setState(() => _error = AppErrorDetails.from(e).message);
     }
   }
 
@@ -1093,6 +1261,52 @@ class _MemberManagerDialogState extends State<_MemberManagerDialog> {
                   subtitle: Text('Principal ${CurrencyFormatter.formatNaira((l['loan_amount'] as num?) ?? 0)} · Active Credit ${CurrencyFormatter.formatNaira((l['active_credit'] as num?) ?? 0)} · ${l['date']}', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
                   trailing: IcareStatusBadge.fromStatus(l['status']?.toString() ?? ''),
                 )),
+              if (_normalizedGuarantors.isNotEmpty) ...[
+                const Divider(height: 24),
+                Text('Linked Guarantors', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: tokens.textSecondary)),
+                const SizedBox(height: 6),
+                ..._normalizedGuarantors.map((g) => ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text('${g['name']} (${g['relationship']?.toString().isNotEmpty == true ? g['relationship'] : 'Guarantor'})', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tokens.textPrimary)),
+                      subtitle: Text('Phone: ${g['phone'] ?? '-'} · ID: ${g['id_number'] ?? '-'}', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
+                      trailing: TextButton(
+                        onPressed: () => _openEditGuarantorDialog(g),
+                        child: const Text('Edit'),
+                      ),
+                    )),
+              ],
+              if (_documents.isNotEmpty) ...[
+                const Divider(height: 24),
+                Text('KYC & Verification Documents', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: tokens.textSecondary)),
+                const SizedBox(height: 6),
+                ..._documents.map((doc) => ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(doc['label']?.toString() ?? 'Document', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tokens.textPrimary)),
+                      subtitle: Text('${doc['bucket'] ?? 'storage'}/${doc['path'] ?? ''}', overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TextButton(
+                            onPressed: (doc['signed_url']?.toString().isNotEmpty == true)
+                                ? () async {
+                                    await Clipboard.setData(ClipboardData(text: doc['signed_url'].toString()));
+                                    widget.onSaved('Copied signed URL for ${doc['label']}.');
+                                  }
+                                : null,
+                            child: const Text('Copy URL'),
+                          ),
+                          if (widget.isSuperAdmin && doc['bucket'] != null && doc['path'] != null)
+                            IconButton(
+                              tooltip: 'Remove Stored Document',
+                              icon: Icon(Icons.delete_outline, size: 17, color: tokens.dangerDot),
+                              onPressed: () => _deleteStorageDoc(doc),
+                            ),
+                        ],
+                      ),
+                    )),
+              ],
             ],
           ),
         ),

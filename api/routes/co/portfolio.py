@@ -140,8 +140,9 @@ def get_portfolio_overview(
         elif scope.scope_level == "REGION":
             available_branches = ["All"] + sorted([b for b in scope.assigned_branch_names if b])
         else:
-            res_b = uow.client.table("branches").select("name").execute()
-            b_names = sorted(list(set(b["name"] for b in (res_b.data or []) if b.get("name"))))
+            from config.roles import is_operational_branch_row
+            res_b = uow.client.table("branches").select("name, code, is_operational").execute()
+            b_names = sorted(list(set(b["name"] for b in (res_b.data or []) if b.get("name") and is_operational_branch_row(b))))
             available_branches += b_names
     except Exception:
         pass
@@ -213,10 +214,11 @@ def get_portfolio_overview(
 
     if scope.scope_level != "OFFICER":
         try:
-            res_tb = uow.client.table("branches").select("branch_id, name, code").eq("is_active", True).order("name").execute()
+            from config.roles import is_operational_branch_row
+            res_tb = uow.client.table("branches").select("branch_id, name, code, is_operational").eq("is_active", True).order("name").execute()
             for b in (res_tb.data or []):
                 b_uid = str(b.get("branch_id") or "")
-                if not (b.get("name") and b.get("name") != "Head Office"):
+                if not (b.get("name") and is_operational_branch_row(b)):
                     continue
                 if scope.scope_level == "BRANCH" and scope.branch_id and b_uid != str(scope.branch_id):
                     continue
@@ -937,9 +939,10 @@ def get_transfer_options(
     is_branch_scoped = user_role in ["bm", "branch manager", "co", "credit officer"] and effective_branch_id
 
     try:
-        res_tb = uow.client.table("branches").select("branch_id, name, code").eq("is_active", True).order("name").execute()
+        from config.roles import is_operational_branch_row
+        res_tb = uow.client.table("branches").select("branch_id, name, code, is_operational").eq("is_active", True).order("name").execute()
         for b in (res_tb.data or []):
-            if b.get("name") and b.get("name") != "Head Office":
+            if b.get("name") and is_operational_branch_row(b):
                 transfer_branches.append({
                     "branch_id": str(b.get("branch_id")),
                     "name": str(b.get("name")),

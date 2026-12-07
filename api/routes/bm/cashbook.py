@@ -70,15 +70,19 @@ def get_daily_master_cashbook(
     date_str: Optional[str] = Query(None, alias="date", description="Target ISO date (YYYY-MM-DD)"),
     branch: Optional[str] = Query(None, description="Branch name override for regional/admin roles"),
     force_rebuild: bool = Query(False, description="Force recomputation of projections"),
-    current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive"])),
+    current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive", "Auditor", "Internal Auditor", "Account Manager", "Accountant"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
     Returns live Master Cashbook daily projection backed by Account 1000,
     along with Branch Reconciliation Tally and Pending Reversals.
     """
+    from config.roles import is_non_branch_label
+
     # 1. Resolve Target Branch & Guard
-    target_branch = branch if (branch and current_user.role in ["AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive"]) else current_user.branch
+    target_branch = branch if (branch and current_user.role in ["AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive", "Auditor", "Internal Auditor", "Account Manager", "Accountant"]) else current_user.branch
+    if is_non_branch_label(target_branch):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Please select an operational branch to view the Master Cashbook.")
     branch_id = uow.cashbook._resolve_branch_id(target_branch)
     check_branch_access(current_user, branch_id, "view master cashbook")
 
@@ -575,7 +579,7 @@ def get_daily_master_cashbook(
         can_close_day=bool(
             is_open
             and cb_status.lower() not in {"closed", "verified"}
-            and current_user.role in {"BM", "Branch Manager", "Admin", "Super Admin", "Accountant"}
+            and current_user.role in {"BM", "Branch Manager", "Admin", "Super Admin"}
         ),
         inflows=inflows,
         outflows=outflows,
@@ -601,11 +605,15 @@ def _resolve_bm_treasury_target(
     date_str: str,
     action_label: str,
 ) -> tuple[str, str, date, str]:
+    from config.roles import is_non_branch_label
+
     target_branch = (
         branch
-        if (branch and current_user.role in ["AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive"])
+        if (branch and current_user.role in ["AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive", "Account Manager", "Accountant"])
         else current_user.branch
     )
+    if is_non_branch_label(target_branch):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Please select an operational branch to {action_label}.")
     branch_id = uow.cashbook._resolve_branch_id(target_branch)
     check_branch_access(current_user, branch_id, action_label)
     try:
@@ -839,13 +847,17 @@ def get_co_aggregation(
     officer: Optional[str] = Query(None, description="Target Credit Officer username"),
     branch: Optional[str] = Query(None, description="Branch name override for regional/admin roles"),
     force_rebuild: bool = Query(False, description="Force recomputation of officer projection"),
-    current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive"])),
+    current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive", "Auditor", "Internal Auditor", "Account Manager", "Accountant"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
     Returns individual Credit Officer Daily Cashbook Ledger for BM/AM verification (app.py L11694-11870).
     """
-    target_branch = branch if (branch and current_user.role in ["AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive"]) else current_user.branch
+    from config.roles import is_non_branch_label
+
+    target_branch = branch if (branch and current_user.role in ["AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive", "Auditor", "Internal Auditor", "Account Manager", "Accountant"]) else current_user.branch
+    if is_non_branch_label(target_branch):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Please select an operational branch to view officer cashbook aggregation.")
     branch_id = uow.cashbook._resolve_branch_id(target_branch)
     check_branch_access(current_user, branch_id, "view co aggregation")
 
@@ -1158,7 +1170,9 @@ def _build_monthly_ledger_dataframe(uow: SupabaseUnitOfWork, selected_branch: st
         "total_outflows", "closing_balance"
     ]
 
-    if not selected_branch or selected_branch == "Head Office":
+    from config.roles import is_non_branch_label
+
+    if is_non_branch_label(selected_branch):
         return pd.DataFrame(columns=display_cols)
 
     _, last_day = monthrange(year, month)
@@ -1191,6 +1205,8 @@ def _build_monthly_ledger_dataframe(uow: SupabaseUnitOfWork, selected_branch: st
 
 
 def _resolve_available_branches(current_user: CurrentUser, uow: SupabaseUnitOfWork) -> List[str]:
+    from config.roles import is_non_branch_label, is_operational_branch_row
+
     scope = RBACScopeService.resolve_scope(current_user.to_dict() if hasattr(current_user, 'to_dict') else {
         "id": current_user.id, "username": current_user.username, "role": current_user.role,
         "branch": current_user.branch, "branch_id": current_user.branch_id, "assigned_branches": getattr(current_user, "assigned_branches", [])
@@ -1198,18 +1214,21 @@ def _resolve_available_branches(current_user: CurrentUser, uow: SupabaseUnitOfWo
 
     all_operational_branches: List[str] = []
     try:
-        res_br = uow.client.table("branches").select("branch_id, name").eq("is_active", True).execute()
+        res_br = uow.client.table("branches").select("branch_id, name, code, is_operational").eq("is_active", True).execute()
         if res_br.data:
-            all_operational_branches = sorted(list(set(b["name"] for b in res_br.data if b.get("name") and b.get("name") != "Head Office")))
+            all_operational_branches = sorted(list(set(
+                b["name"] for b in res_br.data
+                if b.get("name") and is_operational_branch_row(b)
+            )))
     except Exception:
         all_operational_branches = []
 
-    if scope.scope_level == "INSTITUTION" or current_user.role in ["Admin", "Super Admin", "Director"]:
+    if scope.scope_level == "INSTITUTION" or current_user.role in ["Admin", "Super Admin", "Director", "Auditor", "Internal Auditor", "Account Manager", "Accountant"]:
         return all_operational_branches
     elif scope.scope_level == "REGION" or current_user.role in ["Area Manager", "AM"]:
         return [b for b in (scope.assigned_branch_names or []) if b in all_operational_branches]
     else:
-        return [current_user.branch] if (current_user.branch and current_user.branch != "Head Office") else []
+        return [current_user.branch] if not is_non_branch_label(current_user.branch) else []
 
 
 @router.get("/monthly", response_model=MonthlyLedgerResponse)
@@ -1217,7 +1236,7 @@ def get_monthly_ledger(
     month: int = Query(..., ge=1, le=12, description="Month 1-12"),
     year: int = Query(..., ge=2024, le=2030, description="Year 2024-2030"),
     branch: Optional[str] = Query(None, description="Branch filter"),
-    current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive"])),
+    current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive", "Auditor", "Internal Auditor", "Account Manager", "Accountant"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
@@ -1318,7 +1337,7 @@ def export_monthly_ledger_excel(
     month: int = Query(..., ge=1, le=12, description="Month 1-12"),
     year: int = Query(..., ge=2024, le=2030, description="Year 2024-2030"),
     branch: Optional[str] = Query(None, description="Branch filter"),
-    current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive"])),
+    current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive", "Auditor", "Internal Auditor", "Account Manager", "Accountant"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """

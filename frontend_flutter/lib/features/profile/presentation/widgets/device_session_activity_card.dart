@@ -39,7 +39,7 @@ class DeviceSessionActivityCard extends StatelessWidget {
         final isCompact = constraints.maxWidth < 520;
         final twoColMetrics = constraints.maxWidth >= 280;
         final twoColActions = constraints.maxWidth >= 320;
-        final visibleActivity = recentActivity.take(3).toList();
+        final visibleActivity = recentActivity.take(10).toList();
 
         final statusTile = Container(
           padding: const EdgeInsets.all(10),

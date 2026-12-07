@@ -25,6 +25,9 @@ import 'package:frontend_flutter/features/audit/presentation/widgets/audit_integ
 import 'package:frontend_flutter/features/bm/data/datasources/user_management_api_service.dart';
 import 'package:frontend_flutter/features/bm/data/models/user_management_models.dart';
 import 'package:frontend_flutter/features/bm/presentation/user_management_screen.dart';
+import 'package:frontend_flutter/features/hr/data/hr_api_service.dart';
+import 'package:frontend_flutter/features/hr/presentation/hr_dashboard_screen.dart';
+import 'package:frontend_flutter/features/hr/presentation/hr_workforce_logs_screen.dart';
 import 'package:frontend_flutter/features/shared/presentation/co_app_scaffold.dart';
 
 class _MemStorage implements SessionStorage {
@@ -128,6 +131,10 @@ class _FakeUserManagementApi extends UserManagementApiService {
           isActive: true,
           lastLogin: '2026-11-25 07:45:00',
           createdAt: '2026-01-05',
+          extraFields: const {
+            'email': 'bola.ade@gmail.com',
+            'email_verified': true,
+          },
         ),
         UserListItemModel(
           id: 'u-am1',
@@ -249,6 +256,16 @@ class _FakeUserManagementApi extends UserManagementApiService {
   }
 
   @override
+  Future<GenericActionResponseModel> sendPasswordResetOtp({
+    required String username,
+  }) async {
+    return GenericActionResponseModel(
+      success: true,
+      message: 'Reset code sent to $username.',
+    );
+  }
+
+  @override
   Future<GenericActionResponseModel> deleteUserPermanently({
     required String userId,
   }) async {
@@ -257,6 +274,53 @@ class _FakeUserManagementApi extends UserManagementApiService {
       success: true,
       message: 'User deleted.',
     );
+  }
+}
+
+class _FakeHrApi extends HrApiService {
+  _FakeHrApi(super.client);
+
+  @override
+  Future<HrDashboardSummaryModel> getDashboard() async {
+    return const HrDashboardSummaryModel(
+      schemaReady: true,
+      totalStaff: 3,
+      activeStaff: 2,
+      inactiveStaff: 1,
+      verifiedEmailCount: 1,
+      unverifiedEmailCount: 0,
+      email2faEnabledCount: 0,
+      incompleteDossierCount: 1,
+      failedLogins24h: 0,
+      byRole: [HrCountBreakdownItem(label: 'Credit Officer', count: 1)],
+      byBranch: [HrCountBreakdownItem(label: 'Sagamu Branch', count: 2)],
+      recentTransfers: [],
+      recentLogins: [],
+    );
+  }
+
+  @override
+  Future<List<HrTransferRecordModel>> getTransfers({
+    String? userId,
+    String? branchId,
+    int limit = 100,
+  }) async {
+    return const [
+      HrTransferRecordModel(
+        id: 'tr-1',
+        userId: 'u-co1',
+        username: 'CO1',
+        fullName: 'Ada Obi',
+        fromBranchName: 'Abeokuta Branch',
+        toBranchName: 'Sagamu Branch',
+        fromRole: 'Credit Officer',
+        toRole: 'Credit Officer',
+        effectiveDate: '2026-11-20',
+        reason: 'Field coverage',
+        transferredByName: 'HR Lead',
+        createdAt: '2026-11-20T09:00:00Z',
+      ),
+    ];
   }
 }
 
@@ -405,6 +469,7 @@ List<Override> _infra(
   String activePage = 'Dashboard',
   _FakeUserManagementApi? umApi,
   _FakeAuditApi? auditApi,
+  _FakeHrApi? hrApi,
 }) {
   final conn = _StaticConn();
   final db = OfflineDatabaseService(useMemoryStore: true);
@@ -423,6 +488,9 @@ List<Override> _infra(
     activeCoPageProvider.overrideWith((_) => activePage),
     userManagementApiServiceProvider.overrideWithValue(
       umApi ?? _FakeUserManagementApi(client),
+    ),
+    hrApiServiceProvider.overrideWithValue(
+      hrApi ?? _FakeHrApi(client),
     ),
     auditApiServiceProvider.overrideWithValue(
       auditApi ?? _FakeAuditApi(client),
@@ -535,6 +603,31 @@ void main() {
       expect(find.text('Loan Origination'), findsNothing);
       expect(find.text('CO Cashbook'), findsNothing);
     });
+
+    testWidgets('HR nav shows Dashboard, User Management, Workforce Logs and hides Audit Ledger',
+        (tester) async {
+      _setViewport(tester, 1280, 900);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: _infra(_user('HR'), activePage: 'Dashboard'),
+          child: MaterialApp(
+            theme: IcareTheme.lightTheme,
+            home: const CoAppScaffold(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('User Management'), findsWidgets);
+      expect(find.text('Workforce Logs'), findsAtLeastNWidgets(1));
+      expect(find.text('Audit Ledger'), findsNothing);
+      expect(find.byType(HrDashboardScreen), findsOneWidget);
+
+      await tester.tap(find.text('Workforce Logs').first);
+      await tester.pumpAndSettle();
+      expect(find.byType(HrWorkforceLogsScreen), findsOneWidget);
+    });
   });
 
   group('UserManagementScreen Fluid UI & RBAC behavior', () {
@@ -616,6 +709,58 @@ void main() {
         find.text('No active loan products are currently configured in the catalog.'),
         findsOneWidget,
       );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('AM and BM omit Create User & status/revoke actions; HR includes governance tabs & email OTP reset',
+        (tester) async {
+      _setViewport(tester, 1280, 900);
+
+      // 1. Branch Manager sees no Create User tab
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('um-bm'),
+          overrides: _infra(_user('Branch Manager')),
+          child: MaterialApp(
+            theme: IcareTheme.lightTheme,
+            home: const Scaffold(
+              body: SingleChildScrollView(
+                padding: EdgeInsets.all(16),
+                child: UserManagementScreen(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Create User'), findsNothing);
+      expect(find.text('Branch Staff'), findsOneWidget);
+
+      // 2. HR sees AM Assignments, Transfer History, Login History & Verified Email Reset UI
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('um-hr'),
+          overrides: _infra(_user('HR')),
+          child: MaterialApp(
+            theme: IcareTheme.lightTheme,
+            home: const Scaffold(
+              body: SingleChildScrollView(
+                padding: EdgeInsets.all(16),
+                child: UserManagementScreen(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('AM Assignments'), findsOneWidget);
+      expect(find.text('Transfer History'), findsOneWidget);
+      expect(find.text('Login History'), findsOneWidget);
+
+      await tester.tap(find.text('Password Reset'));
+      await tester.pumpAndSettle();
+      // First scoped user or selectable verified BM_Sagamu supports OTP reset
+      expect(find.text('Administrative Password Reset'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

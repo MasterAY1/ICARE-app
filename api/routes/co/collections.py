@@ -751,7 +751,8 @@ def submit_single_client(
 
     target_branch_name = current_user.branch
     target_officer_username = current_user.username
-    if target_branch_id and (not target_branch_name or target_branch_name in ["Head Office", "All Branches", None]):
+    from config.roles import is_non_branch_label
+    if target_branch_id and is_non_branch_label(target_branch_name):
         try:
             res_bn = uow.client.table("branches").select("name").eq("branch_id", target_branch_id).execute()
             if res_bn.data:
@@ -983,7 +984,8 @@ def submit_batch_collections(
                     check_branch_access(current_user, b_id, "submit collections for this client")
 
             first_b_id = next((v for v in cid_branch_map.values() if v), None)
-            if first_b_id and (not target_branch_id or current_user.branch in ["Head Office", "All Branches", None]):
+            from config.roles import is_non_branch_label
+            if first_b_id and (not target_branch_id or is_non_branch_label(current_user.branch)):
                 target_branch_id = first_b_id
                 try:
                     res_bn = uow.client.table("branches").select("name").eq("branch_id", first_b_id).execute()
@@ -1058,6 +1060,12 @@ def submit_batch_collections(
             bon = float(item.bonus or 0)
             exp_amt = float(item.expected_amount or 0)
             is_marked_not_paid = bool(item.mark_not_paid)
+
+            if asset_cr > 0 or cc > 0:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Asset Loans and Cash & Carry sales must be recorded through Loan Origination using live branch stock selection.",
+                )
 
             if sav == 0 and sav_wd == 0 and rep == 0 and app == 0 and pb == 0 and misc == 0 and asset_cr == 0 and cc == 0 and cfd == 0 and bon == 0:
                 if not is_marked_not_paid:

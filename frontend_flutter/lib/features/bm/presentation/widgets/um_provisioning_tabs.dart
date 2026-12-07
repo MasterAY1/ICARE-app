@@ -4,6 +4,7 @@ import '../../../../core/auth/auth_controller.dart';
 import '../../../../core/auth/auth_state.dart';
 import '../../../../core/auth/role_utils.dart';
 import '../../../../core/errors/app_error_formatter.dart';
+import 'package:frontend_flutter/core/theme/icare_motion.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_section_header.dart';
@@ -14,6 +15,7 @@ import 'um_shared_widgets.dart';
 
 class UmCreateUserTab extends ConsumerStatefulWidget {
   final bool isAdmin;
+  final bool isHr;
   final bool isBm;
   final bool isAm;
   final String callerBranchName;
@@ -22,6 +24,7 @@ class UmCreateUserTab extends ConsumerStatefulWidget {
   const UmCreateUserTab({
     super.key,
     required this.isAdmin,
+    this.isHr = false,
     required this.isBm,
     required this.isAm,
     required this.callerBranchName,
@@ -36,17 +39,28 @@ class _UmCreateUserTabState extends ConsumerState<UmCreateUserTab> {
   final _formKey = GlobalKey<FormState>();
   final _usernameCtrl = TextEditingController();
   final _fullNameCtrl = TextEditingController();
+  final _emailCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
 
   String _role = 'Credit Officer';
   String _branch = '';
+  String? _headOfficeUnitId;
   bool _obscurePassword = true;
   bool _submitting = false;
+
+  String? _defaultHoUnitIdForRole(String role, List<dynamic> units) {
+    final targetCode = IcareRoleUtils.defaultHeadOfficeUnitCode(role);
+    for (final u in units) {
+      if (u.code == targetCode) return u.unitId as String;
+    }
+    return units.isNotEmpty ? units.first.unitId as String : null;
+  }
 
   @override
   void dispose() {
     _usernameCtrl.dispose();
     _fullNameCtrl.dispose();
+    _emailCtrl.dispose();
     _passwordCtrl.dispose();
     super.dispose();
   }
@@ -64,20 +78,36 @@ class _UmCreateUserTabState extends ConsumerState<UmCreateUserTab> {
         onRetry: () => ref.invalidate(userDirectoryProvider),
       ),
       data: (data) {
+        final authState = ref.watch(authControllerProvider);
+        final callerRole = authState is AuthStateAuthenticated ? authState.user.role : '';
+        final callerIsSuper = IcareRoleUtils.isSuperAdmin(callerRole);
+
         final List<String> roleOptions;
         if (widget.isBm) {
           roleOptions = const ['Credit Officer'];
         } else if (widget.isAm) {
           roleOptions = const ['Credit Officer', 'Branch Manager'];
-        } else {
+        } else if (widget.isHr) {
           roleOptions = const [
             'Credit Officer',
             'Branch Manager',
             'Area Manager',
             'Account Manager',
             'Procurement Officer',
+            'HR',
+          ];
+        } else {
+          roleOptions = [
+            'Credit Officer',
+            'Branch Manager',
+            'Area Manager',
+            'Account Manager',
+            'Procurement Officer',
+            'HR',
+            'Auditor',
+            'Director',
             'Admin',
-            'Super Admin',
+            if (callerIsSuper) 'Super Admin',
           ];
         }
 
@@ -85,11 +115,15 @@ class _UmCreateUserTabState extends ConsumerState<UmCreateUserTab> {
           _role = roleOptions.first;
         }
 
+        final requiresBranch = IcareRoleUtils.requiresOperationalBranch(_role);
         final dynamicBranches = <String>{
           ...data.availableBranches
               .map((b) => b.name.trim())
-              .where((b) => b.isNotEmpty),
-          if (widget.callerBranchName.trim().isNotEmpty && !widget.isAdmin)
+              .where((b) => b.isNotEmpty && b.toLowerCase() != 'head office'),
+          if (widget.callerBranchName.trim().isNotEmpty &&
+              !widget.isAdmin &&
+              !widget.isHr &&
+              widget.callerBranchName.trim().toLowerCase() != 'head office')
             widget.callerBranchName.trim(),
         }.toList()
           ..sort();
@@ -109,11 +143,21 @@ class _UmCreateUserTabState extends ConsumerState<UmCreateUserTab> {
           _branch = branchOptions.first;
         }
 
+        final hoUnits = data.availableHeadOfficeUnits;
+        if (!requiresBranch) {
+          final validUnit = hoUnits.any((u) => u.unitId == _headOfficeUnitId);
+          if (!validUnit) {
+            _headOfficeUnitId = _defaultHoUnitIdForRole(_role, hoUnits);
+          }
+        }
+
         final infoMsg = widget.isBm
             ? 'Register a new Credit Officer for ${widget.callerBranchName.isNotEmpty ? widget.callerBranchName : 'your branch'}.'
             : (widget.isAm
                 ? 'Provision a Branch Manager or Credit Officer inside your supervised branches.'
-                : 'Head Office administrators can provision accounts across all institutional roles.');
+                : 'Select the account role to assign either an operational branch or a Head Office controlling unit.');
+
+        final canSubmit = !_submitting && (!requiresBranch || branchOptions.isNotEmpty);
 
         return IcareCard(
           padding: const EdgeInsets.all(20),
@@ -165,30 +209,77 @@ class _UmCreateUserTabState extends ConsumerState<UmCreateUserTab> {
                       .toList(),
                   onChanged: widget.isBm
                       ? null
-                      : (val) => setState(() => _role = val ?? roleOptions.first),
+                      : (val) => setState(() {
+                            _role = val ?? roleOptions.first;
+                            if (!IcareRoleUtils.requiresOperationalBranch(_role)) {
+                              _headOfficeUnitId = _defaultHoUnitIdForRole(_role, hoUnits);
+                            }
+                          }),
                 ),
                 const SizedBox(height: 14),
-                if (branchOptions.isEmpty)
-                  buildUmInfoCard(
+                if (requiresBranch) ...[
+                  if (branchOptions.isEmpty)
+                    buildUmInfoCard(
+                      context,
+                      'No active operational branches returned for your scope. Confirm branch assignment before creating users.',
+                    )
+                  else
+                    DropdownButtonFormField<String>(
+                      value: _branch,
+                      isExpanded: true,
+                      dropdownColor: tokens.surfaceElevated,
+                      decoration:
+                          umInputDecoration(context, label: 'Assigned Operational Branch'),
+                      items: branchOptions
+                          .map((b) => DropdownMenuItem(value: b, child: Text(b)))
+                          .toList(),
+                      onChanged: widget.isBm
+                          ? null
+                          : (val) => setState(
+                                () => _branch = val ?? branchOptions.first,
+                              ),
+                    ),
+                ] else ...[
+                  if (hoUnits.isNotEmpty)
+                    DropdownButtonFormField<String>(
+                      value: hoUnits.any((u) => u.unitId == _headOfficeUnitId)
+                          ? _headOfficeUnitId
+                          : hoUnits.first.unitId,
+                      isExpanded: true,
+                      dropdownColor: tokens.surfaceElevated,
+                      decoration:
+                          umInputDecoration(context, label: 'Head Office Controlling Unit'),
+                      items: hoUnits
+                          .map((u) => DropdownMenuItem(
+                                value: u.unitId,
+                                child: Text('${u.name} (${u.code})'),
+                              ))
+                          .toList(),
+                      onChanged: (val) => setState(() => _headOfficeUnitId = val),
+                    )
+                  else
+                    buildUmInfoCard(
+                      context,
+                      'Assigned to Head Office (${IcareRoleUtils.defaultHeadOfficeUnitCode(_role)}).',
+                    ),
+                  if (IcareRoleUtils.isAreaRole(_role)) ...[
+                    const SizedBox(height: 8),
+                    buildUmInfoCard(
+                      context,
+                      'Area Managers operate from Regional Supervision at Head Office. Assign supervised operational branches in the AM Assignments tab after creating the account.',
+                    ),
+                  ],
+                ],
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: _emailCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: umInputDecoration(
                     context,
-                    'No active branches returned for your scope. Confirm branch assignment before creating users.',
-                  )
-                else
-                  DropdownButtonFormField<String>(
-                    value: _branch,
-                    isExpanded: true,
-                    dropdownColor: tokens.surfaceElevated,
-                    decoration:
-                        umInputDecoration(context, label: 'Assigned Branch'),
-                    items: branchOptions
-                        .map((b) => DropdownMenuItem(value: b, child: Text(b)))
-                        .toList(),
-                    onChanged: widget.isBm
-                        ? null
-                        : (val) => setState(
-                              () => _branch = val ?? branchOptions.first,
-                            ),
+                    label: 'Work Email (Optional)',
+                    hint: 'staff.name@gmail.com',
                   ),
+                ),
                 const SizedBox(height: 14),
                 TextFormField(
                   controller: _passwordCtrl,
@@ -196,7 +287,7 @@ class _UmCreateUserTabState extends ConsumerState<UmCreateUserTab> {
                   decoration: umInputDecoration(
                     context,
                     label: 'Initial Temporary Password',
-                    hint: 'Minimum 4 characters',
+                    hint: 'Minimum 8 characters',
                     suffixIcon: IconButton(
                       icon: Icon(
                         _obscurePassword
@@ -208,17 +299,15 @@ class _UmCreateUserTabState extends ConsumerState<UmCreateUserTab> {
                           setState(() => _obscurePassword = !_obscurePassword),
                     ),
                   ),
-                  validator: (val) => (val == null || val.length < 4)
-                      ? 'Password must be at least 4 characters'
+                  validator: (val) => (val == null || val.trim().length < 8)
+                      ? 'Password must be at least 8 characters'
                       : null,
                 ),
                 const SizedBox(height: 20),
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton.icon(
-                    onPressed: (_submitting || branchOptions.isEmpty)
-                        ? null
-                        : _submit,
+                    onPressed: canSubmit ? _submit : null,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: tokens.brandPrimaryDark,
                       foregroundColor: Colors.white,
@@ -252,16 +341,20 @@ class _UmCreateUserTabState extends ConsumerState<UmCreateUserTab> {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _submitting = true);
     try {
+      final requiresBranch = IcareRoleUtils.requiresOperationalBranch(_role);
       final res =
           await ref.read(userManagementApiServiceProvider).createUser(
                 username: _usernameCtrl.text.trim(),
                 fullName: _fullNameCtrl.text.trim(),
                 password: _passwordCtrl.text,
                 role: _role,
-                branchName: _branch.isNotEmpty ? _branch : null,
+                branchName: requiresBranch && _branch.isNotEmpty ? _branch : null,
+                headOfficeUnitId: !requiresBranch ? _headOfficeUnitId : null,
+                email: _emailCtrl.text.trim(),
               );
       _usernameCtrl.clear();
       _fullNameCtrl.clear();
+      _emailCtrl.clear();
       _passwordCtrl.clear();
       invalidateAllUserManagementProviders(ref);
       widget.onFlash(res.message, isError: false);
@@ -277,12 +370,14 @@ class _UmCreateUserTabState extends ConsumerState<UmCreateUserTab> {
 }
 
 class UmPasswordResetTab extends ConsumerStatefulWidget {
+  final bool isHr;
   final bool isBm;
   final bool isAm;
   final UmFlashCallback onFlash;
 
   const UmPasswordResetTab({
     super.key,
+    this.isHr = false,
     required this.isBm,
     required this.isAm,
     required this.onFlash,
@@ -297,6 +392,7 @@ class _UmPasswordResetTabState extends ConsumerState<UmPasswordResetTab> {
   String? _selectedUsername;
   bool _obscure = true;
   bool _submitting = false;
+  bool _superAdminOverride = false;
 
   @override
   void dispose() {
@@ -311,6 +407,9 @@ class _UmPasswordResetTabState extends ConsumerState<UmPasswordResetTab> {
     final authState = ref.watch(authControllerProvider);
     final currentUid =
         authState is AuthStateAuthenticated ? authState.user.id : null;
+    final callerRole =
+        authState is AuthStateAuthenticated ? authState.user.role : '';
+    final callerIsSuper = IcareRoleUtils.isSuperAdmin(callerRole);
 
     return asyncUsers.when(
       loading: () => const IcareFormSkeleton(fieldCount: 3),
@@ -325,7 +424,20 @@ class _UmPasswordResetTabState extends ConsumerState<UmPasswordResetTab> {
           isBm: widget.isBm,
           isAm: widget.isAm,
           currentUserId: currentUid,
-        );
+        ).where((u) {
+          final isTargetSuper = IcareRoleUtils.isSuperAdmin(u.role);
+          if (isTargetSuper && !callerIsSuper) return false;
+          if (widget.isHr) {
+            final rk = IcareRoleUtils.normalizeKey(u.role);
+            if (isTargetSuper ||
+                rk == 'admin' ||
+                rk == 'director' ||
+                rk == 'auditor') {
+              return false;
+            }
+          }
+          return true;
+        }).toList();
 
         if (scoped.isEmpty) {
           return buildUmInfoCard(
@@ -338,6 +450,13 @@ class _UmPasswordResetTabState extends ConsumerState<UmPasswordResetTab> {
             !scoped.any((u) => u.username == _selectedUsername)) {
           _selectedUsername = scoped.first.username;
         }
+        final target = scoped.firstWhere((u) => u.username == _selectedUsername);
+        final targetIsCo = IcareRoleUtils.isCo(target.role);
+        final extra = target.extraFields ?? const <String, dynamic>{};
+        final targetEmail = (extra['email']?.toString() ?? '').trim();
+        final hasVerifiedEmail =
+            targetEmail.isNotEmpty && extra['email_verified'] == true;
+        final useOtpWorkflow = !targetIsCo && hasVerifiedEmail;
 
         return IcareCard(
           padding: const EdgeInsets.all(20),
@@ -346,14 +465,16 @@ class _UmPasswordResetTabState extends ConsumerState<UmPasswordResetTab> {
             children: [
               const IcareSectionHeader(
                 title: 'Administrative Password Reset',
-                subtitle: 'Issue a new temporary password for a scoped staff account.',
+                subtitle:
+                    'Send a verified email recovery code or issue temporary supervisor credentials for Credit Officers.',
               ),
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
                 value: _selectedUsername,
                 isExpanded: true,
                 dropdownColor: tokens.surfaceElevated,
-                decoration: umInputDecoration(context, label: 'Select Staff Account'),
+                decoration:
+                    umInputDecoration(context, label: 'Select Staff Account'),
                 items: scoped
                     .map(
                       (u) => DropdownMenuItem(
@@ -365,44 +486,127 @@ class _UmPasswordResetTabState extends ConsumerState<UmPasswordResetTab> {
                       ),
                     )
                     .toList(),
-                onChanged: (val) => setState(() => _selectedUsername = val),
+                onChanged: (val) => setState(() {
+                  _selectedUsername = val;
+                  _superAdminOverride = false;
+                }),
               ),
               const SizedBox(height: 14),
-              TextFormField(
-                controller: _pwCtrl,
-                obscureText: _obscure,
-                decoration: umInputDecoration(
-                  context,
-                  label: 'New Temporary Password',
-                  hint: 'Minimum 4 characters',
-                  suffixIcon: IconButton(
-                    icon: Icon(
-                      _obscure
-                          ? Icons.visibility_outlined
-                          : Icons.visibility_off_outlined,
-                      size: 18,
+              if (useOtpWorkflow) ...[
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: tokens.successBg,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: tokens.successBorder),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Verified Email Reset Enabled',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: tokens.successText,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'A 6-digit password reset code will be delivered to $targetEmail. Blind temporary password resets are blocked for verified staff accounts.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: tokens.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed:
+                        _submitting ? null : () => _submitOtpReset(target),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: tokens.brandPrimaryDark,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
                     ),
-                    onPressed: () => setState(() => _obscure = !_obscure),
+                    icon: const Icon(Icons.mark_email_read_outlined, size: 18),
+                    label: Text(
+                      _submitting
+                          ? 'Sending Code...'
+                          : 'Send Reset Code to Verified Email',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton.icon(
-                  onPressed: _submitting ? null : _submit,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: tokens.brandPrimaryDark,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
+                if (callerIsSuper) ...[
+                  const SizedBox(height: 14),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    value: _superAdminOverride,
+                    onChanged: (v) => setState(() => _superAdminOverride = v),
+                    title: const Text(
+                      'Emergency Temporary Password Override',
+                      style:
+                          TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: const Text(
+                      'Use only when staff cannot access their verified inbox.',
+                      style: TextStyle(fontSize: 11.5),
+                    ),
                   ),
-                  icon: const Icon(Icons.lock_reset, size: 18),
-                  label: Text(
-                    _submitting ? 'Resetting...' : 'Reset Account Password',
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+                ],
+              ],
+              if (!useOtpWorkflow || (callerIsSuper && _superAdminOverride)) ...[
+                if (!targetIsCo && !hasVerifiedEmail) ...[
+                  buildUmInfoCard(
+                    context,
+                    'This staff account has no confirmed email yet. Issuing a temporary password requires them to rotate it at next sign-in.',
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                TextFormField(
+                  controller: _pwCtrl,
+                  obscureText: _obscure,
+                  decoration: umInputDecoration(
+                    context,
+                    label: 'New Temporary Password',
+                    hint: 'Minimum 8 characters',
+                    suffixIcon: IconButton(
+                      icon: Icon(
+                        _obscure
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                        size: 18,
+                      ),
+                      onPressed: () => setState(() => _obscure = !_obscure),
+                    ),
                   ),
                 ),
-              ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: _submitting ? null : () => _submit(target),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: tokens.brandPrimaryDark,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    icon: const Icon(Icons.lock_reset, size: 18),
+                    label: Text(
+                      _submitting
+                          ? 'Resetting...'
+                          : 'Set Temporary Password',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         );
@@ -410,16 +614,75 @@ class _UmPasswordResetTabState extends ConsumerState<UmPasswordResetTab> {
     );
   }
 
-  Future<void> _submit() async {
+  Future<void> _submitOtpReset(dynamic target) async {
+    final uname = target.username.toString();
+    final confirm = await showIcareDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Send Password Reset Code'),
+        content: Text(
+          'Send a 6-digit password reset OTP to the verified email on record for @$uname?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Send Reset Code'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    setState(() => _submitting = true);
+    try {
+      final res = await ref
+          .read(userManagementApiServiceProvider)
+          .sendPasswordResetOtp(username: uname);
+      widget.onFlash(res.message, isError: false);
+    } catch (e) {
+      widget.onFlash(
+        'Failed to send reset code: ${AppErrorDetails.from(e).message}',
+        isError: true,
+      );
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _submit(dynamic target) async {
     final uname = _selectedUsername;
     final pw = _pwCtrl.text;
-    if (uname == null || pw.length < 4) {
+    if (uname == null || pw.trim().length < 8) {
       widget.onFlash(
-        'Select a user and provide a password of at least 4 characters.',
+        'Select a user and provide a password of at least 8 characters.',
         isError: true,
       );
       return;
     }
+    final confirm = await showIcareDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Confirm Temporary Password'),
+        content: Text(
+          'Set a temporary password for @$uname? Active sessions will be signed out immediately.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Confirm Reset'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+
     setState(() => _submitting = true);
     try {
       final res = await ref

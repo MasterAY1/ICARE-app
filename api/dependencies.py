@@ -16,6 +16,7 @@ from services.rbac_scope_service import RBACScopeService, RBACScope, UnknownRole
 from services.audit_log_service import set_audit_actor
 from models.user import CurrentUser
 from auth.authorization import PERMISSIONS
+from config.roles import get_role_org_scope, is_non_branch_label
 
 
 def get_uow() -> Generator[SupabaseUnitOfWork, None, None]:
@@ -114,20 +115,48 @@ def get_current_user(
     if not isinstance(prefs, dict):
         prefs = {}
 
+    current_org_scope = str(getattr(user_record, "org_scope", "") or "").strip().upper()
+    if current_org_scope not in ("HEAD_OFFICE", "AREA", "BRANCH"):
+        current_org_scope = get_role_org_scope(role)
+    ho_unit_id = getattr(user_record, "head_office_unit_id", None)
+    ho_unit_name = str(getattr(user_record, "head_office_unit_name", "") or "")
+    ho_unit_code = str(getattr(user_record, "head_office_unit_code", "") or "")
+
+    raw_bname = str(getattr(user_record, "branch_name", "") or "").strip()
+    if is_non_branch_label(raw_bname):
+        raw_bname = ""
+    raw_bid = str(getattr(user_record, "branch_id", "") or "").strip()
+    if raw_bid.lower() in ("none", "null"):
+        raw_bid = ""
+
+    display_branch = raw_bname if raw_bname else ("Head Office" if current_org_scope in ("HEAD_OFFICE", "AREA") else "")
+
     current_user = CurrentUser(
         id=user_record.id,
         username=user_record.username,
         role=role,
-        branch=user_record.branch_name or 'Unknown',
-        branch_id=user_record.branch_id or '',
+        branch=display_branch,
+        branch_id=raw_bid,
+        org_scope=current_org_scope,
+        head_office_unit_id=ho_unit_id,
+        head_office_unit_name=ho_unit_name,
+        head_office_unit_code=ho_unit_code,
         full_name=user_record.full_name or '',
         permissions=user_permissions,
         allowed_products=allowed_prods,
         phone=str(extra_fields.get("phone") or ""),
-        email=str(extra_fields.get("email") or ""),
+        email=str(getattr(user_record, "email", None) or extra_fields.get("email") or ""),
+        email_verified=bool(getattr(user_record, "email_verified_at", None) or extra_fields.get("email_verified", False)),
+        email_verified_at=(
+            user_record.email_verified_at.isoformat()
+            if getattr(user_record, "email_verified_at", None) and hasattr(user_record.email_verified_at, "isoformat")
+            else (str(extra_fields.get("email_verified_at")) if extra_fields.get("email_verified_at") else None)
+        ),
         avatar_url=str(extra_fields.get("avatar_url") or ""),
         bio=str(extra_fields.get("bio") or ""),
         mfa_enabled=bool(extra_fields.get("mfa_enabled", False)),
+        mfa_method=str(extra_fields.get("mfa_method") or ("totp" if extra_fields.get("mfa_secret") else ("email_otp" if extra_fields.get("mfa_enabled") else ""))),
+        password_changed_at=str(extra_fields.get("password_changed_at")) if extra_fields.get("password_changed_at") else None,
         is_misc_savings_manager=bool(extra_fields.get("is_misc_savings_manager", False)),
         preferences=prefs,
         created_at=user_record.created_at.isoformat() if getattr(user_record, "created_at", None) else None,
@@ -139,13 +168,18 @@ def get_current_user(
             assignments = uow.users.load_am_assignments(user_record.id)
             current_user.assigned_branch_ids = [a["branch_id"] for a in assignments if a.get("branch_id")]
             current_user.assigned_branches = [a["name"] for a in assignments if a.get("name")]
-            if user_record.branch_id and user_record.branch_id not in current_user.assigned_branch_ids:
-                current_user.assigned_branch_ids.append(user_record.branch_id)
-            if user_record.branch_name and user_record.branch_name not in current_user.assigned_branches:
-                current_user.assigned_branches.append(user_record.branch_name)
+            if current_org_scope == "BRANCH":
+                if raw_bid and raw_bid not in current_user.assigned_branch_ids:
+                    current_user.assigned_branch_ids.append(raw_bid)
+                if raw_bname and raw_bname not in current_user.assigned_branches:
+                    current_user.assigned_branches.append(raw_bname)
         except Exception:
-            current_user.assigned_branch_ids = [user_record.branch_id] if user_record.branch_id else []
-            current_user.assigned_branches = [user_record.branch_name] if user_record.branch_name else []
+            if current_org_scope == "BRANCH" and raw_bid:
+                current_user.assigned_branch_ids = [raw_bid]
+                current_user.assigned_branches = [raw_bname] if raw_bname else []
+            else:
+                current_user.assigned_branch_ids = []
+                current_user.assigned_branches = []
 
     # Cache resolved user profile
     if user_id:
@@ -182,6 +216,7 @@ def get_current_scope(current_user: CurrentUser = Depends(get_current_user)) -> 
         "role": current_user.role,
         "branch": current_user.branch,
         "branch_id": current_user.branch_id,
+        "org_scope": getattr(current_user, "org_scope", "BRANCH"),
         "assigned_branches": getattr(current_user, "assigned_branches", []),
         "assigned_branch_ids": getattr(current_user, "assigned_branch_ids", [])
     }
@@ -265,7 +300,8 @@ def check_branch_access(current_user: CurrentUser, target_branch_id: Optional[st
     """
     Enforces strict multi-branch authorization:
     - Admin / Super Admin / Director: allowed across all branches
-    - Branch Manager / Account Manager / Credit Officer: target_branch_id must match current_user.branch_id
+    - Account Manager: Head Office Finance & Accounts (domain-scoped across branches without Admin elevation)
+    - Branch Manager / Credit Officer: target_branch_id must match current_user.branch_id
     - Area Manager: target_branch_id must be in current_user.assigned_branch_ids
     - Unrecognized role fails closed with 403 Forbidden
     - Missing target_branch_id fails closed with 400 Bad Request
@@ -280,6 +316,24 @@ def check_branch_access(current_user: CurrentUser, target_branch_id: Optional[st
     if norm_role in ["Admin", "Director"]:
         return
 
+    if norm_role == "Auditor":
+        act_lower = (action_desc or "").lower()
+        if any(tok in act_lower for tok in ("view", "read", "inspect", "audit", "export", "list", "download", "generate")):
+            return
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Forbidden: Auditor has read-only access and cannot {action_desc}."
+        )
+
+    if norm_role == "HR":
+        act_lower = (action_desc or "").lower()
+        if any(tok in act_lower for tok in ("user", "staff", "closure", "workforce", "hr")):
+            return
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Forbidden: HR cannot {action_desc}."
+        )
+
     if norm_role == "Procurement Officer":
         act_lower = (action_desc or "").lower()
         if "asset" in act_lower or "inventory" in act_lower:
@@ -289,13 +343,29 @@ def check_branch_access(current_user: CurrentUser, target_branch_id: Optional[st
             detail=f"Forbidden: Procurement Officer cannot {action_desc}."
         )
 
+    if norm_role == "Account Manager":
+        act_lower = (action_desc or "").lower()
+        if any(
+            tok in act_lower
+            for tok in (
+                "view", "read", "inspect", "export", "list", "download", "generate",
+                "cashbook", "treasury", "deposit", "expense", "funding", "bank",
+                "report", "statement", "reconcil",
+            )
+        ):
+            return
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Forbidden: Account Manager is scoped to Finance & Accounts and cannot {action_desc}.",
+        )
+
     if not target_branch_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Target record has no valid branch assignment; cannot {action_desc}."
         )
 
-    if norm_role in ["Branch Manager", "Account Manager", "CO"]:
+    if norm_role in ["Branch Manager", "CO"]:
         if target_branch_id != current_user.branch_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

@@ -94,30 +94,38 @@ class TestAmBmUserManagementRbac(unittest.TestCase):
 
     def test_create_user_scoping(self):
         """
-        Verify create_user authorization:
-        - BM can only create Credit Officer for their own branch.
-        - AM can create BM and CO for their assigned branches.
+        Verify create_user authorization (HR & Admin only; AM & BM strictly blocked):
+        - BM and AM cannot create staff accounts (`403` / rejected).
+        - HR can create operational and non-protected Head Office staff accounts.
         """
         bm_user = MockUser(id="bm-1", username="BM_Ogijo", role="Branch Manager", branch_id="b-ogijo", branch_name="Ogijo")
 
-        # BM attempting to create Branch Manager should fail
+        # BM attempting to create Branch Manager or CO should fail
         res1 = UserService.create_user(
-            username="NewBM", full_name="New BM", password="pass", role="Branch Manager",
+            username="NewBM", full_name="New BM", password="Password123", role="Branch Manager",
             branch_name="Ogijo", requesting_user=bm_user
         )
         self.assertFalse(res1["success"])
-        self.assertIn("only create Credit Officers", res1["message"])
+        self.assertIn("Human Resources or Administrators", res1["message"])
 
-        # BM attempting to create CO for another branch should fail
         res2 = UserService.create_user(
-            username="NewCO", full_name="New CO", password="pass", role="Credit Officer",
-            branch_name="Ikorodu", requesting_user=bm_user
+            username="NewCO", full_name="New CO", password="Password123", role="Credit Officer",
+            branch_name="Ogijo", requesting_user=bm_user
         )
         self.assertFalse(res2["success"])
-        self.assertIn("own branch", res2["message"])
+        self.assertIn("Human Resources or Administrators", res2["message"])
 
-        # AM creating BM for an assigned branch should succeed
+        # AM attempting to create BM or CO should also fail (HR owns user provisioning)
         am_user = MockUser(id="am-1", username="AM_Area1", role="Area Manager", assigned_branch_ids=["b-ogijo", "b-ikorodu"])
+        res_am = UserService.create_user(
+            username="NewBMOgijo", full_name="New BM Ogijo", password="Password123",
+            role="Branch Manager", branch_name="Ogijo", requesting_user=am_user
+        )
+        self.assertFalse(res_am["success"])
+        self.assertIn("Human Resources or Administrators", res_am["message"])
+
+        # HR creating BM for a valid operational branch should succeed
+        hr_user = MockUser(id="hr-1", username="HR_Lead", role="HR")
         mock_uow = MagicMock()
         mock_uow.users.find_by_username.return_value = None
         mock_uow.client.table().select().ilike().execute.return_value = MagicMock(data=[{"branch_id": "b-ogijo"}])
@@ -125,8 +133,8 @@ class TestAmBmUserManagementRbac(unittest.TestCase):
         with patch("database.repositories.unit_of_work.SupabaseUnitOfWork") as mock_uow_cls:
             mock_uow_cls.return_value.__enter__.return_value = mock_uow
             res3 = UserService.create_user(
-                username="NewBMOgijo", full_name="New BM Ogijo", password="password123",
-                role="Branch Manager", branch_name="Ogijo", requesting_user=am_user
+                username="NewBMOgijo", full_name="New BM Ogijo", password="Password123",
+                role="Branch Manager", branch_name="Ogijo", requesting_user=hr_user
             )
         self.assertTrue(res3["success"])
 
@@ -161,29 +169,29 @@ class TestAmBmUserManagementRbac(unittest.TestCase):
     def test_remove_user_permanently_scoping(self):
         """
         Verify remove_user_permanently:
-        - BM cannot delete themselves.
-        - BM can delete CO in own branch.
-        - AM can delete BM in assigned branch.
+        - Non-Admin roles (BM, AM, HR) are rejected (`Only administrators`).
+        - Admin can permanently delete a non-Admin account.
         """
         bm_user = MockUser(id="bm-1", username="BM_Ogijo", role="Branch Manager", branch_id="b-ogijo", branch_name="Ogijo")
+        admin_user = MockUser(id="adm-1", username="SysAdmin", role="Admin")
         co_user = MockUser(id="co-1", username="CO1", role="Credit Officer", branch_id="b-ogijo", branch_name="Ogijo")
 
         mock_uow = MagicMock()
 
-        # BM attempting to delete self
+        # BM attempting to delete self or CO is blocked (Admin only)
         mock_uow.users.find_by_id.return_value = bm_user
         with patch("database.repositories.unit_of_work.SupabaseUnitOfWork") as mock_uow_cls:
             mock_uow_cls.return_value.__enter__.return_value = mock_uow
             res_del_self = UserService.remove_user_permanently("bm-1", requesting_user=bm_user)
         self.assertFalse(res_del_self["success"])
-        self.assertIn("cannot delete your own account", res_del_self["message"])
+        self.assertIn("Only administrators", res_del_self["message"])
 
-        # BM deleting CO in own branch
+        # Admin deleting CO succeeds
         mock_uow.users.find_by_id.return_value = co_user
         mock_uow.users.delete.return_value = True
         with patch("database.repositories.unit_of_work.SupabaseUnitOfWork") as mock_uow_cls:
             mock_uow_cls.return_value.__enter__.return_value = mock_uow
-            res_del_co = UserService.remove_user_permanently("co-1", requesting_user=bm_user)
+            res_del_co = UserService.remove_user_permanently("co-1", requesting_user=admin_user)
         self.assertTrue(res_del_co["success"])
 
 

@@ -53,17 +53,27 @@ from api.schemas.audit import (
 router = APIRouter(prefix="/api/v1/audit", tags=["Audit Ledger"])
 
 
+def _assert_financial_audit_role(current_user: CurrentUser) -> str:
+    """Rejects HR and unauthorized roles from accessing financial audit ledgers."""
+    norm = RBACScopeService.normalize_role_or_none(getattr(current_user, "role", None))
+    if norm not in ("CO", "Branch Manager", "Area Manager", "Admin", "Director", "Auditor"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Financial audit ledgers are restricted to authorized oversight and operational roles. Use Workforce Logs for staff activity and login history."
+        )
+    return norm
+
+
 def _resolve_scope(
     current_user: CurrentUser,
     requested_branch_id: Optional[str] = None,
     requested_officer_id: Optional[str] = None
 ) -> tuple[Any, Optional[str]]:
     """Enforces strict RBAC scoping rules."""
-    role = (current_user.role or "").strip()
-    is_officer = role in ["CO", "Officer", "Credit Officer", "CREDIT_OFFICER"]
-    is_bm = role in ["BM", "Branch Manager", "BRANCH_MANAGER"]
-    is_am = role in ["AM", "Area Manager", "AREA_MANAGER"]
-    is_admin = role in ["Admin", "Super Admin", "ADMIN", "Director", "Board Director"]
+    norm_role = _assert_financial_audit_role(current_user)
+    is_officer = norm_role == "CO"
+    is_bm = norm_role == "Branch Manager"
+    is_am = norm_role == "Area Manager"
 
     final_branch_id = requested_branch_id
     final_officer_id = requested_officer_id
@@ -87,7 +97,7 @@ def _resolve_scope(
             final_branch_id = requested_branch_id
         if requested_officer_id in ["All", "All Officers", ""]:
             final_officer_id = None
-    else:  # Admin / Director
+    else:  # Admin / Director / Auditor
         if requested_branch_id in ["All", "All Branches", "All Assigned Branches", ""]:
             final_branch_id = None
         if requested_officer_id in ["All", "All Officers", ""]:
@@ -235,10 +245,10 @@ def get_audit_metadata(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Returns branches, officers, and loan products for dropdown filters."""
-    role = (current_user.role or "").strip()
-    is_admin = role in ["Admin", "System Admin", "Director", "Auditor", "Super Admin", "ADMIN"]
-    is_am = role in ["Area Manager", "AM", "AREA_MANAGER"]
-    is_co = role in ["CO", "Officer", "Credit Officer", "CREDIT_OFFICER"]
+    norm_role = _assert_financial_audit_role(current_user)
+    is_admin = norm_role in ("Admin", "Director", "Auditor")
+    is_am = norm_role == "Area Manager"
+    is_co = norm_role == "CO"
 
     effective_branch_id = branch_id
     if not is_admin and not is_am and current_user.branch_id:
@@ -247,16 +257,25 @@ def get_audit_metadata(
     # 1. Branches
     branches: List[BranchOption] = []
     try:
-        q_b = uow.client.table("branches").select("branch_id, name, code").eq("is_active", True)
+        from config.roles import is_operational_branch_row
+        q_b = uow.client.table("branches").select("branch_id, name, code, is_operational").eq("is_active", True)
         if not is_admin and not is_am:
             if current_user.branch_id:
                 q_b = q_b.eq("branch_id", current_user.branch_id)
         elif is_am and current_user.assigned_branch_ids:
-            allowed_bids = list(set([b for b in ([current_user.branch_id] + current_user.assigned_branch_ids) if b]))
+            allowed_bids = list(set([
+                b for b in (
+                    ([current_user.branch_id] if str(getattr(current_user, "org_scope", "") or "") == "BRANCH" else [])
+                    + current_user.assigned_branch_ids
+                )
+                if b
+            ]))
             if allowed_bids:
                 q_b = q_b.in_("branch_id", allowed_bids)
         res_b = q_b.execute()
         for b in (res_b.data or []):
+            if not is_operational_branch_row(b):
+                continue
             branches.append(BranchOption(
                 branch_id=str(b.get("branch_id")),
                 name=str(b.get("name") or b.get("code") or "Unknown Branch"),
@@ -1123,6 +1142,7 @@ def export_audit_csv(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Export filtered audit ledgers directly to clean CSV."""
+    _assert_financial_audit_role(current_user)
     records = []
     filename = f"audit_{ledger}_{date.today().isoformat()}.csv"
 

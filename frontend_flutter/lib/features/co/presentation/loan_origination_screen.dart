@@ -907,9 +907,8 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
       return;
     }
     final amt = _currentAmount;
-    final branchStockUnits = (_assetCatalogSummary['total_units_available'] as num?)?.toInt() ?? 0;
-    if (_isAssetOrCashAndCarry && _selectedAssetCart.isEmpty && branchStockUnits > 0) {
-      _showErrorSnack('Please select at least one asset item from Branch Asset Stock above.');
+    if (_isAssetOrCashAndCarry && _selectedAssetCart.isEmpty) {
+      _showErrorSnack('Please select at least one item from live Branch Asset Stock above before submitting.');
       return;
     }
     if (amt <= 0) {
@@ -3147,7 +3146,7 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
                   keyboardType: TextInputType.number,
                   decoration: InputDecoration(
                     labelText: _loanAppCategory == 'Asset' ? 'Asset Cost (₦)' : 'Requested Amount (₦)',
-                    hintText: _isAssetOrCashAndCarry && _selectedAssetCart.isEmpty ? 'Select items above or enter cost' : 'e.g. 100,000',
+                    hintText: _isAssetOrCashAndCarry ? 'Select items from live branch stock above' : 'e.g. 100,000',
                     helperText: _isAssetOrCashAndCarry && _selectedAssetCart.isNotEmpty
                         ? 'Locked to selected Master Asset Catalog items'
                         : null,

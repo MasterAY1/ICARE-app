@@ -163,15 +163,18 @@ class BranchCreateInput(BaseModel):
     dormancy_threshold_days: int = Field(90, ge=1)
     working_days: List[str] = Field(default_factory=lambda: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"])
     meeting_days: List[str] = Field(default_factory=list)
+    default_loan_products: List[str] = Field(default_factory=list)
 
 
 class BranchTechnicalUpdateInput(BaseModel):
     name: Optional[str] = None
     code: Optional[str] = None
+    zone_id: Optional[str] = None
     is_active: Optional[bool] = None
     dormancy_threshold_days: Optional[int] = Field(None, ge=1)
     working_days: Optional[List[str]] = None
     meeting_days: Optional[List[str]] = None
+    default_loan_products: Optional[List[str]] = None
 
 
 class SettingUpsertInput(BaseModel):
@@ -552,3 +555,7 @@ def flush_system_caches(
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ) -> Dict[str, Any]:
     return SystemAdminService.flush_system_caches(uow, current_user)
+
+
+from api.routes.admin.system_ext import ext_router as _system_ext_router
+router.include_router(_system_ext_router)

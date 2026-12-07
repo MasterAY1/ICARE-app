@@ -19,6 +19,7 @@ from services.dashboard_service import DashboardService
 from services.business_date_service import BusinessDateService
 from services.circuit_breaker import get_circuit_breaker
 from services.metrics_service import get_metrics_service
+from config.roles import is_operational_branch_row
 
 
 router = APIRouter(prefix="/api/v1/admin/dashboard", tags=["Global Administrator Dashboard"])
@@ -45,7 +46,7 @@ class AdminActionResponse(BaseModel):
 @router.get("/operations")
 def get_admin_operations(
     business_date: Optional[str] = Query(None, description="ISO format operational date (YYYY-MM-DD)"),
-    current_user: CurrentUser = Depends(require_role(["Admin", "Super Admin", "ADMIN"])),
+    current_user: CurrentUser = Depends(require_role(["Admin", "Super Admin", "ADMIN", "Director", "Auditor", "Account Manager"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ) -> Dict[str, Any]:
     """
@@ -126,19 +127,16 @@ def get_admin_operations(
 
     today_net_savings = today_savings_deposit - today_savings_withdrawal
 
-    # 5. Multi-Branch Operational Status Matrix
+    # 5. Multi-Branch Operational Status Matrix (Operational branches only; Head Office is separated)
     branch_rows = []
     try:
-        res_b = uow.client.table("branches").select("branch_id, name, code").execute()
-        branch_rows = res_b.data or []
+        res_b = uow.client.table("branches").select("branch_id, name, code, is_operational").execute()
+        branch_rows = [b for b in (res_b.data or []) if is_operational_branch_row(b)]
     except Exception:
         branch_rows = []
 
-    # Head Office is a registered branch in the database (Central Treasury & Administration)
-    # We flag it explicitly so the UI presents it as the Treasury Hub rather than an empty retail branch
     for b in branch_rows:
-        b_name_clean = str(b.get("name", "")).strip().lower()
-        b["is_head_office"] = b_name_clean in ["head office", "headquarters", "headoffice"]
+        b["is_head_office"] = False
 
     # Map Branch Managers strictly by role (never substitute arbitrary staff or Credit Officers)
     mgr_map = {}
@@ -393,7 +391,7 @@ def get_admin_operations(
 def get_admin_branch_detail(
     branch_id: str,
     business_date: Optional[str] = Query(None, description="ISO format operational date (YYYY-MM-DD)"),
-    current_user: CurrentUser = Depends(require_role(["Admin", "Super Admin", "ADMIN"])),
+    current_user: CurrentUser = Depends(require_role(["Admin", "Super Admin", "ADMIN", "Director", "Auditor", "Account Manager"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ) -> Dict[str, Any]:
     """
@@ -407,7 +405,7 @@ def get_admin_branch_detail(
 def get_institution_performance(
     year: int = Query(2026, description="Evaluation cycle year"),
     branch_id: Optional[str] = Query(None, description="Optional branch ID to filter officer rankings"),
-    current_user: CurrentUser = Depends(require_role(["Admin", "Super Admin", "ADMIN"])),
+    current_user: CurrentUser = Depends(require_role(["Admin", "Super Admin", "ADMIN", "Director", "Auditor", "Account Manager"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ) -> Dict[str, Any]:
     """
@@ -426,7 +424,7 @@ def get_institution_performance(
 
 @router.get("/risk-health")
 def get_risk_and_platform_health(
-    current_user: CurrentUser = Depends(require_role(["Admin", "Super Admin", "ADMIN"])),
+    current_user: CurrentUser = Depends(require_role(["Admin", "Super Admin", "ADMIN", "Director", "Auditor", "Account Manager"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ) -> Dict[str, Any]:
     """
@@ -485,17 +483,15 @@ def get_risk_and_platform_health(
     db_error_name = ""
     field_branch_ids: List[str] = []
     try:
-        res_branches = uow.client.table("branches").select("branch_id, name").execute()
+        res_branches = uow.client.table("branches").select("branch_id, name, code, is_operational").execute()
         db_connected = True
         db_latency_ms = round((time.monotonic() - db_t0) * 1000.0, 1)
         for br in (res_branches.data or []):
-            if not isinstance(br, dict):
+            if not is_operational_branch_row(br):
                 continue
-            b_name = str(br.get("name") or "").strip().lower()
-            if b_name not in ["head office", "headquarters", "headoffice"]:
-                bid = str(br.get("branch_id") or "").strip()
-                if bid:
-                    field_branch_ids.append(bid)
+            bid = str(br.get("branch_id") or "").strip()
+            if bid:
+                field_branch_ids.append(bid)
     except Exception as db_exc:
         db_connected = False
         db_error_name = type(db_exc).__name__

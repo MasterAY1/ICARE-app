@@ -31,31 +31,12 @@ from services.loan_product_engine import (
     _normalize_product_record,
 )
 from services.reference_cache_service import ReferenceCacheService
+from services.system_admin_catalog import FULL_INSPECTABLE_TABLES, SCRUBBED_COLUMNS
+from services.system_admin_operations import sync_normalized_guarantors_for_client
 
-# Read-only whitelist of database tables inspectable from Super Admin Record Explorer.
-# Columns listed under _SCRUBBED_COLUMNS are stripped before leaving the backend.
-INSPECTABLE_TABLES: Dict[str, Dict[str, Any]] = {
-    "loans": {"label": "Loans", "order_col": "created_at", "has_branch": True, "search_cols": ["loan_id", "status", "product_category"]},
-    "loan_schedule": {"label": "Loan Schedules", "order_col": "due_date", "has_branch": False, "search_cols": ["loan_id", "status"]},
-    "fees": {"label": "Fees Ledger", "order_col": "created_at", "has_branch": True, "search_cols": ["fee_type", "reference", "remarks"]},
-    "individual_savings": {"label": "Individual Savings", "order_col": "created_at", "has_branch": True, "search_cols": ["reference", "remarks"]},
-    "group_savings": {"label": "Group Savings", "order_col": "created_at", "has_branch": True, "search_cols": ["reference", "remarks"]},
-    "internal_savings": {"label": "Misc Savings Pool", "order_col": "created_at", "has_branch": True, "search_cols": ["reference", "remarks"]},
-    "laps_savings": {"label": "LAPS Protection Reserve", "order_col": "created_at", "has_branch": True, "search_cols": ["reference", "remarks"]},
-    "asset_stock_movements": {"label": "Asset Stock Movements", "order_col": "created_at", "has_branch": True, "search_cols": ["movement_type", "reference_code", "remarks", "performed_by"]},
-    "branch_closures": {"label": "Branch Closures & Holidays", "order_col": "start_date", "has_branch": True, "search_cols": ["reason", "closure_type"]},
-    "client_status_history": {"label": "Client Status History", "order_col": "changed_at", "has_branch": False, "search_cols": ["reason", "trigger_type"]},
-    "app_users": {"label": "System Users (Sanitized)", "order_col": "created_at", "has_branch": True, "search_cols": ["username", "full_name"]},
-    "regions": {"label": "Regions", "order_col": "created_at", "has_branch": False, "search_cols": ["name"]},
-    "zones": {"label": "Zones", "order_col": "created_at", "has_branch": False, "search_cols": ["name"]},
-    "financial_transactions": {"label": "Financial Transactions (Immutable)", "order_col": "created_at", "has_branch": True, "search_cols": ["event_type", "reference", "narration"]},
-    "financial_ledger_entries": {"label": "Ledger Postings (Immutable)", "order_col": "created_at", "has_branch": True, "search_cols": ["account_code", "side"]},
-    "event_store": {"label": "Domain Event Store (Immutable)", "order_col": "created_at", "has_branch": False, "search_cols": ["event_type", "aggregate_type", "status"]},
-    "audit_logs": {"label": "System Audit Logs (Immutable)", "order_col": "created_at", "has_branch": False, "search_cols": ["action", "table_name", "description"]},
-    "user_audit_logs": {"label": "User Security Audit Logs (Immutable)", "order_col": "created_at", "has_branch": True, "search_cols": ["action", "details"]},
-}
-
-_SCRUBBED_COLUMNS = {"password_hash", "mfa_secret", "totp_secret", "recovery_codes"}
+# Authoritative read-only whitelist of all 61 public tables + 3 views.
+INSPECTABLE_TABLES: Dict[str, Dict[str, Any]] = FULL_INSPECTABLE_TABLES
+_SCRUBBED_COLUMNS = SCRUBBED_COLUMNS
 _PROTECTED_SETTINGS_KEYS = {LOAN_PRODUCT_EXTENSIONS_KEY}
 
 
@@ -196,10 +177,17 @@ class SystemAdminService:
                     "branch_id": str(b.get("branch_id") or ""),
                     "name": b.get("name") or "",
                     "code": b.get("code") or "",
+                    "zone_id": str(b.get("zone_id") or ""),
                     "is_active": bool(b.get("is_active", True)),
                     "dormancy_threshold_days": int(b.get("dormancy_threshold_days") or 90),
                     "working_days": b.get("working_days") or [],
                     "meeting_days": b.get("meeting_days") or [],
+                    "default_loan_products": b.get("default_loan_products") or [],
+                    "business_date": (
+                        b.get("cashbook_defaults").get("business_date")
+                        if isinstance(b.get("cashbook_defaults"), dict)
+                        else ""
+                    ) or "",
                 }
                 for b in branches
             ],
@@ -213,7 +201,13 @@ class SystemAdminService:
                 for s in statuses
             ],
             "inspectable_tables": [
-                {"entity": k, "label": v["label"], "has_branch": v["has_branch"]}
+                {
+                    "entity": k,
+                    "label": v["label"],
+                    "has_branch": v["has_branch"],
+                    "category": v.get("category", "Core Operations"),
+                    "immutable": bool(v.get("immutable", False)),
+                }
                 for k, v in INSPECTABLE_TABLES.items()
             ] if is_super_admin else [],
         }
@@ -870,6 +864,12 @@ class SystemAdminService:
 
         uow.client.table("clients").update(updates).eq("client_id", client_id).execute()
 
+        if isinstance(data.get("guarantor"), dict):
+            try:
+                sync_normalized_guarantors_for_client(uow, client_id, data["guarantor"])
+            except Exception:
+                pass
+
         if membership_changed:
             today_str = date.today().isoformat()
             uow.client.table("client_memberships").update({"end_date": today_str}).eq("client_id", client_id).is_("end_date", "null").execute()
@@ -1031,8 +1031,10 @@ class SystemAdminService:
     # -------------------------------------------------------------------------
     @staticmethod
     def list_branches_detail(uow: SupabaseUnitOfWork) -> List[Dict[str, Any]]:
+        from config.roles import is_operational_branch_row
+
         b_res = uow.client.table("branches").select("*").order("name").execute()
-        branches = getattr(b_res, "data", None) or []
+        branches = [b for b in (getattr(b_res, "data", None) or []) if is_operational_branch_row(b)]
         users = _resolve_active_users_and_roles(uow)
         users_by_branch: Dict[str, List[Dict[str, Any]]] = {}
         for u in users:
@@ -1064,6 +1066,12 @@ class SystemAdminService:
                 "dormancy_threshold_days": int(b.get("dormancy_threshold_days") or 90),
                 "working_days": b.get("working_days") or [],
                 "meeting_days": b.get("meeting_days") or [],
+                "default_loan_products": b.get("default_loan_products") or [],
+                "business_date": (
+                    b.get("cashbook_defaults").get("business_date")
+                    if isinstance(b.get("cashbook_defaults"), dict)
+                    else ""
+                ) or "",
                 "misc_officer_id": misc_id,
                 "misc_officer_name": misc_name,
                 "staff_count": len(users_by_branch.get(bid, [])),
@@ -1155,6 +1163,7 @@ class SystemAdminService:
             "dormancy_threshold_days": max(1, int(data.get("dormancy_threshold_days") or 90)),
             "working_days": data.get("working_days") or ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
             "meeting_days": data.get("meeting_days") or [],
+            "default_loan_products": data.get("default_loan_products") or [],
             "created_at": now_iso,
             "updated_at": now_iso,
         }
@@ -1188,6 +1197,10 @@ class SystemAdminService:
             updates["working_days"] = data["working_days"]
         if "meeting_days" in data and isinstance(data["meeting_days"], list):
             updates["meeting_days"] = data["meeting_days"]
+        if "zone_id" in data:
+            updates["zone_id"] = str(data["zone_id"]).strip() or None
+        if "default_loan_products" in data and isinstance(data["default_loan_products"], list):
+            updates["default_loan_products"] = data["default_loan_products"]
 
         uow.client.table("branches").update(updates).eq("branch_id", branch_id).execute()
         ReferenceCacheService.invalidate_branches()

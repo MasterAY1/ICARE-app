@@ -172,7 +172,7 @@ def get_origination_business_date(
     return {"business_date": b_date.isoformat()}
 
 
-@router.get("/asset-catalog", response_model=BranchAssetCatalogResponse)
+@router.get("/asset-catalog", response_model=BranchAssetCatalogResponse, response_model_exclude_none=True)
 def get_branch_asset_catalog(
     branch_id: Optional[str] = Query(None, description="Target branch ID (defaults to signed-in user branch)"),
     category: Optional[str] = Query(None, description="Filter by October 2026 category"),
@@ -183,10 +183,13 @@ def get_branch_asset_catalog(
 ):
     """
     Returns the October 2026 Master Asset Price Catalog joined with live branch inventory.
+    Branch/CO/AM callers strictly see retail prices only (wholesale supplier cost/margins masked).
     """
     target_branch_id = branch_id or current_user.branch_id
     if branch_id:
         check_branch_access(current_user, branch_id, "view branch asset inventory")
+    norm_role = RBACScopeService.normalize_role(current_user.role)
+    include_cost = norm_role not in ("CO", "Branch Manager", "Area Manager")
     res = AssetInventoryService.get_branch_asset_catalog(
         uow=uow,
         branch_id=target_branch_id,
@@ -194,6 +197,7 @@ def get_branch_asset_catalog(
         category=category,
         search=search,
         in_stock_only=in_stock_only,
+        include_cost_fields=include_cost,
     )
     return BranchAssetCatalogResponse(**res)
 
@@ -594,19 +598,36 @@ def register_client(
     if not name_val or not phone_val:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Name and Phone are required!")
 
-    # Resolve branch (Fail closed: never fallback to hardcoded strings)
+    # Resolve branch (Fail closed: never fallback to hardcoded strings or Head Office)
+    from config.roles import is_non_branch_label, is_operational_branch_row
+
     branch_name = current_user.branch
     branch_id = current_user.branch_id
+    if is_non_branch_label(branch_name) and not branch_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Authenticated user has no valid operational branch assignment. Cannot register client."
+        )
     if not branch_id and branch_name:
-        res_b = uow.client.table("branches").select("branch_id, code").eq("name", branch_name).execute()
+        res_b = uow.client.table("branches").select("branch_id, code, name, is_operational").eq("name", branch_name).execute()
         if res_b.data:
+            if not is_operational_branch_row(res_b.data[0]):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Clients can only be registered under an operational branch."
+                )
             branch_id = res_b.data[0]["branch_id"]
             branch_code = res_b.data[0]["code"] or branch_name[:3].upper()
         else:
             branch_code = branch_name[:3].upper()
     elif branch_id:
-        res_b = uow.client.table("branches").select("name, code").eq("branch_id", branch_id).execute()
+        res_b = uow.client.table("branches").select("name, code, is_operational").eq("branch_id", branch_id).execute()
         if res_b.data:
+            if not is_operational_branch_row(res_b.data[0]):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Clients can only be registered under an operational branch."
+                )
             branch_name = res_b.data[0].get("name") or branch_name
             branch_code = res_b.data[0].get("code") or (branch_name or "BRN")[:3].upper()
         else:
@@ -974,6 +995,20 @@ def apply_for_loan(
     loan_branch_name = res_b.data[0]["name"] if res_b and isinstance(res_b.data, list) and res_b.data else (current_user.branch or "")
     loan_branch_id = client.branch_id or current_user.branch_id
 
+    # Mandatory live branch stock picking for Asset Loans and Cash & Carry sales
+    prod_cat_lower = str(payload.product_category or "").strip().lower()
+    prod_type_lower = str(payload.product_type or "").strip().lower()
+    is_asset_or_cc_apply = (
+        prod_cat_lower == "asset"
+        or "cash and carry" in prod_type_lower
+        or "cash & carry" in prod_type_lower
+    )
+    if is_asset_or_cc_apply and not payload.selected_assets:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Selecting item(s) from live branch stock is mandatory for Asset Loans and Cash & Carry sales.",
+        )
+
     # Validate selected physical assets from branch stock and lock authoritative catalog base price
     resolved_asset_items: List[Dict[str, Any]] = []
     resolved_asset_summary = ""
@@ -986,6 +1021,15 @@ def apply_for_loan(
                 selected_assets=payload.selected_assets,
             )
             resolved_asset_items = asset_check["asset_items"]
+            # Preserve optional serial/warranty note per item if provided
+            note_by_id = {
+                str(sa.item_id): str(sa.serial_or_warranty_note).strip()
+                for sa in payload.selected_assets
+                if getattr(sa, "serial_or_warranty_note", None)
+            }
+            for item_line in resolved_asset_items:
+                if item_line["item_id"] in note_by_id:
+                    item_line["serial_or_warranty_note"] = note_by_id[item_line["item_id"]]
             resolved_asset_summary = asset_check["asset_summary"]
             if asset_check["total_cash_price"] > 0:
                 payload.requested_amount = float(asset_check["total_cash_price"])
@@ -1349,6 +1393,17 @@ def get_pending_disbursements(
         prod_name = lp.get("name") or extra.get("product_type") or "Unspecified Product"
         prod_cat = l.get("product_category") or extra.get("product_category") or "Finance"
 
+        raw_sel = extra.get("asset_items")
+        if isinstance(raw_sel, list) and norm_role in ("CO", "Branch Manager", "Area Manager"):
+            masked_sel = [
+                {k: v for k, v in dict(item).items() if k != "unit_cost_price"}
+                if isinstance(item, dict)
+                else item
+                for item in raw_sel
+            ]
+        else:
+            masked_sel = raw_sel
+
         loans.append(PendingLoanItem(
             loan_id=str(l.get("loan_id")),
             client_id=str(l.get("client_id")),
@@ -1362,7 +1417,7 @@ def get_pending_disbursements(
             product_category=prod_cat,
             exceeds_bm_limit=(norm_role == "Branch Manager" and amt > _BM_DISBURSEMENT_CEILING),
             asset_summary=extra.get("asset_summary"),
-            selected_assets=extra.get("asset_items"),
+            selected_assets=masked_sel,
         ))
 
     can_auth = current_user.role in ["BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin"]
@@ -1446,6 +1501,50 @@ def disburse_loan(
         or "cash & carry" in product.lower()
         or loan_freq == "One-Time"
     )
+    prod_cat_disb = str(loan_row.get("product_category") or extra_row.get("product_category") or "Finance").strip().lower()
+    if prod_cat_disb == "asset" or is_cash_and_carry:
+        disb_assets = extra_row.get("asset_items") if isinstance(extra_row, dict) else None
+        if not isinstance(disb_assets, list) or not disb_assets:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Asset Loans and Cash & Carry sales require picked stock items from branch inventory before disbursement.",
+            )
+        for da in disb_assets:
+            if not isinstance(da, dict):
+                continue
+            da_id = str(da.get("item_id") or "").strip()
+            da_qty = int(da.get("quantity") or 0)
+            if not da_id or da_qty <= 0:
+                continue
+            try:
+                inv_chk = (
+                    uow.client.table("branch_asset_inventory")
+                    .select("quantity_on_hand")
+                    .eq("branch_id", branch_id)
+                    .eq("item_id", da_id)
+                    .limit(1)
+                    .execute()
+                )
+                if not getattr(inv_chk, "data", None):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Stock record for '{da.get('item_name') or da_id}' is missing in this branch.",
+                    )
+                on_hand_chk = int(inv_chk.data[0].get("quantity_on_hand") or 0)
+                if on_hand_chk < da_qty:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Insufficient physical stock for '{da.get('item_name') or da_id}': on hand {on_hand_chk}, required {da_qty}.",
+                    )
+            except HTTPException:
+                raise
+            except Exception as inv_ex:
+                msg_l = str(inv_ex).lower()
+                if "pgrst205" not in msg_l and "42p01" not in msg_l and "does not exist" not in msg_l:
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail=f"Unable to verify branch stock availability: {inv_ex}",
+                    )
 
     if is_cash_and_carry:
         final_start_date = disb_date

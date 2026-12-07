@@ -20,6 +20,7 @@ import 'package:frontend_flutter/core/theme/theme_controller.dart';
 import 'package:frontend_flutter/features/profile/data/models/profile_models.dart';
 import 'package:frontend_flutter/features/profile/data/profile_api_service.dart';
 import 'package:frontend_flutter/features/profile/presentation/settings_profile_screen.dart';
+import 'package:frontend_flutter/features/profile/presentation/widgets/email_recovery_card.dart';
 import 'package:frontend_flutter/features/shared/presentation/co_app_scaffold.dart';
 import 'package:frontend_flutter/features/shared/presentation/widgets/user_avatar_circle.dart';
 
@@ -110,6 +111,10 @@ class _FakeProfileApiService extends ProfileApiService {
   int fetchCalls = 0;
   int updateCalls = 0;
   int mfaSetupCalls = 0;
+  int enableEmail2faCalls = 0;
+  int revokeOtherCalls = 0;
+  String? requestedVerifyEmail;
+  String? confirmedVerifyCode;
   String? lastActivatedMfaCode;
   String? lastUpdatedPhone;
   String? lastUpdatedBio;
@@ -218,6 +223,95 @@ class _FakeProfileApiService extends ProfileApiService {
       message: 'Password updated successfully.',
       accessToken: 'refreshed-jwt-token',
       csrfToken: 'refreshed-csrf-token',
+    );
+  }
+
+  @override
+  Future<EmailVerificationRequestResult> requestEmailVerification(
+      String email) async {
+    requestedVerifyEmail = email;
+    return EmailVerificationRequestResult(
+      success: true,
+      message: 'A 6-digit verification code has been sent to $email.',
+      maskedEmail: 'b****@gmail.com',
+      cooldownSeconds: 60,
+    );
+  }
+
+  @override
+  Future<({AuthUser user, String message})> confirmEmailVerification({
+    required String email,
+    required String code,
+  }) async {
+    confirmedVerifyCode = code;
+    final updatedUser = snapshot.user.copyWith(
+      email: email,
+      emailVerified: true,
+      emailVerifiedAt: '2026-12-06T12:00:00Z',
+    );
+    snapshot = StaffProfileSnapshot(
+      user: updatedUser,
+      emergencyContact: snapshot.emergencyContact,
+      canSelfChangePassword: snapshot.canSelfChangePassword,
+      remainingBackupCodes: snapshot.remainingBackupCodes,
+      mfaEnrolledAt: snapshot.mfaEnrolledAt,
+      recentActivity: snapshot.recentActivity,
+    );
+    return (
+      user: updatedUser,
+      message: 'Email address verified successfully.',
+    );
+  }
+
+  @override
+  Future<Email2faEnableResult> enableEmail2fa() async {
+    enableEmail2faCalls++;
+    final updatedUser = snapshot.user.copyWith(
+      mfaEnabled: true,
+      mfaMethod: 'email_otp',
+    );
+    snapshot = StaffProfileSnapshot(
+      user: updatedUser,
+      emergencyContact: snapshot.emergencyContact,
+      canSelfChangePassword: snapshot.canSelfChangePassword,
+      remainingBackupCodes: 8,
+      mfaEnrolledAt: '2026-12-06T12:05:00Z',
+      recentActivity: snapshot.recentActivity,
+    );
+    return Email2faEnableResult(
+      success: true,
+      message: 'Email Two-Factor Authentication enabled.',
+      mfaMethod: 'email_otp',
+      backupCodes: const ['ABCD-1234', 'EFGH-5678'],
+      user: updatedUser,
+    );
+  }
+
+  @override
+  Future<String> disableEmail2fa(String password) async {
+    final updatedUser = snapshot.user.copyWith(
+      mfaEnabled: false,
+      mfaMethod: '',
+    );
+    snapshot = StaffProfileSnapshot(
+      user: updatedUser,
+      emergencyContact: snapshot.emergencyContact,
+      canSelfChangePassword: snapshot.canSelfChangePassword,
+      remainingBackupCodes: 0,
+      mfaEnrolledAt: null,
+      recentActivity: snapshot.recentActivity,
+    );
+    return 'Two-factor authentication disabled.';
+  }
+
+  @override
+  Future<SessionRevokeOthersResult> revokeOtherSessions() async {
+    revokeOtherCalls++;
+    return const SessionRevokeOthersResult(
+      success: true,
+      message: 'All other active sessions have been signed out.',
+      accessToken: 'rotated-other-sessions-jwt',
+      csrfToken: 'rotated-other-sessions-csrf',
     );
   }
 }
@@ -468,22 +562,32 @@ void main() {
 
         expect(fakeProfileApi.fetchCalls, 1);
         expect(find.text('Adebayo Ogunleye'), findsWidgets);
-        expect(find.text('@co_ade'), findsOneWidget);
+        expect(find.textContaining('@co_ade'), findsOneWidget);
         expect(find.text('Credit Officer'), findsWidgets);
-        expect(find.text('Supervisor-Managed Password Policy'), findsOneWidget);
-        expect(find.text('Update Password'), findsNothing);
-        expect(find.text('Two-Factor Authentication: Not Enrolled'), findsOneWidget);
-        expect(find.text('OS: Light'), findsOneWidget);
+        expect(find.text('Profile & Contact'), findsOneWidget);
 
-        // Mobile segmented section filter tabs switch focused view cleanly.
-        await tester.tap(find.text('Theme'));
+        // Mobile ordered section tabs switch cleanly to Email & Recovery, Security, Appearance
+        await tester.ensureVisible(find.text('Email & Recovery'));
+        await tester.tap(find.text('Email & Recovery'));
+        await tester.pumpAndSettle();
+        expect(find.byType(EmailRecoveryCard), findsOneWidget);
+        expect(find.text('Supervisor-Managed Recovery Policy'), findsOneWidget);
+
+        await tester.ensureVisible(find.text('Security & Sign-In'));
+        await tester.tap(find.text('Security & Sign-In'));
+        await tester.pumpAndSettle();
+        expect(find.text('Supervisor-Managed Password Policy'), findsOneWidget);
+        expect(find.text('Change Password'), findsNothing);
+        expect(
+          find.text('Credit Officer sign-in security is managed by your branch supervisor.'),
+          findsOneWidget,
+        );
+
+        await tester.ensureVisible(find.text('Appearance & Device'));
+        await tester.tap(find.text('Appearance & Device'));
         await tester.pumpAndSettle();
         expect(find.text('Appearance & Theme'), findsOneWidget);
-        expect(find.text('Profile & Contact'), findsNothing);
-
-        await tester.tap(find.text('All'));
-        await tester.pumpAndSettle();
-        expect(find.text('Profile & Contact'), findsOneWidget);
+        expect(find.text('OS: Light'), findsOneWidget);
 
         // Live Theme Switch: Light Slate -> Dark Vault & Accent -> Sapphire Treasury.
         await tester.ensureVisible(find.text('Dark Vault'));
@@ -503,32 +607,19 @@ void main() {
           fakeProfileApi.lastUpdatedPreferences?['accent_preset'],
           'sapphire',
         );
+        expect(find.text('Saved'), findsOneWidget);
 
-        // Initiate and activate 2FA setup.
-        await tester.ensureVisible(find.text('Enable 2FA'));
-        await tester.tap(find.text('Enable 2FA'));
+        // Return to Account & Profile, edit bio, inspect sticky unsaved bar & save.
+        await tester.ensureVisible(find.text('Account & Profile'));
+        await tester.tap(find.text('Account & Profile'));
         await tester.pumpAndSettle();
-        expect(fakeProfileApi.mfaSetupCalls, 1);
-        expect(find.text('JBSWY3DPEHPK3PXP'), findsOneWidget);
-        expect(find.text('ABCD-1234'), findsOneWidget);
-
-        await tester.enterText(
-          find.widgetWithText(TextField, '6-Digit TOTP Code'),
-          '123456',
-        );
-        await tester.ensureVisible(find.text('Activate 2FA'));
-        await tester.tap(find.text('Activate 2FA'));
-        await tester.pumpAndSettle();
-        expect(fakeProfileApi.lastActivatedMfaCode, '123456');
-        expect(find.text('Two-Factor Authentication: Enabled'), findsOneWidget);
-
-        // Edit personal bio and persist details.
         final bioField =
             find.widgetWithText(TextFormField, 'Personal Bio & Desk Note');
         await tester.ensureVisible(bioField);
         await tester.enterText(bioField, 'Updated Ikeja field note');
         await tester.pump();
         expect(find.text('Unsaved'), findsOneWidget);
+        expect(find.text('You have unsaved changes in Account & Profile.'), findsOneWidget);
 
         await tester.ensureVisible(find.text('Save Personal Details'));
         await tester.tap(find.text('Save Personal Details'));
@@ -543,7 +634,7 @@ void main() {
     );
 
     testWidgets(
-      'Branch Manager on desktop renders two-column studio in Dark Mode and supports self password rotation',
+      'Branch Manager on desktop renders two-tier Settings workspace, verifies Email OTP, enables Email 2FA, rotates password modal, and revokes other devices',
       (WidgetTester tester) async {
         final conn = _QuietConnectivityService(isOnline: true);
         final offlineDb = OfflineDatabaseService(useMemoryStore: true);
@@ -553,7 +644,20 @@ void main() {
           adapter: _FakeHttpAdapter(),
           isWebOverride: false,
         );
-        final bmUser = _buildBmUser(mfaEnabled: true);
+        final bmUser = AuthUser(
+          id: 'user-bm-01',
+          username: 'bm_ngozi',
+          fullName: 'Ngozi Kalu',
+          role: 'Branch Manager',
+          branch: 'Surulere',
+          branchId: 'branch-surulere-01',
+          phone: '+234 809 876 5432',
+          email: '',
+          emailVerified: false,
+          bio: 'Surulere Branch Operations',
+          mfaEnabled: false,
+          isMiscSavingsManager: true,
+        );
         final authController = _FakeAuthController(bmUser, apiClient, offlineDb);
         final fakeProfileApi = _FakeProfileApiService(
           apiClient: apiClient,
@@ -561,8 +665,7 @@ void main() {
             user: bmUser,
             emergencyContact: 'Chuka Kalu (+234 805 000 1122)',
             canSelfChangePassword: true,
-            remainingBackupCodes: 2,
-            mfaEnrolledAt: '2026-10-01T10:00:00Z',
+            remainingBackupCodes: 0,
           ),
         );
 
@@ -570,7 +673,7 @@ void main() {
         await themeCtrl.setThemeMode(ThemeMode.dark);
         await themeCtrl.setAccentPreset(IcareAccentPreset.teal);
 
-        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.physicalSize = const Size(1280, 900);
         tester.view.devicePixelRatio = 1.0;
         addTearDown(tester.view.reset);
 
@@ -601,14 +704,50 @@ void main() {
 
         await tester.pumpAndSettle();
 
+        expect(find.text('SETTINGS'), findsOneWidget);
         expect(find.text('Ngozi Kalu'), findsWidgets);
         expect(find.text('Branch Manager'), findsWidgets);
         expect(find.text('Designated Misc Manager'), findsOneWidget);
-        expect(find.text('2FA Active'), findsOneWidget);
-        expect(find.text('2 recovery backup codes remaining'), findsOneWidget);
-        expect(find.text('Supervisor-Managed Password Policy'), findsNothing);
-        expect(find.text('Update Password'), findsOneWidget);
 
+        // 1. Verify email via Email & Recovery OTP modal
+        await tester.tap(find.text('Email & Recovery'));
+        await tester.pumpAndSettle();
+        expect(find.text('Not Set'), findsOneWidget);
+
+        await tester.tap(find.text('Verify Email Address'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Email Address'),
+          'ngozi.bm@gmail.com',
+        );
+        await tester.tap(find.text('Send Verification Code'));
+        await tester.pumpAndSettle();
+        expect(fakeProfileApi.requestedVerifyEmail, 'ngozi.bm@gmail.com');
+
+        await tester.enterText(
+          find.widgetWithText(TextField, '6-Digit Verification Code'),
+          '654321',
+        );
+        await tester.tap(find.text('Confirm & Verify'));
+        await tester.pumpAndSettle();
+        expect(fakeProfileApi.confirmedVerifyCode, '654321');
+        expect(find.text('Verified'), findsWidgets);
+
+        // 2. Security & Sign-In: Enable Email 2FA -> backup codes modal -> Password modal -> Sign Out Other Devices
+        await tester.tap(find.text('Security & Sign-In'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Enable Email 2FA'));
+        await tester.pumpAndSettle();
+        expect(fakeProfileApi.enableEmail2faCalls, 1);
+        expect(find.text('Save Your 2FA Recovery Codes'), findsOneWidget);
+        expect(find.text('ABCD-1234'), findsOneWidget);
+        await tester.tap(find.text('I Have Saved These Codes'));
+        await tester.pumpAndSettle();
+        expect(find.text('Email Two-Factor Authentication: Enabled'), findsOneWidget);
+
+        await tester.tap(find.text('Change Password'));
+        await tester.pumpAndSettle();
         await tester.enterText(
           find.widgetWithText(TextField, 'Current Password'),
           'OldPass@123',
@@ -621,12 +760,17 @@ void main() {
           find.widgetWithText(TextField, 'Confirm New Password'),
           'NewSecurePass@2026',
         );
-        await tester.ensureVisible(find.text('Update Password'));
         await tester.tap(find.text('Update Password'));
         await tester.pumpAndSettle();
-
         expect(fakeProfileApi.lastCurrentPassword, 'OldPass@123');
         expect(fakeProfileApi.lastNewPassword, 'NewSecurePass@2026');
+
+        await tester.tap(find.text('Sign Out All Other Devices'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Sign Out Other Devices'));
+        await tester.pumpAndSettle();
+        expect(fakeProfileApi.revokeOtherCalls, 1);
+
         expect(tester.takeException(), isNull);
         _expectNoEmojis(tester);
         _expectNoInternalIdentifiers(tester);

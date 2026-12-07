@@ -16,11 +16,14 @@ from api.routes.co import origination as co_origination
 from api.routes.bm import dashboard as bm_dashboard
 from api.routes.bm import cashbook as bm_cashbook
 from api.routes.bm import approvals as bm_approvals
+from api.routes.bm import groups_members as bm_groups_members
+from api.routes.bm import stock_inventory as bm_stock_inventory
 from api.routes.am import dashboard as am_dashboard
 from api.routes.admin import dashboard as admin_dashboard
 from api.routes.admin import system as admin_system
 from api.routes import audit
 from api.routes import users
+from api.routes import hr
 from api.routes import reports
 from api.routes import onboarding
 from api.routes import telemetry
@@ -264,11 +267,14 @@ app.include_router(co_origination.router)
 app.include_router(bm_dashboard.router)
 app.include_router(bm_cashbook.router)
 app.include_router(bm_approvals.router)
+app.include_router(bm_groups_members.router)
+app.include_router(bm_stock_inventory.router)
 app.include_router(am_dashboard.router)
 app.include_router(admin_dashboard.router)
 app.include_router(admin_system.router)
 app.include_router(audit.router)
 app.include_router(users.router)
+app.include_router(hr.router)
 app.include_router(reports.router)
 app.include_router(onboarding.router)
 app.include_router(telemetry.router)

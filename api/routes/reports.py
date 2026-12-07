@@ -74,8 +74,8 @@ DB_TO_UI_REP = {
 
 
 def _check_reports_permission(current_user: CurrentUser):
-    role = (current_user.role or "").strip().lower()
-    if role in ["co", "credit officer", "officer"]:
+    role = " ".join((current_user.role or "").strip().lower().replace("_", " ").split())
+    if role in ["co", "credit officer", "officer", "hr", "human resources", "hr manager", "hr officer"]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access Denied: You do not have permission to access Reports & Export."
@@ -84,11 +84,11 @@ def _check_reports_permission(current_user: CurrentUser):
 
 def _check_reports_write_permission(current_user: CurrentUser):
     _check_reports_permission(current_user)
-    role = (current_user.role or "").strip().lower()
-    if role in ["director", "executive director"]:
+    role = " ".join((current_user.role or "").strip().lower().replace("_", " ").split())
+    if role in ["director", "executive director", "auditor", "internal auditor", "chief auditor"]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access Denied: Director accounts have read-only institutional audit access."
+            detail="Access Denied: Executive and audit oversight accounts have read-only access."
         )
 
 
@@ -264,14 +264,16 @@ def _resolve_scope_and_branches(
     is_bm = role in ["BM", "Branch Manager"]
     is_am = role in ["AM", "Area Manager"]
 
-    res_b = uow.client.table("branches").select("branch_id, name").eq("is_active", True).order("name").execute()
-    branch_rows = res_b.data or []
+    from config.roles import is_non_branch_label, is_operational_branch_row
+
+    res_b = uow.client.table("branches").select("branch_id, name, code, is_operational").eq("is_active", True).order("name").execute()
+    branch_rows = [b for b in (res_b.data or []) if is_operational_branch_row(b)]
     branch_name_to_id = {b["name"]: b["branch_id"] for b in branch_rows}
 
     if is_bm:
         scope_level = "BRANCH"
         branch_name = current_user.branch
-        if not branch_name:
+        if is_non_branch_label(branch_name):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Authenticated Branch Manager has no assigned branch."
@@ -708,9 +710,10 @@ def get_area_comparison(
     elif isinstance(resolved_ids, list):
         assigned_branch_ids = resolved_ids
     else:
-        # Institutional scope: all active branch IDs
-        res_b = uow.client.table("branches").select("branch_id").eq("is_active", True).execute()
-        assigned_branch_ids = [b["branch_id"] for b in (res_b.data or [])]
+        # Institutional scope: all active operational branch IDs
+        from config.roles import is_operational_branch_row
+        res_b = uow.client.table("branches").select("branch_id, name, code, is_operational").eq("is_active", True).execute()
+        assigned_branch_ids = [b["branch_id"] for b in (res_b.data or []) if b.get("branch_id") and is_operational_branch_row(b)]
 
     if _is_executive_admin(current_user):
         ref_year, ref_month = _resolve_period_year_month(year, month, as_of_date, end_date)

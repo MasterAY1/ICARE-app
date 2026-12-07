@@ -146,6 +146,19 @@ class _ScProcurementTabState extends ConsumerState<ScProcurementTab> {
     if (saved == true) await _load();
   }
 
+  Future<void> _openBulkPricingDialog(List<Map<String, dynamic>> scopeRows) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => _BulkCostPricingDialog(
+        catalogRows: scopeRows,
+        allCatalogRows: _catalog,
+        api: ref.read(procurementApiServiceProvider),
+        onSaved: (msg) => widget.onFlash(msg),
+      ),
+    );
+    if (saved == true) await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
@@ -188,8 +201,13 @@ class _ScProcurementTabState extends ConsumerState<ScProcurementTab> {
               }),
             ),
           ],
-          actions: [
+            actions: [
             if (widget.canWrite) ...[
+              OutlinedButton.icon(
+                onPressed: all.isEmpty ? null : () => _openBulkPricingDialog(all),
+                icon: const Icon(Icons.price_change_outlined, size: 17),
+                label: const Text('Bulk Update Costs'),
+              ),
               OutlinedButton.icon(
                 onPressed: _catalog.isEmpty ? null : () => _openGrnDialog(),
                 icon: const Icon(Icons.local_shipping_outlined, size: 17),
@@ -1129,6 +1147,286 @@ class _ScInventoryTabState extends ConsumerState<ScInventoryTab> {
             ),
           ),
         ],
+      ],
+    );
+  }
+}
+
+class _BulkCostPricingDialog extends StatefulWidget {
+  final List<Map<String, dynamic>> catalogRows;
+  final List<Map<String, dynamic>> allCatalogRows;
+  final ProcurementApiService api;
+  final void Function(String message) onSaved;
+
+  const _BulkCostPricingDialog({
+    required this.catalogRows,
+    required this.allCatalogRows,
+    required this.api,
+    required this.onSaved,
+  });
+
+  @override
+  State<_BulkCostPricingDialog> createState() => _BulkCostPricingDialogState();
+}
+
+class _BulkCostPricingDialogState extends State<_BulkCostPricingDialog> {
+  bool _csvMode = false;
+  bool _saving = false;
+  String? _error;
+  final _csvCtrl = TextEditingController();
+  final Map<String, TextEditingController> _rowCtrls = {};
+  late final List<Map<String, dynamic>> _editableRows;
+  late final Map<String, Map<String, dynamic>> _bySku;
+
+  @override
+  void initState() {
+    super.initState();
+    _bySku = {
+      for (final row in widget.allCatalogRows)
+        if ((row['sku_code']?.toString() ?? '').trim().isNotEmpty)
+          row['sku_code'].toString().trim().toUpperCase(): row,
+    };
+    _editableRows = widget.catalogRows.take(50).toList();
+    for (final row in _editableRows) {
+      final id = row['item_id']?.toString() ?? '';
+      final cost = (row['unit_cost_price'] as num?)?.toDouble() ?? 0.0;
+      _rowCtrls[id] = TextEditingController(text: cost > 0 ? cost.toStringAsFixed(0) : '');
+    }
+  }
+
+  @override
+  void dispose() {
+    _csvCtrl.dispose();
+    for (final c in _rowCtrls.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  List<Map<String, dynamic>> _buildPayloadPreserveRetail(
+    Map<String, dynamic> cat,
+    double costVal, {
+    double? cashOverride,
+  }) {
+    final cash = cashOverride ?? ((cat['cash_and_carry_price'] as num?)?.toDouble() ?? 0.0);
+    final p60 = (cat['easy_buy_60d_price'] as num?)?.toDouble();
+    final p120 = (cat['easy_buy_120d_price'] as num?)?.toDouble();
+    return [
+      {
+        'item_id': cat['item_id']?.toString(),
+        'sku_code': cat['sku_code']?.toString(),
+        'unit_cost_price': costVal,
+        'cash_and_carry_price': cash,
+        if (p60 != null && p60 > 0) 'easy_buy_60d_price': p60,
+        if (p120 != null && p120 > 0) 'easy_buy_120d_price': p120,
+      }
+    ];
+  }
+
+  List<Map<String, dynamic>> _parseUpdates() {
+    final updates = <Map<String, dynamic>>[];
+    if (!_csvMode) {
+      for (final row in _editableRows) {
+        final id = row['item_id']?.toString() ?? '';
+        final raw = _rowCtrls[id]?.text.trim() ?? '';
+        if (raw.isEmpty) continue;
+        final val = double.tryParse(raw.replaceAll(',', ''));
+        if (val == null || val < 0) {
+          throw FormatException('Invalid unit cost "$raw" for ${row['sku_code'] ?? row['item_name']}.');
+        }
+        final oldCost = (row['unit_cost_price'] as num?)?.toDouble() ?? 0.0;
+        if ((val - oldCost).abs() > 0.001) {
+          updates.addAll(_buildPayloadPreserveRetail(row, val));
+        }
+      }
+      return updates;
+    }
+
+    final lines = _csvCtrl.text.split(RegExp(r'\r?\n'));
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i].trim();
+      if (line.isEmpty) continue;
+      if (i == 0 && line.toLowerCase().contains('sku')) continue;
+      final parts = line.split(',').map((p) => p.trim()).toList();
+      if (parts.length < 2) {
+        throw FormatException('Line ${i + 1}: expected "sku_code,unit_cost_price".');
+      }
+      final sku = parts[0].toUpperCase();
+      final costVal = double.tryParse(parts[1]);
+      if (costVal == null || costVal < 0) {
+        throw FormatException('Line ${i + 1}: invalid cost price "${parts[1]}".');
+      }
+      double? cashOverride;
+      if (parts.length >= 3 && parts[2].isNotEmpty) {
+        cashOverride = double.tryParse(parts[2]);
+        if (cashOverride == null || cashOverride < 0) {
+          throw FormatException('Line ${i + 1}: invalid cash price "${parts[2]}".');
+        }
+      }
+      final existing = _bySku[sku];
+      if (existing != null) {
+        updates.addAll(_buildPayloadPreserveRetail(existing, costVal, cashOverride: cashOverride));
+      } else {
+        updates.add({
+          'sku_code': sku,
+          'unit_cost_price': costVal,
+          if (cashOverride != null) 'cash_and_carry_price': cashOverride,
+        });
+      }
+    }
+    return updates;
+  }
+
+  Future<void> _submit() async {
+    List<Map<String, dynamic>> updates;
+    try {
+      updates = _parseUpdates();
+    } on FormatException catch (e) {
+      setState(() => _error = e.message);
+      return;
+    }
+    if (updates.isEmpty) {
+      setState(() => _error = 'Enter at least one changed unit cost price before submitting.');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final res = await widget.api.bulkUpdatePrices(updates);
+      final count = res['updated_count'] ?? updates.length;
+      widget.onSaved('Updated unit costs for $count catalog SKU(s).');
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = AppErrorDetails.from(e).message;
+        _saving = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = IcareSurfaceTokens.of(context);
+    return AlertDialog(
+      title: const Text('Bulk Update Asset Cost Prices'),
+      content: SizedBox(
+        width: 660,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ChoiceChip(
+                    label: Text('Inline Grid (Top ${_editableRows.length})'),
+                    selected: !_csvMode,
+                    onSelected: (_) => setState(() {
+                      _csvMode = false;
+                      _error = null;
+                    }),
+                  ),
+                  ChoiceChip(
+                    label: const Text('CSV Paste (Unlimited SKUs)'),
+                    selected: _csvMode,
+                    onSelected: (_) => setState(() {
+                      _csvMode = true;
+                      _error = null;
+                    }),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (_error != null) ...[
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(color: tokens.dangerBg, borderRadius: BorderRadius.circular(8)),
+                  child: Text(_error!, style: TextStyle(color: tokens.dangerText, fontSize: 12.5)),
+                ),
+                const SizedBox(height: 10),
+              ],
+              if (!_csvMode) ...[
+                Text(
+                  'Enter unit cost prices for filtered catalog items. Existing Cash & Easy-Buy selling prices are preserved automatically.',
+                  style: TextStyle(fontSize: 12, color: tokens.textMuted),
+                ),
+                const SizedBox(height: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 340),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: _editableRows.length,
+                    separatorBuilder: (_, __) => Divider(height: 8, color: tokens.borderSubtle),
+                    itemBuilder: (_, idx) {
+                      final row = _editableRows[idx];
+                      final id = row['item_id']?.toString() ?? '';
+                      return Row(
+                        children: [
+                          SizedBox(
+                            width: 110,
+                            child: Text(
+                              row['sku_code']?.toString() ?? '',
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textSecondary),
+                            ),
+                          ),
+                          Expanded(
+                            child: Text(
+                              row['item_name']?.toString() ?? '',
+                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: tokens.textPrimary),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          SizedBox(
+                            width: 135,
+                            child: TextField(
+                              controller: _rowCtrls[id],
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              decoration: const InputDecoration(
+                                labelText: 'Unit Cost',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ] else ...[
+                Text(
+                  'Paste lines formatted as: sku_code,unit_cost_price[,cash_and_carry_price]',
+                  style: TextStyle(fontSize: 12, color: tokens.textMuted),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _csvCtrl,
+                  minLines: 7,
+                  maxLines: 12,
+                  decoration: const InputDecoration(
+                    hintText: 'sku_code,unit_cost_price\nTV-001,185000\nFRG-002,240000',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: _saving ? null : () => Navigator.pop(context, false), child: const Text('Cancel')),
+        ElevatedButton.icon(
+          onPressed: _saving ? null : _submit,
+          icon: const Icon(Icons.save_outlined, size: 17),
+          label: Text(_saving ? 'Updating...' : 'Apply Cost Updates'),
+        ),
       ],
     );
   }

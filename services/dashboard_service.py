@@ -1593,8 +1593,11 @@ class DashboardService:
 
         total_sav = 0.0
         try:
-            res_b = uow.client.table("branches").select("name").execute()
+            from config.roles import is_operational_branch_row
+            res_b = uow.client.table("branches").select("name, code, is_operational").execute()
             for b in (res_b.data or []):
+                if not is_operational_branch_row(b):
+                    continue
                 try:
                     b_sav = SavingsService.get_branch_totals(uow, b["name"]).get("total_active_savings", 0.0)
                     total_sav += b_sav

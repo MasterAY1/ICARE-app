@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -44,6 +45,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
   final TextEditingController _newPasswordController = TextEditingController();
   final TextEditingController _confirmPasswordController =
       TextEditingController();
+  final TextEditingController _fpIdentifierCtrl = TextEditingController();
+  final TextEditingController _fpCodeCtrl = TextEditingController();
+  final TextEditingController _fpNewPwCtrl = TextEditingController();
+  final TextEditingController _fpConfirmPwCtrl = TextEditingController();
 
   final FocusNode _usernameFocus = FocusNode();
   final FocusNode _passwordFocus = FocusNode();
@@ -52,10 +57,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
 
   late AuthEntryMode _entryMode;
 
+  bool _forgotPasswordMode = false;
+  int _forgotPasswordStep = 0;
+  bool _fpBusy = false;
+  String? _fpInfoMessage;
+  String? _mfaResendNotice;
+  String? _loginSuccessNotice;
+  int _resendCooldownSeconds = 0;
+  Timer? _resendTimer;
+
   bool _obscurePassword = true;
   bool _obscureCurrentPassword = true;
   bool _obscureNewPassword = true;
   bool _obscureConfirmPassword = true;
+  bool _obscureFpNewPw = true;
+  bool _obscureFpConfirmPw = true;
   String? _localValidationError;
 
   late final AnimationController _entranceCtrl;
@@ -109,6 +125,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
 
   @override
   void dispose() {
+    _resendTimer?.cancel();
     _usernameController.dispose();
     _passwordController.dispose();
     _tokenController.dispose();
@@ -116,6 +133,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     _currentPasswordController.dispose();
     _newPasswordController.dispose();
     _confirmPasswordController.dispose();
+    _fpIdentifierCtrl.dispose();
+    _fpCodeCtrl.dispose();
+    _fpNewPwCtrl.dispose();
+    _fpConfirmPwCtrl.dispose();
     _usernameFocus.dispose();
     _passwordFocus.dispose();
     _mfaCodeFocus.dispose();
@@ -123,6 +144,130 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     _entranceCtrl.dispose();
     _shakeCtrl.dispose();
     super.dispose();
+  }
+
+  void _startResendCooldown([int seconds = 60]) {
+    _resendTimer?.cancel();
+    if (!mounted || seconds <= 0) {
+      setState(() => _resendCooldownSeconds = 0);
+      return;
+    }
+    setState(() => _resendCooldownSeconds = seconds);
+    _resendTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_resendCooldownSeconds <= 1) {
+        timer.cancel();
+        setState(() => _resendCooldownSeconds = 0);
+      } else {
+        setState(() => _resendCooldownSeconds -= 1);
+      }
+    });
+  }
+
+  Future<void> _handleResendMfaCode() async {
+    if (_resendCooldownSeconds > 0) return;
+    setState(() {
+      _localValidationError = null;
+      _mfaResendNotice = null;
+    });
+    final res = await ref.read(authControllerProvider.notifier).resendMfaCode();
+    if (!mounted) return;
+    if (res.success) {
+      setState(() => _mfaResendNotice = res.message);
+      _startResendCooldown(res.cooldownSeconds > 0 ? res.cooldownSeconds : 60);
+    } else {
+      if (res.cooldownSeconds > 0) {
+        _startResendCooldown(res.cooldownSeconds);
+      }
+      _triggerErrorShake(res.message);
+    }
+  }
+
+  Future<void> _handleForgotPasswordRequest({bool stayOnCodeStep = false}) async {
+    final identifier = _fpIdentifierCtrl.text.trim();
+    if (identifier.length < 2) {
+      _triggerErrorShake('Enter your staff username or verified email address.');
+      return;
+    }
+    setState(() {
+      _fpBusy = true;
+      _localValidationError = null;
+      _fpInfoMessage = null;
+    });
+    final res = await ref
+        .read(authControllerProvider.notifier)
+        .requestForgotPasswordOtp(identifier);
+    if (!mounted) return;
+    setState(() {
+      _fpBusy = false;
+      if (res.success) {
+        _fpInfoMessage = res.message;
+        _forgotPasswordStep = 1;
+      } else if (stayOnCodeStep) {
+        _forgotPasswordStep = 1;
+      }
+    });
+    if (res.success) {
+      _startResendCooldown(60);
+    } else {
+      _triggerErrorShake(res.message);
+    }
+  }
+
+  Future<void> _handleForgotPasswordConfirm() async {
+    final identifier = _fpIdentifierCtrl.text.trim();
+    final code = _fpCodeCtrl.text.trim();
+    final newPw = _fpNewPwCtrl.text.trim();
+    final confPw = _fpConfirmPwCtrl.text.trim();
+
+    if (identifier.length < 2) {
+      _triggerErrorShake('Enter your staff username or verified email address.');
+      return;
+    }
+    if (code.length < 6) {
+      _triggerErrorShake('Enter the 6-digit verification code sent to your email.');
+      return;
+    }
+    if (newPw.length < 8) {
+      _triggerErrorShake('New password must be at least 8 characters long.');
+      return;
+    }
+    if (newPw != confPw) {
+      _triggerErrorShake('Password confirmation does not match.');
+      return;
+    }
+
+    setState(() {
+      _fpBusy = true;
+      _localValidationError = null;
+      _fpInfoMessage = null;
+    });
+    final res = await ref.read(authControllerProvider.notifier).confirmForgotPassword(
+          identifier: identifier,
+          code: code,
+          newPassword: newPw,
+        );
+    if (!mounted) return;
+    if (res.success) {
+      _resendTimer?.cancel();
+      setState(() {
+        _fpBusy = false;
+        _forgotPasswordMode = false;
+        _forgotPasswordStep = 0;
+        _resendCooldownSeconds = 0;
+        _fpInfoMessage = null;
+        _loginSuccessNotice = res.message;
+        _fpCodeCtrl.clear();
+        _fpNewPwCtrl.clear();
+        _fpConfirmPwCtrl.clear();
+      });
+    } else {
+      setState(() => _fpBusy = false);
+      _triggerErrorShake(res.message);
+    }
   }
 
   void _triggerErrorShake(String message) {
@@ -159,7 +304,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       return;
     }
 
-    setState(() => _localValidationError = null);
+    setState(() {
+      _localValidationError = null;
+      _loginSuccessNotice = null;
+    });
     await ref.read(authControllerProvider.notifier).login(
           username: username,
           password: password,
@@ -214,8 +362,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
   }
 
   void _handleCancelChallenge() {
+    _resendTimer?.cancel();
     _clearChallengeInputs();
-    setState(() => _localValidationError = null);
+    setState(() {
+      _localValidationError = null;
+      _mfaResendNotice = null;
+      _resendCooldownSeconds = 0;
+    });
     ref.read(authControllerProvider.notifier).cancelChallenge();
   }
 
@@ -678,7 +831,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
             authState.isSubmitting);
 
     final bool isInChallengeState = authState is AuthStateMfaRequired ||
-        authState is AuthStatePasswordChangeRequired;
+        authState is AuthStatePasswordChangeRequired ||
+        _forgotPasswordMode;
 
     final Widget card = Container(
       decoration: BoxDecoration(
@@ -792,14 +946,24 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     IconData badgeIcon;
 
     if (authState is AuthStateMfaRequired) {
+      final isEmailOtp = authState.mfaMethod == 'email_otp';
       title = 'Two-Factor Verification';
-      subtitle =
-          'Enter your 6-digit authenticator or recovery code to continue.';
-      badgeIcon = Icons.verified_user_outlined;
+      subtitle = isEmailOtp
+          ? (authState.mfaDestination != null
+              ? 'Enter the 6-digit code sent to ${authState.mfaDestination}.'
+              : 'Enter the 6-digit code sent to your verified email.')
+          : 'Enter your 6-digit authenticator or recovery code to continue.';
+      badgeIcon = isEmailOtp ? Icons.mark_email_read_outlined : Icons.verified_user_outlined;
     } else if (authState is AuthStatePasswordChangeRequired) {
       title = 'First-Time Account Activation';
       subtitle = 'Replace your temporary password with a personal password.';
       badgeIcon = Icons.password_rounded;
+    } else if (_forgotPasswordMode) {
+      title = 'Password Recovery';
+      subtitle = _forgotPasswordStep == 0
+          ? 'Verify your account with a 6-digit code sent to your confirmed email.'
+          : 'Enter the 6-digit email verification code and choose a new password.';
+      badgeIcon = Icons.mark_email_read_outlined;
     } else if (_entryMode == AuthEntryMode.onboardingAccess) {
       title = 'Branch & Officer Onboarding';
       subtitle =
@@ -860,6 +1024,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
   String _activeBodyKey(AuthState authState) {
     if (authState is AuthStateMfaRequired) return 'state_mfa';
     if (authState is AuthStatePasswordChangeRequired) return 'state_pw_change';
+    if (_forgotPasswordMode) return 'mode_forgot_pw_$_forgotPasswordStep';
     return _entryMode == AuthEntryMode.onboardingAccess
         ? 'mode_onboarding'
         : 'mode_signin';
@@ -881,15 +1046,22 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     final String? errorMsg = _resolveErrorBanner(authState);
 
     if (authState is AuthStateMfaRequired) {
+      final bool isEmailOtp = authState.mfaMethod == 'email_otp';
+      final String mfaTitle = isEmailOtp
+          ? 'Email Verification Code Sent'
+          : 'Authenticator Verification Required';
+      final String mfaDesc = isEmailOtp && authState.mfaDestination != null
+          ? 'Code sent to ${authState.mfaDestination}. ${authState.message}'
+          : (authState.username.isNotEmpty
+              ? '${authState.username}: ${authState.message}'
+              : authState.message);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _buildInfoCallout(
-            icon: Icons.security_rounded,
-            title: 'Authenticator Verification Required',
-            description: authState.username.isNotEmpty
-                ? '${authState.username}: ${authState.message}'
-                : authState.message,
+            icon: isEmailOtp ? Icons.mark_email_read_outlined : Icons.security_rounded,
+            title: mfaTitle,
+            description: mfaDesc,
           ),
           const SizedBox(height: 14),
           IcareAuthField(
@@ -904,6 +1076,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
             tabularDigits: true,
             onSubmitted: (_) => _handleMfaSubmit(),
           ),
+          if (_mfaResendNotice != null) ...[
+            const SizedBox(height: 12),
+            _buildInfoCallout(
+              icon: Icons.check_circle_outline_rounded,
+              title: 'Verification Code Resent',
+              description: _mfaResendNotice!,
+            ),
+          ],
           if (errorMsg != null) ...[
             const SizedBox(height: 14),
             _buildErrorBanner(errorMsg),
@@ -914,7 +1094,27 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
             label: 'Verify & Complete Sign-In',
             onPressed: _handleMfaSubmit,
           ),
-          const SizedBox(height: 8),
+          if (isEmailOtp) ...[
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: (isLoading || _resendCooldownSeconds > 0)
+                  ? null
+                  : _handleResendMfaCode,
+              child: Text(
+                _resendCooldownSeconds > 0
+                    ? 'Resend Code (${_resendCooldownSeconds}s)'
+                    : 'Resend Verification Code',
+                style: TextStyle(
+                  color: _resendCooldownSeconds > 0
+                      ? IcareSurfaceTokens.of(context).textMuted
+                      : IcareSurfaceTokens.of(context).brandPrimary,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 4),
           TextButton(
             onPressed: isLoading ? null : _handleCancelChallenge,
             child: Text(
@@ -1031,6 +1231,162 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       );
     }
 
+    if (_forgotPasswordMode) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildInfoCallout(
+            icon: Icons.info_outline_rounded,
+            title: 'Verified Staff Recovery',
+            description:
+                'Available for staff with a confirmed email address. Credit Officers should contact their supervising Branch Manager for password resets.',
+          ),
+          const SizedBox(height: 14),
+          IcareAuthField(
+            controller: _fpIdentifierCtrl,
+            enabled: !_fpBusy,
+            label: 'Staff Username or Verified Email',
+            hint: 'e.g. a.okafor or staff@gmail.com',
+            prefixIcon: Icons.alternate_email_rounded,
+            keyboardType: TextInputType.emailAddress,
+            textInputAction: _forgotPasswordStep == 0
+                ? TextInputAction.done
+                : TextInputAction.next,
+            onSubmitted: _forgotPasswordStep == 0
+                ? (_) => _handleForgotPasswordRequest()
+                : null,
+          ),
+          if (_forgotPasswordStep == 1) ...[
+            const SizedBox(height: 12),
+            IcareAuthField(
+              controller: _fpCodeCtrl,
+              enabled: !_fpBusy,
+              label: '6-Digit Reset Code',
+              hint: 'Enter the code from your inbox',
+              prefixIcon: Icons.pin_outlined,
+              tabularDigits: true,
+            ),
+            const SizedBox(height: 12),
+            IcareAuthField(
+              controller: _fpNewPwCtrl,
+              enabled: !_fpBusy,
+              label: 'New Password (min 8 chars)',
+              hint: 'Choose a strong password',
+              prefixIcon: Icons.lock_outline_rounded,
+              obscureText: _obscureFpNewPw,
+              suffixIcon: _visibilityButton(
+                obscured: _obscureFpNewPw,
+                tooltip: _obscureFpNewPw ? 'Show password' : 'Hide password',
+                onPressed: () {
+                  setState(() => _obscureFpNewPw = !_obscureFpNewPw);
+                },
+              ),
+            ),
+            const SizedBox(height: 12),
+            IcareAuthField(
+              controller: _fpConfirmPwCtrl,
+              enabled: !_fpBusy,
+              label: 'Confirm New Password',
+              hint: 'Re-enter your new password',
+              prefixIcon: Icons.lock_reset_rounded,
+              obscureText: _obscureFpConfirmPw,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _handleForgotPasswordConfirm(),
+              suffixIcon: _visibilityButton(
+                obscured: _obscureFpConfirmPw,
+                tooltip: _obscureFpConfirmPw ? 'Show password' : 'Hide password',
+                onPressed: () {
+                  setState(() => _obscureFpConfirmPw = !_obscureFpConfirmPw);
+                },
+              ),
+            ),
+          ],
+          if (_fpInfoMessage != null) ...[
+            const SizedBox(height: 12),
+            _buildInfoCallout(
+              icon: Icons.mark_email_read_outlined,
+              title: 'Recovery Check',
+              description: _fpInfoMessage!,
+            ),
+          ],
+          if (errorMsg != null) ...[
+            const SizedBox(height: 12),
+            _buildErrorBanner(errorMsg),
+          ],
+          const SizedBox(height: 16),
+          IcareTactilePrimaryButton(
+            isLoading: _fpBusy,
+            label: _forgotPasswordStep == 0
+                ? 'Send 6-Digit Reset Code'
+                : 'Reset Password',
+            onPressed: _forgotPasswordStep == 0
+                ? _handleForgotPasswordRequest
+                : _handleForgotPasswordConfirm,
+          ),
+          const SizedBox(height: 8),
+          if (_forgotPasswordStep == 0)
+            TextButton(
+              onPressed: _fpBusy
+                  ? null
+                  : () {
+                      setState(() {
+                        _forgotPasswordStep = 1;
+                        _localValidationError = null;
+                      });
+                    },
+              child: Text(
+                'Already received a reset code?',
+                style: TextStyle(
+                  color: IcareSurfaceTokens.of(context).brandPrimary,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            )
+          else
+            TextButton(
+              onPressed: (_fpBusy || _resendCooldownSeconds > 0)
+                  ? null
+                  : () => _handleForgotPasswordRequest(stayOnCodeStep: true),
+              child: Text(
+                _resendCooldownSeconds > 0
+                    ? 'Resend Code (${_resendCooldownSeconds}s)'
+                    : 'Resend 6-Digit Reset Code',
+                style: TextStyle(
+                  color: _resendCooldownSeconds > 0
+                      ? IcareSurfaceTokens.of(context).textMuted
+                      : IcareSurfaceTokens.of(context).brandPrimary,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          TextButton(
+            onPressed: _fpBusy
+                ? null
+                : () {
+                    _resendTimer?.cancel();
+                    setState(() {
+                      _forgotPasswordMode = false;
+                      _forgotPasswordStep = 0;
+                      _resendCooldownSeconds = 0;
+                      _localValidationError = null;
+                      _fpInfoMessage = null;
+                    });
+                  },
+            child: Text(
+              'Back to Sign-In',
+              style: TextStyle(
+                color: IcareSurfaceTokens.of(context).textMuted,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
     if (_entryMode == AuthEntryMode.onboardingAccess) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1060,6 +1416,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_loginSuccessNotice != null) ...[
+            _buildInfoCallout(
+              icon: Icons.check_circle_outline_rounded,
+              title: 'Password Updated',
+              description: _loginSuccessNotice!,
+            ),
+            const SizedBox(height: 14),
+          ],
           IcareAuthField(
             controller: _usernameController,
             focusNode: _usernameFocus,
@@ -1099,7 +1463,36 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
             label: 'Sign In to Core Banking',
             onPressed: _handleLogin,
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
+          Center(
+            child: TextButton(
+              onPressed: isLoading
+                  ? null
+                  : () {
+                      setState(() {
+                        _forgotPasswordMode = true;
+                        _forgotPasswordStep = 0;
+                        _localValidationError = null;
+                        _fpInfoMessage = null;
+                        _loginSuccessNotice = null;
+                        if (_fpIdentifierCtrl.text.trim().isEmpty &&
+                            _usernameController.text.trim().isNotEmpty) {
+                          _fpIdentifierCtrl.text =
+                              _usernameController.text.trim();
+                        }
+                      });
+                    },
+              child: Text(
+                'Forgot password?',
+                style: TextStyle(
+                  color: IcareSurfaceTokens.of(context).textSecondary,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
           Center(
             child: TextButton.icon(
               onPressed: isLoading

@@ -15,11 +15,13 @@ import '../../../../core/widgets/icare_section_header.dart';
 import '../../../../core/widgets/icare_skeleton_loader.dart';
 import '../../data/datasources/user_management_api_service.dart';
 import '../../data/models/user_management_models.dart';
+import '../../../hr/presentation/widgets/staff_dossier_dialog.dart';
 import '../providers/user_management_providers.dart';
 import 'um_shared_widgets.dart';
 
 class UmDirectoryTab extends ConsumerStatefulWidget {
   final bool isAdmin;
+  final bool isHr;
   final bool isBm;
   final bool isAm;
   final UmFlashCallback onFlash;
@@ -27,6 +29,7 @@ class UmDirectoryTab extends ConsumerStatefulWidget {
   const UmDirectoryTab({
     super.key,
     required this.isAdmin,
+    this.isHr = false,
     required this.isBm,
     required this.isAm,
     required this.onFlash,
@@ -41,6 +44,8 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
   String _selectedBranchFilter = 'ALL';
   String _statusRoleFilter = 'ALL';
   bool _isMutating = false;
+  List<BranchOptionItemModel> _availableBranches = const [];
+  List<HeadOfficeUnitOptionModel> _availableHoUnits = const [];
 
   @override
   void dispose() {
@@ -64,6 +69,8 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
         onRetry: () => ref.invalidate(userDirectoryProvider),
       ),
       data: (data) {
+        _availableBranches = data.availableBranches;
+        _availableHoUnits = data.availableHeadOfficeUnits;
         final scopedUsers = filterScopedUsers(
           data.users,
           isBm: widget.isBm,
@@ -71,29 +78,45 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
           currentUserId: currentUid,
         );
 
+        final hasHeadOfficeUsers = scopedUsers.any(
+          (u) => u.isHeadOfficeOrArea || (u.branchName ?? '').trim().isEmpty,
+        );
         final branchNames = <String>{
           ...data.availableBranches
               .map((b) => b.name.trim())
-              .where((b) => b.isNotEmpty),
+              .where((b) => b.isNotEmpty && b.toLowerCase() != 'head office'),
           ...scopedUsers
+              .where((u) => !u.isHeadOfficeOrArea)
               .map((u) => (u.branchName ?? '').trim())
-              .where((b) => b.isNotEmpty),
+              .where((b) => b.isNotEmpty && b.toLowerCase() != 'head office'),
         }.toList()
           ..sort();
 
         if (_selectedBranchFilter != 'ALL' &&
+            _selectedBranchFilter != 'HEAD_OFFICE' &&
             !branchNames.any(
               (b) => b.toLowerCase() == _selectedBranchFilter.toLowerCase(),
             )) {
           _selectedBranchFilter = 'ALL';
         }
+        if (_selectedBranchFilter == 'HEAD_OFFICE' && !hasHeadOfficeUsers) {
+          _selectedBranchFilter = 'ALL';
+        }
 
         final q = _searchCtrl.text.trim().toLowerCase();
         final filtered = scopedUsers.where((u) {
-          if (_selectedBranchFilter != 'ALL' &&
-              (u.branchName ?? '').trim().toLowerCase() !=
-                  _selectedBranchFilter.trim().toLowerCase()) {
-            return false;
+          if (_selectedBranchFilter != 'ALL') {
+            if (_selectedBranchFilter == 'HEAD_OFFICE') {
+              if (!u.isHeadOfficeOrArea &&
+                  (u.branchName ?? '').trim().isNotEmpty &&
+                  (u.branchName ?? '').trim().toLowerCase() != 'head office') {
+                return false;
+              }
+            } else if (u.isHeadOfficeOrArea ||
+                (u.branchName ?? '').trim().toLowerCase() !=
+                    _selectedBranchFilter.trim().toLowerCase()) {
+              return false;
+            }
           }
           if (_statusRoleFilter == 'ACTIVE' && !u.isActive) return false;
           if (_statusRoleFilter == 'INACTIVE' && u.isActive) return false;
@@ -110,7 +133,7 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
             return u.fullName.toLowerCase().contains(q) ||
                 u.username.toLowerCase().contains(q) ||
                 u.role.toLowerCase().contains(q) ||
-                (u.branchName ?? '').toLowerCase().contains(q);
+                u.displayLocationLabel.toLowerCase().contains(q);
           }
           return true;
         }).toList();
@@ -182,9 +205,9 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
                                 : null,
                           ),
                         ),
-                        if (!widget.isBm && branchNames.isNotEmpty) ...[
+                        if (!widget.isBm && (branchNames.isNotEmpty || hasHeadOfficeUsers)) ...[
                           const SizedBox(height: 10),
-                          _buildBranchDropdown(branchNames, tokens),
+                          _buildBranchDropdown(branchNames, tokens, includeHeadOffice: hasHeadOfficeUsers),
                         ],
                       ] else
                         Row(
@@ -196,7 +219,7 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
                                 onChanged: (_) => setState(() {}),
                                 decoration: umInputDecoration(
                                   context,
-                                  hint: 'Search by name, username, role, or branch...',
+                                  hint: 'Search by name, username, role, or location...',
                                   prefixIcon: const Icon(Icons.search, size: 18),
                                   suffixIcon: _searchCtrl.text.isNotEmpty
                                       ? IconButton(
@@ -210,11 +233,11 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
                                 ),
                               ),
                             ),
-                            if (!widget.isBm && branchNames.isNotEmpty) ...[
+                            if (!widget.isBm && (branchNames.isNotEmpty || hasHeadOfficeUsers)) ...[
                               const SizedBox(width: 12),
                               Expanded(
                                 flex: 2,
-                                child: _buildBranchDropdown(branchNames, tokens),
+                                child: _buildBranchDropdown(branchNames, tokens, includeHeadOffice: hasHeadOfficeUsers),
                               ),
                             ],
                           ],
@@ -235,7 +258,7 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
                               const SizedBox(width: 8),
                               _filterChip('BM', 'Managers'),
                             ],
-                            if (widget.isAdmin) ...[
+                            if (widget.isAdmin || widget.isHr) ...[
                               const SizedBox(width: 8),
                               _filterChip('AM', 'Area Managers'),
                             ],
@@ -489,20 +512,27 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
 
   Widget _buildBranchDropdown(
     List<String> branchNames,
-    IcareSurfaceTokens tokens,
-  ) {
-    final items = ['ALL', ...branchNames];
+    IcareSurfaceTokens tokens, {
+    bool includeHeadOffice = false,
+  }) {
+    final items = [
+      'ALL',
+      if (includeHeadOffice) 'HEAD_OFFICE',
+      ...branchNames,
+    ];
     return DropdownButtonFormField<String>(
-      value: _selectedBranchFilter,
+      value: items.contains(_selectedBranchFilter) ? _selectedBranchFilter : 'ALL',
       isExpanded: true,
       dropdownColor: tokens.surfaceElevated,
-      decoration: umInputDecoration(context, label: 'Branch Filter'),
+      decoration: umInputDecoration(context, label: 'Location Filter'),
       items: items
           .map(
             (b) => DropdownMenuItem(
               value: b,
               child: Text(
-                b == 'ALL' ? 'All Branches' : b,
+                b == 'ALL'
+                    ? 'All Locations'
+                    : (b == 'HEAD_OFFICE' ? 'Head Office Units' : b),
                 overflow: TextOverflow.ellipsis,
               ),
             ),
@@ -545,7 +575,7 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
         DataColumn(label: Text('Staff Member')),
         DataColumn(label: Text('Username')),
         DataColumn(label: Text('Role')),
-        DataColumn(label: Text('Branch')),
+        DataColumn(label: Text('Unit / Branch')),
         DataColumn(label: Text('Status')),
         DataColumn(label: Text('Last Login')),
         DataColumn(label: Text('Actions')),
@@ -595,7 +625,7 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
               ),
             ),
             DataCell(umRoleBadge(context, u.role)),
-            DataCell(Text(u.branchName?.isNotEmpty == true ? u.branchName! : 'Head Office')),
+            DataCell(Text(u.displayLocationLabel)),
             DataCell(umActiveStatusBadge(u.isActive)),
             DataCell(
               Text(
@@ -613,6 +643,13 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
                         size: 18, color: tokens.brandPrimary),
                     onPressed: () => _openUserInspectorSheet(u),
                   ),
+                  if (widget.isAdmin || widget.isHr)
+                    IconButton(
+                      tooltip: 'Edit Staff Profile, Role & Assignment',
+                      icon: Icon(Icons.edit_outlined,
+                          size: 18, color: tokens.textSecondary),
+                      onPressed: _isMutating ? null : () => _openEditStaffDialog(u),
+                    ),
                   IconButton(
                     tooltip: u.isActive ? 'Deactivate Account' : 'Activate Account',
                     icon: Icon(
@@ -687,7 +724,7 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${u.username}  •  ${u.branchName?.isNotEmpty == true ? u.branchName! : 'Head Office'}',
+                        '${u.username}  •  ${u.displayLocationLabel}',
                         style: TextStyle(fontSize: 12, color: tokens.textMuted),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -722,6 +759,12 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
                   icon: const Icon(Icons.open_in_new, size: 14),
                   label: const Text('Inspect', style: TextStyle(fontSize: 12)),
                 ),
+                if (widget.isAdmin || widget.isHr)
+                  OutlinedButton.icon(
+                    onPressed: _isMutating ? null : () => _openEditStaffDialog(u),
+                    icon: const Icon(Icons.edit_outlined, size: 14),
+                    label: const Text('Edit Staff', style: TextStyle(fontSize: 12)),
+                  ),
                 OutlinedButton.icon(
                   onPressed: _isMutating
                       ? null
@@ -825,10 +868,8 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
                   Divider(color: tokens.borderSubtle, height: 24),
                   _detailRow(
                     tokens,
-                    'Assigned Branch',
-                    u.branchName?.isNotEmpty == true
-                        ? u.branchName!
-                        : 'Head Office / Multi-Branch',
+                    u.isHeadOfficeOrArea ? 'Controlling Unit' : 'Assigned Branch',
+                    u.displayLocationLabel,
                   ),
                   _detailRow(
                     tokens,
@@ -850,61 +891,153 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
                   Wrap(
                     spacing: 10,
                     runSpacing: 10,
-                    children: [
-                      ElevatedButton.icon(
-                        onPressed: _isMutating
-                            ? null
-                            : () {
-                                Navigator.of(sheetCtx).pop();
-                                _handleToggleStatus(u.id, !u.isActive);
-                              },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: tokens.brandPrimaryDark,
-                          foregroundColor: Colors.white,
-                        ),
-                        icon: Icon(
-                          u.isActive
-                              ? Icons.pause_circle_outline
-                              : Icons.play_circle_outline,
-                          size: 16,
-                        ),
-                        label: Text(
-                          u.isActive ? 'Deactivate Account' : 'Activate Account',
-                        ),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: _isMutating
-                            ? null
-                            : () {
-                                Navigator.of(sheetCtx).pop();
-                                _handleRevokeSessions(u);
-                              },
-                        icon: Icon(Icons.logout_rounded,
-                            size: 16, color: tokens.warningDot),
-                        label: Text(
-                          'Revoke Active Sessions',
-                          style: TextStyle(color: tokens.warningText),
-                        ),
-                      ),
-                      if (widget.isAdmin)
-                        OutlinedButton.icon(
-                          onPressed: _isMutating
-                              ? null
-                              : () {
-                                  Navigator.of(sheetCtx).pop();
-                                  _promptDoubleConfirmDelete(u);
-                                },
-                          style: OutlinedButton.styleFrom(
-                            side: BorderSide(color: tokens.dangerBorder),
+                    children: () {
+                      final authState = ref.read(authControllerProvider);
+                      final callerRole = authState is AuthStateAuthenticated
+                          ? authState.user.role
+                          : '';
+                      final callerIsSuper =
+                          IcareRoleUtils.isSuperAdmin(callerRole);
+                      final targetNorm = IcareRoleUtils.normalizeKey(u.role);
+                      final targetIsSuper =
+                          IcareRoleUtils.isSuperAdmin(u.role);
+                      final targetIsHrProtected = targetIsSuper ||
+                          targetNorm == 'admin' ||
+                          targetNorm == 'director' ||
+                          targetNorm == 'auditor';
+                      final canManageAccount = (widget.isAdmin &&
+                              (!targetIsSuper || callerIsSuper)) ||
+                          (widget.isHr && !targetIsHrProtected);
+                      final canDeletePermanent =
+                          widget.isAdmin && (!targetIsSuper || callerIsSuper);
+                      final canViewDossier = (widget.isAdmin &&
+                              (!targetIsSuper || callerIsSuper)) ||
+                          (widget.isHr && !targetIsHrProtected) ||
+                          widget.isBm ||
+                          widget.isAm;
+
+                      return <Widget>[
+                        if (!canManageAccount &&
+                            (widget.isHr || widget.isAdmin))
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: tokens.warningBg,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: tokens.warningBorder),
+                            ),
+                            child: Text(
+                              'Protected Account',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: tokens.warningText,
+                              ),
+                            ),
                           ),
-                          icon: Icon(Icons.delete_forever_outlined,
-                              size: 16, color: tokens.dangerDot),
-                          label: Text(
-                            'Permanent Delete',
-                            style: TextStyle(color: tokens.dangerText),
+                        if (canManageAccount)
+                          ElevatedButton.icon(
+                            onPressed: _isMutating
+                                ? null
+                                : () {
+                                    Navigator.of(sheetCtx).pop();
+                                    _handleToggleStatus(u.id, !u.isActive);
+                                  },
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: tokens.brandPrimaryDark,
+                              foregroundColor: Colors.white,
+                            ),
+                            icon: Icon(
+                              u.isActive
+                                  ? Icons.pause_circle_outline
+                                  : Icons.play_circle_outline,
+                              size: 16,
+                            ),
+                            label: Text(
+                              u.isActive
+                                  ? 'Deactivate (Reversible)'
+                                  : 'Activate Account',
+                            ),
                           ),
-                        ),
-                    ],
+                        if (canManageAccount)
+                          OutlinedButton.icon(
+                            onPressed: _isMutating
+                                ? null
+                                : () {
+                                    Navigator.of(sheetCtx).pop();
+                                    _openEditStaffDialog(u);
+                                  },
+                            icon: const Icon(Icons.edit_outlined, size: 16),
+                            label: const Text('Edit Staff Profile / Role / Branch'),
+                          ),
+                        if (canViewDossier)
+                          OutlinedButton.icon(
+                            onPressed: _isMutating
+                                ? null
+                                : () {
+                                    Navigator.of(sheetCtx).pop();
+                                    showStaffDossierDialog(
+                                      context,
+                                      ref,
+                                      userId: u.id,
+                                    );
+                                  },
+                            icon: const Icon(Icons.folder_shared_outlined,
+                                size: 16),
+                            label: const Text('HR Dossier'),
+                          ),
+                        if (canManageAccount)
+                          OutlinedButton.icon(
+                            onPressed: _isMutating
+                                ? null
+                                : () {
+                                    Navigator.of(sheetCtx).pop();
+                                    _handleRevokeSessions(u);
+                                  },
+                            icon: Icon(Icons.logout_rounded,
+                                size: 16, color: tokens.warningDot),
+                            label: Text(
+                              'Revoke Active Sessions',
+                              style: TextStyle(color: tokens.warningText),
+                            ),
+                          ),
+                        if (canManageAccount &&
+                            u.extraFields?['mfa_enabled'] == true)
+                          OutlinedButton.icon(
+                            onPressed: _isMutating
+                                ? null
+                                : () {
+                                    Navigator.of(sheetCtx).pop();
+                                    _handleResetUserMfa(u);
+                                  },
+                            icon: Icon(Icons.phonelink_erase_outlined,
+                                size: 16, color: tokens.warningDot),
+                            label: Text(
+                              'Reset 2FA',
+                              style: TextStyle(color: tokens.warningText),
+                            ),
+                          ),
+                        if (canDeletePermanent)
+                          OutlinedButton.icon(
+                            onPressed: _isMutating
+                                ? null
+                                : () {
+                                    Navigator.of(sheetCtx).pop();
+                                    _promptDoubleConfirmDelete(u);
+                                  },
+                            style: OutlinedButton.styleFrom(
+                              side: BorderSide(color: tokens.dangerBorder),
+                            ),
+                            icon: Icon(Icons.delete_forever_outlined,
+                                size: 16, color: tokens.dangerDot),
+                            label: Text(
+                              'Permanent Delete',
+                              style: TextStyle(color: tokens.dangerText),
+                            ),
+                          ),
+                      ];
+                    }(),
                   ),
                 ],
               ),
@@ -1020,6 +1153,320 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
       );
     } finally {
       if (mounted) setState(() => _isMutating = false);
+    }
+  }
+
+  Future<void> _handleResetUserMfa(UserListItemModel u) async {
+    final confirm = await showIcareDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final tokens = IcareSurfaceTokens.of(ctx);
+        return AlertDialog(
+          backgroundColor: tokens.surfaceElevated,
+          title: Text(
+            'Reset Two-Factor Authentication',
+            style: TextStyle(fontWeight: FontWeight.w700, color: tokens.textPrimary),
+          ),
+          content: Text(
+            'Clear two-factor authentication credentials for ${u.username} (${u.fullName})? They will sign in with their password and re-enroll if required.',
+            style: TextStyle(fontSize: 13, color: tokens.textSecondary),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFD97706),
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Reset 2FA'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirm != true) return;
+    setState(() => _isMutating = true);
+    try {
+      final res = await ref.read(userManagementApiServiceProvider).resetUserMfa(userId: u.id);
+      invalidateAllUserManagementProviders(ref);
+      widget.onFlash(res.message, isError: false);
+    } catch (e) {
+      widget.onFlash(
+        'Failed to reset 2FA: ${AppErrorDetails.from(e).message}',
+        isError: true,
+      );
+    } finally {
+      if (mounted) setState(() => _isMutating = false);
+    }
+  }
+
+  Future<void> _openEditStaffDialog(UserListItemModel u) async {
+    final authState = ref.read(authControllerProvider);
+    final callerRole = authState is AuthStateAuthenticated ? authState.user.role : '';
+    final callerIsSuper = IcareRoleUtils.isSuperAdmin(callerRole);
+    final callerIsHr = IcareRoleUtils.isHr(callerRole);
+    final targetIsAdmin = IcareRoleUtils.isAdmin(u.role);
+    final targetIsProtectedForHr = targetIsAdmin ||
+        IcareRoleUtils.isDirector(u.role) ||
+        IcareRoleUtils.isAuditor(u.role);
+    if (callerIsHr && targetIsProtectedForHr) {
+      widget.onFlash(
+        'Human Resources cannot modify Admin, Director, or Auditor accounts.',
+        isError: true,
+      );
+      return;
+    }
+    if (IcareRoleUtils.isSuperAdmin(u.role) && !callerIsSuper) {
+      widget.onFlash(
+        'Only Super Admin can modify a Super Admin account.',
+        isError: true,
+      );
+      return;
+    }
+
+    final roleOptions = <String>[
+      'Credit Officer',
+      'Branch Manager',
+      'Area Manager',
+      'Account Manager',
+      'Procurement Officer',
+      'HR',
+      if (!callerIsHr) 'Auditor',
+      if (!callerIsHr) 'Director',
+      if (callerIsSuper && !callerIsHr) 'Admin',
+      if (callerIsSuper && !callerIsHr) 'Super Admin',
+    ];
+    final initialRole = roleOptions.firstWhere(
+      (r) => IcareRoleUtils.normalizeKey(r) == IcareRoleUtils.normalizeKey(u.role) &&
+          (IcareRoleUtils.normalizeKey(r) != 'admin' || r.toLowerCase() == u.role.trim().toLowerCase()),
+      orElse: () => roleOptions.first,
+    );
+
+    final branches = <BranchOptionItemModel>[
+      ..._availableBranches.where((b) => b.name.trim().toLowerCase() != 'head office'),
+      if (!u.isHeadOfficeOrArea &&
+          u.branchId != null &&
+          u.branchId!.isNotEmpty &&
+          (u.branchName ?? '').trim().toLowerCase() != 'head office' &&
+          !_availableBranches.any((b) => b.branchId == u.branchId))
+        BranchOptionItemModel(
+          branchId: u.branchId!,
+          name: u.branchName?.isNotEmpty == true ? u.branchName! : 'Assigned Branch',
+        ),
+    ];
+
+    String? defaultHoIdForRole(String r) {
+      final targetCode = IcareRoleUtils.defaultHeadOfficeUnitCode(r);
+      for (final hu in _availableHoUnits) {
+        if (hu.code == targetCode) return hu.unitId;
+      }
+      return _availableHoUnits.isNotEmpty ? _availableHoUnits.first.unitId : null;
+    }
+
+    final usernameCtrl = TextEditingController(text: u.username);
+    final fullNameCtrl = TextEditingController(text: u.fullName);
+    final reasonCtrl = TextEditingController();
+    var selectedRole = initialRole;
+    var selectedBranchId = (!u.isHeadOfficeOrArea && u.branchId?.isNotEmpty == true)
+        ? u.branchId
+        : (branches.isNotEmpty ? branches.first.branchId : null);
+    var selectedHoUnitId = (u.headOfficeUnitId?.isNotEmpty == true)
+        ? u.headOfficeUnitId
+        : defaultHoIdForRole(initialRole);
+    String? dialogError;
+    bool saving = false;
+
+    final updated = await showIcareDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final tokens = IcareSurfaceTokens.of(ctx);
+            final needsBranch = IcareRoleUtils.requiresOperationalBranch(selectedRole);
+            return AlertDialog(
+              backgroundColor: tokens.surfaceElevated,
+              title: Text(
+                'Edit Staff Account (${u.username})',
+                style: TextStyle(fontWeight: FontWeight.w800, color: tokens.textPrimary),
+              ),
+              content: SizedBox(
+                width: 460,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (dialogError != null) ...[
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: tokens.dangerBg,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            dialogError!,
+                            style: TextStyle(color: tokens.dangerText, fontSize: 12.5),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      TextField(
+                        controller: usernameCtrl,
+                        decoration: umInputDecoration(ctx, hint: 'Username').copyWith(labelText: 'Username'),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: fullNameCtrl,
+                        decoration: umInputDecoration(ctx, hint: 'Full Name').copyWith(labelText: 'Full Name'),
+                      ),
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String>(
+                        value: selectedRole,
+                        isExpanded: true,
+                        decoration: umInputDecoration(ctx, hint: 'Role').copyWith(labelText: 'Role'),
+                        items: roleOptions
+                            .map((r) => DropdownMenuItem<String>(value: r, child: Text(r)))
+                            .toList(),
+                        onChanged: saving
+                            ? null
+                            : (v) {
+                                if (v != null) {
+                                  setModalState(() {
+                                    selectedRole = v;
+                                    if (!IcareRoleUtils.requiresOperationalBranch(v)) {
+                                      selectedHoUnitId = defaultHoIdForRole(v);
+                                    } else if (selectedBranchId == null && branches.isNotEmpty) {
+                                      selectedBranchId = branches.first.branchId;
+                                    }
+                                  });
+                                }
+                              },
+                      ),
+                      const SizedBox(height: 10),
+                      if (needsBranch) ...[
+                        if (branches.isNotEmpty)
+                          DropdownButtonFormField<String>(
+                            value: branches.any((b) => b.branchId == selectedBranchId)
+                                ? selectedBranchId
+                                : branches.first.branchId,
+                            isExpanded: true,
+                            decoration: umInputDecoration(ctx, hint: 'Operational Branch')
+                                .copyWith(labelText: 'Assigned Operational Branch'),
+                            items: branches
+                                .map((b) => DropdownMenuItem<String>(value: b.branchId, child: Text(b.name)))
+                                .toList(),
+                            onChanged: saving
+                                ? null
+                                : (v) => setModalState(() => selectedBranchId = v),
+                          )
+                        else
+                          buildUmInfoCard(
+                            ctx,
+                            'No operational branches available to assign this branch role.',
+                          ),
+                      ] else ...[
+                        if (_availableHoUnits.isNotEmpty)
+                          DropdownButtonFormField<String>(
+                            value: _availableHoUnits.any((hu) => hu.unitId == selectedHoUnitId)
+                                ? selectedHoUnitId
+                                : _availableHoUnits.first.unitId,
+                            isExpanded: true,
+                            decoration: umInputDecoration(ctx, hint: 'Head Office Unit')
+                                .copyWith(labelText: 'Head Office Controlling Unit'),
+                            items: _availableHoUnits
+                                .map((hu) => DropdownMenuItem<String>(
+                                      value: hu.unitId,
+                                      child: Text('${hu.name} (${hu.code})'),
+                                    ))
+                                .toList(),
+                            onChanged: saving
+                                ? null
+                                : (v) => setModalState(() => selectedHoUnitId = v),
+                          )
+                        else
+                          buildUmInfoCard(
+                            ctx,
+                            'Assigned to Head Office controlling unit (any prior retail branch assignment will be cleared).',
+                          ),
+                      ],
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: reasonCtrl,
+                        decoration: umInputDecoration(
+                          ctx,
+                          hint: 'e.g. Branch transfer or promotion',
+                        ).copyWith(labelText: 'Posting / Role Change Reason (Optional)'),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Changing role, assignment, or username immediately signs the user out on active devices.',
+                        style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: saving ? null : () => Navigator.of(ctx).pop(false),
+                  child: const Text('Cancel'),
+                ),
+                ElevatedButton(
+                  onPressed: (saving || (needsBranch && branches.isEmpty))
+                      ? null
+                      : () async {
+                          final uname = usernameCtrl.text.trim();
+                          final fname = fullNameCtrl.text.trim();
+                          if (uname.length < 2 || fname.length < 2) {
+                            setModalState(() => dialogError = 'Username and Full Name must be at least 2 characters.');
+                            return;
+                          }
+                          setModalState(() {
+                            saving = true;
+                            dialogError = null;
+                          });
+                          try {
+                            final effectiveBid = needsBranch
+                                ? (branches.any((b) => b.branchId == selectedBranchId)
+                                    ? selectedBranchId
+                                    : (branches.isNotEmpty ? branches.first.branchId : null))
+                                : null;
+                            final res = await ref.read(userManagementApiServiceProvider).updateUserProfile(
+                                  userId: u.id,
+                                  username: uname,
+                                  fullName: fname,
+                                  role: selectedRole,
+                                  branchId: effectiveBid,
+                                  headOfficeUnitId: needsBranch ? null : selectedHoUnitId,
+                                  clearBranch: !needsBranch,
+                                  reason: reasonCtrl.text.trim(),
+                                );
+                            widget.onFlash(res.message, isError: false);
+                            if (ctx.mounted) Navigator.of(ctx).pop(true);
+                          } catch (e) {
+                            setModalState(() {
+                              dialogError = AppErrorDetails.from(e).message;
+                              saving = false;
+                            });
+                          }
+                        },
+                  child: Text(saving ? 'Saving...' : 'Save Changes'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    usernameCtrl.dispose();
+    fullNameCtrl.dispose();
+    reasonCtrl.dispose();
+    if (updated == true) {
+      invalidateAllUserManagementProviders(ref);
     }
   }
 

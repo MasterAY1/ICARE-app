@@ -33,7 +33,7 @@ PERMISSIONS = {
         "loan.view", "loan.approve", "loan.disburse",
         "savings.view", "savings.withdraw_approve",
         "cashbook.view", "cashbook.manage",
-        "user.activate", "user.deactivate", "user.reset_password",
+        "user.reset_password",
         "client.assign",
         "report.view", "collections.view", "par.view", "officer.view",
     },
@@ -42,7 +42,7 @@ PERMISSIONS = {
         "loan.view", "loan.approve", "loan.disburse",
         "savings.view", "savings.withdraw_approve",
         "cashbook.view", "cashbook.manage",
-        "user.activate", "user.deactivate", "user.reset_password",
+        "user.reset_password",
         "client.assign",
         "report.view", "collections.view", "par.view", "officer.view",
     },
@@ -68,7 +68,14 @@ PERMISSIONS = {
         "collections.view", "collections.edit", "report.view",
     },
     ROLE_ACCOUNT_MANAGER: {
-        "cashbook.view", "cashbook.edit", "report.view",
+        "branch.view", "branch.performance",
+        "cashbook.view", "cashbook.edit",
+        "report.view", "audit.view",
+    },
+    "Accountant": {
+        "branch.view", "branch.performance",
+        "cashbook.view", "cashbook.edit",
+        "report.view", "audit.view",
     },
     ROLE_PROCUREMENT_OFFICER: {
         "asset.view", "asset.manage", "asset.price_edit",
@@ -81,6 +88,38 @@ PERMISSIONS = {
     "Asset Manager": {
         "asset.view", "asset.manage", "asset.price_edit",
         "asset.transfer", "asset.report", "branch.view",
+    },
+    ROLE_DIRECTOR: {
+        "branch.view", "branch.performance",
+        "loan.view", "collections.view", "par.view",
+        "savings.view", "cashbook.view", "officer.view",
+        "report.view", "audit.view", "asset.view",
+    },
+    "Director": {
+        "branch.view", "branch.performance",
+        "loan.view", "collections.view", "par.view",
+        "savings.view", "cashbook.view", "officer.view",
+        "report.view", "audit.view", "asset.view",
+    },
+    ROLE_AUDITOR: {
+        "branch.view", "branch.performance",
+        "loan.view", "collections.view", "par.view",
+        "savings.view", "cashbook.view", "officer.view",
+        "report.view", "audit.view", "asset.view",
+    },
+    "Auditor": {
+        "branch.view", "branch.performance",
+        "loan.view", "collections.view", "par.view",
+        "savings.view", "cashbook.view", "officer.view",
+        "report.view", "audit.view", "asset.view",
+    },
+    ROLE_HR: {
+        "user.view", "user.create", "user.activate", "user.deactivate",
+        "user.reset_password", "user.edit", "branch.view", "audit.workforce",
+    },
+    "HR": {
+        "user.view", "user.create", "user.activate", "user.deactivate",
+        "user.reset_password", "user.edit", "branch.view", "audit.workforce",
     },
 }
 

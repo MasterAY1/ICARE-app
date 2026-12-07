@@ -18,13 +18,15 @@ class UserManagementApiService {
     return UserListResponseModel.fromJson(response.data as Map<String, dynamic>);
   }
 
-  /// 2. Create a new user (Admin Only)
+  /// 2. Create a new user
   Future<CreateUserResponseModel> createUser({
     required String username,
     required String fullName,
     required String password,
     required String role,
     String? branchName,
+    String? headOfficeUnitId,
+    String? email,
   }) async {
     final response = await _apiClient.post(
       '/api/v1/users',
@@ -34,6 +36,9 @@ class UserManagementApiService {
         'password': password,
         'role': role,
         if (branchName != null && branchName.isNotEmpty) 'branch_name': branchName,
+        if (headOfficeUnitId != null && headOfficeUnitId.isNotEmpty)
+          'head_office_unit_id': headOfficeUnitId,
+        if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
       },
     );
     return CreateUserResponseModel.fromJson(response.data as Map<String, dynamic>);
@@ -59,7 +64,7 @@ class UserManagementApiService {
     return GenericActionResponseModel.fromJson(response.data as Map<String, dynamic>);
   }
 
-  /// 5. Reset password
+  /// 5. Reset password (temporary credential)
   Future<GenericActionResponseModel> resetPassword({
     required String username,
     required String newPassword,
@@ -70,6 +75,17 @@ class UserManagementApiService {
         'username': username,
         'new_password': newPassword,
       },
+    );
+    return GenericActionResponseModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  /// 5b. Send 6-digit verification reset code to verified staff email
+  Future<GenericActionResponseModel> sendPasswordResetOtp({
+    required String username,
+  }) async {
+    final response = await _apiClient.post(
+      '/api/v1/users/password-reset/send-otp',
+      data: {'username': username},
     );
     return GenericActionResponseModel.fromJson(response.data as Map<String, dynamic>);
   }
@@ -190,5 +206,45 @@ class UserManagementApiService {
       '/api/v1/users/$userId/revoke-sessions',
     );
     return GenericActionResponseModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  /// 17. Admin supervisory reset of staff MFA credentials
+  Future<GenericActionResponseModel> resetUserMfa({
+    required String userId,
+  }) async {
+    final response = await _apiClient.post(
+      '/api/v1/auth/mfa/reset-user',
+      data: {'user_id': userId},
+    );
+    return GenericActionResponseModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  /// 18. Full administrative staff profile, role, and branch/unit assignment update
+  Future<CreateUserResponseModel> updateUserProfile({
+    required String userId,
+    String? username,
+    String? fullName,
+    String? role,
+    String? branchId,
+    String? branchName,
+    String? headOfficeUnitId,
+    bool clearBranch = false,
+    String? reason,
+  }) async {
+    final response = await _apiClient.patch(
+      '/api/v1/users/$userId',
+      data: {
+        if (username != null) 'username': username,
+        if (fullName != null) 'full_name': fullName,
+        if (role != null) 'role': role,
+        if (branchId != null) 'branch_id': branchId,
+        if (branchName != null) 'branch_name': branchName,
+        if (headOfficeUnitId != null && headOfficeUnitId.isNotEmpty)
+          'head_office_unit_id': headOfficeUnitId,
+        if (clearBranch) 'clear_branch': true,
+        if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
+      },
+    );
+    return CreateUserResponseModel.fromJson(response.data as Map<String, dynamic>);
   }
 }

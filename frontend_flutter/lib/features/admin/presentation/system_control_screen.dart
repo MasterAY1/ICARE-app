@@ -12,8 +12,11 @@ import '../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../core/widgets/icare_status_badge.dart';
 import '../../shared/presentation/co_app_scaffold.dart';
 import '../data/datasources/system_admin_api_service.dart';
+import 'widgets/sc_approvals_reversals_tab.dart';
 import 'widgets/sc_branches_system_tab.dart';
 import 'widgets/sc_groups_members_tabs.dart';
+import 'widgets/sc_loans_schedules_tab.dart';
+import 'widgets/sc_maintenance_tab.dart';
 import 'widgets/sc_procurement_inventory_tabs.dart';
 import 'widgets/sc_products_tab.dart';
 import 'widgets/system_control_common.dart';
@@ -27,6 +30,7 @@ class SystemControlScreen extends ConsumerStatefulWidget {
 
 class _SystemControlScreenState extends ConsumerState<SystemControlScreen> {
   int _activeTab = 0;
+  int _maintenanceSection = 0;
   bool _loadingOverview = true;
   String? _overviewError;
   Map<String, dynamic> _overview = {};
@@ -35,14 +39,18 @@ class _SystemControlScreenState extends ConsumerState<SystemControlScreen> {
   bool _flashIsError = false;
   Timer? _flashTimer;
 
-  static const _tabs = <({String label, IconData icon})>[
+  static const _baseTabs = <({String label, IconData icon})>[
     (label: 'Products & Rates', icon: Icons.percent_outlined),
     (label: 'Procurement', icon: Icons.storefront_outlined),
     (label: 'Inventory', icon: Icons.inventory_2_outlined),
     (label: 'Groups', icon: Icons.groups_outlined),
     (label: 'Members', icon: Icons.person_search_outlined),
     (label: 'Branches & System', icon: Icons.tune_outlined),
+    (label: 'Approvals & Reversals', icon: Icons.rule_outlined),
+    (label: 'Loans & Schedules', icon: Icons.calendar_today_outlined),
   ];
+
+  static const _superAdminTab = (label: 'System Maintenance', icon: Icons.admin_panel_settings_outlined);
 
   @override
   void initState() {
@@ -123,6 +131,11 @@ class _SystemControlScreenState extends ConsumerState<SystemControlScreen> {
 
     final isSuperAdmin =
         _overview['is_super_admin'] == true || IcareRoleUtils.isSuperAdmin(user.role);
+    final visibleTabs = <({String label, IconData icon})>[
+      ..._baseTabs,
+      if (isSuperAdmin) _superAdminTab,
+    ];
+    final safeActiveTab = _activeTab.clamp(0, visibleTabs.length - 1);
     final counts = (_overview['counts'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{};
     final branches = (_overview['branches'] as List<dynamic>? ?? const [])
         .whereType<Map>()
@@ -250,12 +263,11 @@ class _SystemControlScreenState extends ConsumerState<SystemControlScreen> {
         // Clean Segmented Tab Strip
         IcareCard(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: List.generate(_tabs.length, (idx) {
-                final tab = _tabs[idx];
-                final selected = _activeTab == idx;
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final tabButtons = List.generate(visibleTabs.length, (idx) {
+                final tab = visibleTabs[idx];
+                final selected = safeActiveTab == idx;
                 return Padding(
                   padding: const EdgeInsets.only(right: 6),
                   child: InkWell(
@@ -290,8 +302,19 @@ class _SystemControlScreenState extends ConsumerState<SystemControlScreen> {
                     ),
                   ),
                 );
-              }),
-            ),
+              });
+              if (constraints.maxWidth < 680) {
+                return SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(children: tabButtons),
+                );
+              }
+              return Wrap(
+                spacing: 4,
+                runSpacing: 6,
+                children: tabButtons,
+              );
+            },
           ),
         ),
         const SizedBox(height: 14),
@@ -302,16 +325,31 @@ class _SystemControlScreenState extends ConsumerState<SystemControlScreen> {
         else if (_overviewError != null && branches.isEmpty)
           ScEmptyState(icon: Icons.error_outline, title: 'Unable to Initialize System Control', subtitle: _overviewError!)
         else
-          switch (_activeTab) {
+          switch (safeActiveTab) {
             0 => ScProductsTab(isSuperAdmin: isSuperAdmin, onFlash: _showFlash),
             1 => ScProcurementTab(canWrite: isSuperAdmin, branches: branches, onFlash: _showFlash),
             2 => ScInventoryTab(canWrite: isSuperAdmin, branches: branches, onFlash: _showFlash),
             3 => ScGroupsTab(isSuperAdmin: isSuperAdmin, branches: branches, officers: officers, onFlash: _showFlash),
             4 => ScMembersTab(isSuperAdmin: isSuperAdmin, branches: branches, officers: officers, statuses: statuses, onFlash: _showFlash),
-            _ => ScBranchesSystemTab(
+            5 => ScBranchesSystemTab(
                 isSuperAdmin: isSuperAdmin,
                 officers: officers,
                 inspectableTables: inspectableTables,
+                onOverviewRefreshRequested: _loadOverview,
+                onOpenDatabaseExplorer: isSuperAdmin
+                    ? () => setState(() {
+                          _maintenanceSection = 3;
+                          _activeTab = visibleTabs.length - 1;
+                        })
+                    : null,
+                onFlash: _showFlash,
+              ),
+            6 => ScApprovalsReversalsTab(isSuperAdmin: isSuperAdmin, branches: branches, onFlash: _showFlash),
+            7 => ScLoansSchedulesTab(isSuperAdmin: isSuperAdmin, branches: branches, officers: officers, onFlash: _showFlash),
+            _ => ScMaintenanceTab(
+                branches: branches,
+                inspectableTables: inspectableTables,
+                initialSection: _maintenanceSection,
                 onOverviewRefreshRequested: _loadOverview,
                 onFlash: _showFlash,
               ),

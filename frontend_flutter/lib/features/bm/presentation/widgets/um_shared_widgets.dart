@@ -114,6 +114,12 @@ Color umRoleBadgeColor(String role, {required bool isDark}) {
   switch (IcareRoleUtils.normalizeKey(role)) {
     case 'admin':
       return isDark ? const Color(0xFFC4B5FD) : const Color(0xFF6D28D9);
+    case 'director':
+      return isDark ? const Color(0xFFA78BFA) : const Color(0xFF5B21B6);
+    case 'auditor':
+      return isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155);
+    case 'hr':
+      return isDark ? const Color(0xFFFDA4AF) : const Color(0xFFBE123C);
     case 'am':
       return isDark ? const Color(0xFF5EEAD4) : const Color(0xFF0F766E);
     case 'bm':

@@ -170,11 +170,9 @@ class InstitutionPerformanceService:
             except Exception:
                 pass
 
-        # Exclude Head Office: Head Office is the central administrative headquarters, not an operational branch
-        branches_data = [
-            b for b in branches_data
-            if str(b.get("name", "")).strip().lower() not in ["head office", "headquarters", "headoffice"]
-        ]
+        # Exclude Head Office: Head Office is a controlling unit, not an operational branch
+        from config.roles import is_operational_branch_row
+        branches_data = [b for b in branches_data if is_operational_branch_row(b)]
 
         if not branches_data:
             return {

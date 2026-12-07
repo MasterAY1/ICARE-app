@@ -121,12 +121,94 @@ class _FakeSystemAdminApi extends SystemAdminApiService {
       ],
       'inspectable_tables': isSuperAdmin
           ? [
-              {'entity': 'loans', 'label': 'Loans', 'has_branch': true},
-              {'entity': 'audit_logs', 'label': 'System Audit Logs (Immutable)', 'has_branch': false},
+              {'entity': 'loans', 'label': 'Loans', 'has_branch': true, 'category': 'Core Portfolio', 'immutable': false},
+              {'entity': 'audit_logs', 'label': 'System Audit Logs (Immutable)', 'has_branch': false, 'category': 'Immutable Ledger', 'immutable': true},
             ]
           : const [],
     };
   }
+
+  @override
+  Future<Map<String, dynamic>> getApprovalsSummary({String? branchId}) async {
+    return {
+      'counts': {
+        'withdrawals': 0,
+        'reversals': 0,
+        'treasury': 0,
+        'profile_updates': 0,
+        'transfers': 0,
+        'eod': 0,
+        'total': 0,
+      },
+      'withdrawals': const [],
+      'reversals': const [],
+      'treasury_requests': const [],
+      'profile_updates': const [],
+      'transfers': const [],
+      'eod_confirmations': const [],
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> listLoans({
+    String? branchId,
+    String? status,
+    String? officerId,
+    String? search,
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    return {
+      'total': 1,
+      'items': [
+        {
+          'loan_id': 'loan-12345678',
+          'client_id': 'c-1',
+          'client_name': 'Bimbo Adeyemi',
+          'client_code': 'OGI-01-001',
+          'branch_id': 'b-1',
+          'branch_name': 'Ogijo',
+          'officer_id': 'u-co1',
+          'officer_name': 'Ada Obi',
+          'product_name': 'Weekly 12W',
+          'status': 'Active',
+          'loan_amount': 100000.0,
+          'active_credit': 80000.0,
+          'total_due': 112000.0,
+          'admin_notes': '',
+        },
+      ],
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> getHierarchy() async {
+    return {
+      'regions': [
+        {'region_id': 'reg-1', 'name': 'Default Region'},
+      ],
+      'zones': [
+        {'zone_id': 'zone-1', 'region_id': 'reg-1', 'name': 'Default Zone', 'region_name': 'Default Region'},
+      ],
+    };
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> listEodStatus({
+    String? branchId,
+    String? dateFrom,
+    String? dateTo,
+    String? status,
+  }) async =>
+      const [];
+
+  @override
+  Future<List<Map<String, dynamic>>> listMonthlyReports({
+    String? branchId,
+    int? year,
+    String? status,
+  }) async =>
+      const [];
 
   @override
   Future<List<Map<String, dynamic>>> listProducts({bool includeDeleted = false}) async {
@@ -324,14 +406,22 @@ Widget _wrapScreen({required String role, required bool isSuperAdmin}) {
     ],
     child: MaterialApp(
       theme: IcareTheme.lightTheme,
-      home: Scaffold(
+      home: const Scaffold(
         body: SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: const SystemControlScreen(),
+          padding: EdgeInsets.all(16),
+          child: SystemControlScreen(),
         ),
       ),
     ),
   );
+}
+
+Future<void> _tapTab(WidgetTester tester, String label) async {
+  final finder = find.byKey(ValueKey<String>('sc_tab_$label'));
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -347,7 +437,7 @@ void main() {
     expect(IcareRoleUtils.isSuperAdmin('Admin'), isFalse);
   });
 
-  testWidgets('Super Admin sees all 6 tabs and unlocked technical zone & procurement writes', (tester) async {
+  testWidgets('Super Admin sees all 9 tabs and unlocked technical zone, maintenance, & procurement writes', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1280, 900));
     await tester.pumpWidget(_wrapScreen(role: 'Super Admin', isSuperAdmin: true));
     await tester.pumpAndSettle();
@@ -355,50 +445,64 @@ void main() {
     expect(find.text('System Control Hub'), findsOneWidget);
     expect(find.text('Super Admin Access'), findsOneWidget);
     expect(find.text('Weekly 12W'), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('sc_tab_System Maintenance')), findsOneWidget);
 
-    // Switch to Procurement: Super Admin sees Add SKU write control
-    await tester.tap(find.byKey(const ValueKey<String>('sc_tab_Procurement')));
-    await tester.pumpAndSettle();
+    // Switch to Procurement: Super Admin sees Add SKU & Bulk Update Costs write controls
+    await _tapTab(tester, 'Procurement');
     expect(find.text('Add SKU'), findsOneWidget);
+    expect(find.text('Bulk Update Costs'), findsOneWidget);
     expect(find.text('6KG CYLINDER'), findsOneWidget);
 
     // Switch to Inventory: Super Admin sees Transfer Stock
-    await tester.tap(find.byKey(const ValueKey<String>('sc_tab_Inventory')));
-    await tester.pumpAndSettle();
+    await _tapTab(tester, 'Inventory');
     expect(find.text('Transfer Stock'), findsOneWidget);
 
     // Switch to Groups
-    await tester.tap(find.byKey(const ValueKey<String>('sc_tab_Groups')));
-    await tester.pumpAndSettle();
+    await _tapTab(tester, 'Groups');
     expect(find.text('Progressive Women'), findsOneWidget);
+    expect(find.text('Sync Seq'), findsOneWidget);
 
     // Switch to Members
-    await tester.tap(find.byKey(const ValueKey<String>('sc_tab_Members')));
-    await tester.pumpAndSettle();
+    await _tapTab(tester, 'Members');
     expect(find.text('Bimbo Adeyemi'), findsOneWidget);
 
-    // Switch to Branches & System: Super Admin sees unlocked Technical Zone
-    await tester.tap(find.byKey(const ValueKey<String>('sc_tab_Branches & System')));
-    await tester.pumpAndSettle();
+    // Switch to Branches & System: Super Admin sees unlocked Technical Zone & Hierarchy
+    await _tapTab(tester, 'Branches & System');
     expect(find.text('Super Admin Technical Zone'), findsOneWidget);
     expect(find.text('Super Admin Technical Controls Locked'), findsNothing);
+    expect(find.text('Organization Regions & Supervisory Zones'), findsOneWidget);
+
+    // Switch to Approvals & Reversals
+    await _tapTab(tester, 'Approvals & Reversals');
+    expect(find.text('Request Reversal'), findsOneWidget);
+
+    // Switch to Loans & Schedules
+    await _tapTab(tester, 'Loans & Schedules');
+    expect(find.text('Repayment Schedule Alignment & Holiday Shift (Super Admin)'), findsOneWidget);
+
+    // Switch to System Maintenance
+    await _tapTab(tester, 'System Maintenance');
+    expect(find.text('Dates & EOD'), findsOneWidget);
+    expect(find.text('Records Explorer'), findsOneWidget);
   });
 
-  testWidgets('Regular Admin gets shared operational tabs while technical & procurement writes stay locked', (tester) async {
+  testWidgets('Regular Admin gets 8 operational tabs while System Maintenance & procurement writes stay locked', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1280, 900));
     await tester.pumpWidget(_wrapScreen(role: 'Admin', isSuperAdmin: false));
     await tester.pumpAndSettle();
 
     expect(find.text('Administrator Access'), findsOneWidget);
     expect(find.text('Weekly 12W'), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('sc_tab_Approvals & Reversals')), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('sc_tab_Loans & Schedules')), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('sc_tab_System Maintenance')), findsNothing);
 
-    await tester.tap(find.byKey(const ValueKey<String>('sc_tab_Procurement')));
-    await tester.pumpAndSettle();
+    await _tapTab(tester, 'Procurement');
     expect(find.text('Read-Only Catalog View'), findsOneWidget);
     expect(find.text('Add SKU'), findsNothing);
+    expect(find.text('Bulk Update Costs'), findsNothing);
 
-    await tester.tap(find.byKey(const ValueKey<String>('sc_tab_Branches & System')));
-    await tester.pumpAndSettle();
+    await _tapTab(tester, 'Branches & System');
     expect(find.text('Super Admin Technical Controls Locked'), findsOneWidget);
     expect(find.text('Super Admin Technical Zone'), findsNothing);
   });

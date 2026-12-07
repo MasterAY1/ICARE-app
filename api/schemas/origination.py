@@ -148,6 +148,7 @@ class SelectedAssetItemInput(BaseModel):
     item_name: Optional[str] = None
     quantity: int = Field(1, ge=1)
     unit_cash_price: Optional[float] = None
+    serial_or_warranty_note: Optional[str] = None
 
 
 class ApplyLoanInput(BaseModel):
@@ -267,24 +268,28 @@ class AssetCatalogItemSchema(BaseModel):
     sku_code: str
     category: str
     item_name: str
-    unit_cost_price: float = 0.0
-    has_cost_price: bool = False
+    unit_cost_price: Optional[float] = None
+    has_cost_price: Optional[bool] = None
     cash_and_carry_price: float
     easy_buy_60d_price: float
     easy_buy_120d_price: float
-    retail_margin_amount: float = 0.0
-    retail_margin_pct: float = 0.0
+    retail_margin_amount: Optional[float] = None
+    retail_margin_pct: Optional[float] = None
     easy_buy_60d_markup: float = 0.0
     easy_buy_120d_markup: float = 0.0
-    easy_buy_60d_total_profit: float = 0.0
-    easy_buy_120d_total_profit: float = 0.0
+    easy_buy_60d_total_profit: Optional[float] = None
+    easy_buy_120d_total_profit: Optional[float] = None
     supplier_name: Optional[str] = None
     is_custom_price_allowed: bool = False
     in_master_pdf: bool = True
     branch_item_alias: Optional[str] = None
     quantity_on_hand: int = 0
     quantity_reserved: int = 0
+    quantity_pending_transfer: int = 0
+    quantity_in_transit_out: int = 0
+    reorder_level: int = 0
     quantity_available: int = 0
+    is_low_stock: bool = False
     in_stock: bool = False
 
 
@@ -298,6 +303,7 @@ class AssetCategorySummarySchema(BaseModel):
 class BranchAssetSummarySchema(BaseModel):
     total_catalog_skus: int
     branch_stocked_skus: int
+    low_stock_skus: int = 0
     total_units_on_hand: int
     total_units_reserved: int
     total_units_available: int

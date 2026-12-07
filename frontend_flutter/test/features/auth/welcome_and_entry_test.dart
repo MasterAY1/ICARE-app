@@ -27,6 +27,10 @@ class _FakeAuthController extends AuthController {
   String? lastLoginPassword;
   String? lastMfaCode;
   String? lastNewPassword;
+  int resendMfaCalls = 0;
+  String? lastForgotIdentifier;
+  String? lastForgotCode;
+  String? lastForgotNewPw;
   bool cancelled = false;
 
   _FakeAuthController([AuthState? initial])
@@ -66,6 +70,43 @@ class _FakeAuthController extends AuthController {
     required String newPassword,
   }) async {
     lastNewPassword = newPassword;
+  }
+
+  @override
+  Future<({bool success, String message, int cooldownSeconds, String? destination})>
+      resendMfaCode() async {
+    resendMfaCalls++;
+    return (
+      success: true,
+      message: 'A fresh 6-digit verification code was sent to a****a@gmail.com.',
+      cooldownSeconds: 60,
+      destination: 'a****a@gmail.com',
+    );
+  }
+
+  @override
+  Future<({bool success, String message})> requestForgotPasswordOtp(
+      String identifier) async {
+    lastForgotIdentifier = identifier;
+    return (
+      success: true,
+      message: 'If an eligible account matches your entry, a reset code has been sent.',
+    );
+  }
+
+  @override
+  Future<({bool success, String message})> confirmForgotPassword({
+    required String identifier,
+    required String code,
+    required String newPassword,
+  }) async {
+    lastForgotIdentifier = identifier;
+    lastForgotCode = code;
+    lastForgotNewPw = newPassword;
+    return (
+      success: true,
+      message: 'Password reset successfully. Sign in with your new password.',
+    );
   }
 
   @override
@@ -438,6 +479,73 @@ void main() {
       await tester.pump();
 
       expect(auth.lastNewPassword, 'SecureStaff99');
+      _expectNoEmojis(tester);
+    });
+
+    testWidgets(
+        'LoginScreen supports Email OTP MFA resend and 2-step Forgot Password recovery',
+        (WidgetTester tester) async {
+      final _FakeAuthController auth = _FakeAuthController();
+
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        _wrapWithHost(
+          authController: auth,
+          viewport: const Size(1280, 900),
+          child: const LoginScreen(),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+
+      // 1. Email OTP MFA state shows masked destination & triggers resend
+      auth.setTestState(
+        const AuthStateMfaRequired(
+          mfaToken: 'mfa_tok_email',
+          username: 'bm_ada',
+          mfaMethod: 'email_otp',
+          mfaDestination: 'a****a@gmail.com',
+          message: 'Enter the 6-digit verification code sent to a****a@gmail.com.',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Email Verification Code Sent'), findsOneWidget);
+      expect(find.textContaining('a****a@gmail.com'), findsWidgets);
+      expect(find.text('Resend Verification Code'), findsOneWidget);
+
+      await tester.tap(find.text('Resend Verification Code'));
+      await tester.pump();
+      expect(auth.resendMfaCalls, 1);
+
+      await tester.tap(find.text('Cancel & Return to Sign-In'));
+      await tester.pumpAndSettle();
+
+      // 2. Forgot password 2-step flow
+      await tester.tap(find.text('Forgot password?'));
+      await tester.pumpAndSettle();
+      expect(find.text('Password Recovery'), findsOneWidget);
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'e.g. a.okafor or staff@gmail.com'),
+        'bm_ada',
+      );
+      await tester.tap(find.text('Send 6-Digit Reset Code'));
+      await tester.pumpAndSettle();
+      expect(auth.lastForgotIdentifier, 'bm_ada');
+      expect(find.text('Reset Password'), findsOneWidget);
+
+      final fields = find.byType(TextField);
+      await tester.enterText(fields.at(1), '123456');
+      await tester.enterText(fields.at(2), 'StrongReset#2026');
+      await tester.enterText(fields.at(3), 'StrongReset#2026');
+      await tester.tap(find.text('Reset Password'));
+      await tester.pumpAndSettle();
+
+      expect(auth.lastForgotCode, '123456');
+      expect(auth.lastForgotNewPw, 'StrongReset#2026');
+      expect(find.text('Staff Workspace Sign-In'), findsOneWidget);
       _expectNoEmojis(tester);
     });
   });

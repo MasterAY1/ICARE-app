@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/auth_state.dart';
+import '../../../core/auth/role_utils.dart';
 import '../../../core/errors/app_error_formatter.dart';
 import '../../../core/offline/connectivity_service.dart';
 import '../../../core/offline/offline_database_service.dart';
@@ -15,26 +16,43 @@ import '../data/models/profile_models.dart';
 import '../data/profile_api_service.dart';
 import 'widgets/appearance_theme_studio_card.dart';
 import 'widgets/device_session_activity_card.dart';
+import 'widgets/email_recovery_card.dart';
 import 'widgets/profile_identity_hero_card.dart';
 import 'widgets/profile_personal_details_card.dart';
 import 'widgets/security_mfa_password_card.dart';
 import 'package:frontend_flutter/core/theme/icare_motion.dart';
 
-enum _ProfileSectionTab {
-  all('All', Icons.grid_view_rounded),
-  profile('Profile', Icons.badge_outlined),
-  theme('Theme', Icons.palette_outlined),
-  security('Security', Icons.security_outlined),
-  device('Device', Icons.devices_outlined);
+enum _SettingsSection {
+  account(
+    'Account & Profile',
+    'Personal details & desk note',
+    Icons.person_outline_rounded,
+  ),
+  email(
+    'Email & Recovery',
+    'Confirmed inbox & reset access',
+    Icons.mark_email_read_outlined,
+  ),
+  security(
+    'Security & Sign-In',
+    'Password, Email 2FA & sessions',
+    Icons.verified_user_outlined,
+  ),
+  appearance(
+    'Appearance & Device',
+    'Theme, offline sync & sign-ins',
+    Icons.palette_outlined,
+  );
 
   final String label;
+  final String subtitle;
   final IconData icon;
-  const _ProfileSectionTab(this.label, this.icon);
+  const _SettingsSection(this.label, this.subtitle, this.icon);
 }
 
-/// Unified Staff Profile & Settings Screen accessible to ALL ICARE roles.
-/// Implements FlutterCraft Fluid UI, container-driven responsive layout,
-/// concise mobile copy, and segmented section filtering.
+/// Unified two-tier Staff Settings & Profile workspace accessible to ALL ICARE roles.
+/// Wide containers (>= 880px) render a sticky left section navigation rail beside a
+/// max-820px content pane; compact screens render an ordered top tab strip.
 class SettingsProfileScreen extends ConsumerStatefulWidget {
   final Future<void> Function()? onRequestSignOut;
   final VoidCallback? onOpenOutboxSync;
@@ -63,12 +81,15 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
   bool _isUploadingAvatar = false;
   bool _isMfaBusy = false;
   bool _isPasswordBusy = false;
+  bool _isSessionBusy = false;
   bool _hasUnsavedChanges = false;
   bool _hydratedFieldsOnce = false;
-  _ProfileSectionTab _activeTab = _ProfileSectionTab.all;
+  _SettingsSection _activeSection = _SettingsSection.account;
+
+  ThemeSyncStatus _themeSyncStatus = ThemeSyncStatus.idle;
+  String? _themeSyncError;
 
   StaffProfileSnapshot? _snapshot;
-  MfaSetupBundle? _pendingMfaBundle;
 
   @override
   void initState() {
@@ -113,6 +134,16 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
     );
   }
 
+  void _hydrateControllersFromUser(AuthUser user, String emergencyContact) {
+    _hydratedFieldsOnce = false;
+    _phoneCtrl.text = user.phone;
+    _emailCtrl.text = user.email;
+    _emergencyCtrl.text = emergencyContact;
+    _bioCtrl.text = user.bio;
+    _hasUnsavedChanges = false;
+    _hydratedFieldsOnce = true;
+  }
+
   Future<void> _loadProfile({bool forceHydrateFields = true}) async {
     if (!mounted) return;
     setState(() {
@@ -125,15 +156,9 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
       final snap = await api.fetchProfile();
       if (!mounted) return;
 
-      _hydratedFieldsOnce = false;
       if (forceHydrateFields || !_hasUnsavedChanges) {
-        _phoneCtrl.text = snap.user.phone;
-        _emailCtrl.text = snap.user.email;
-        _emergencyCtrl.text = snap.emergencyContact;
-        _bioCtrl.text = snap.user.bio;
-        _hasUnsavedChanges = false;
+        _hydrateControllersFromUser(snap.user, snap.emergencyContact);
       }
-      _hydratedFieldsOnce = true;
 
       setState(() {
         _snapshot = snap;
@@ -151,14 +176,8 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
     } catch (e) {
       if (!mounted) return;
       final authState = ref.read(authControllerProvider);
-      if (authState is AuthStateAuthenticated) {
-        if (!_hydratedFieldsOnce) {
-          _phoneCtrl.text = authState.user.phone;
-          _emailCtrl.text = authState.user.email;
-          _bioCtrl.text = authState.user.bio;
-          _hydratedFieldsOnce = true;
-          _hasUnsavedChanges = false;
-        }
+      if (authState is AuthStateAuthenticated && !_hydratedFieldsOnce) {
+        _hydrateControllersFromUser(authState.user, '');
       }
       setState(() {
         _isLoading = false;
@@ -213,9 +232,7 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Remove Profile Photo'),
-        content: const Text(
-          'Revert your avatar to account initials?',
-        ),
+        content: const Text('Revert your avatar to account initials?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
@@ -250,9 +267,15 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
   }
 
   Future<void> _handleSavePersonalDetails() async {
-    if (!(_formKey.currentState?.validate() ?? false)) {
+    final formState = _formKey.currentState;
+    if (formState != null && !formState.validate()) {
       return;
     }
+
+    final currentAuth = ref.read(authControllerProvider);
+    final currentRole = _snapshot?.user.role ??
+        (currentAuth is AuthStateAuthenticated ? currentAuth.user.role : '');
+    final isCo = IcareRoleUtils.isCo(currentRole);
 
     setState(() => _isSavingProfile = true);
     try {
@@ -261,7 +284,7 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
           ref.read(themeControllerProvider).toPreferencesJson();
       final res = await api.updateProfile(
         phone: _phoneCtrl.text.trim(),
-        email: _emailCtrl.text.trim(),
+        email: isCo ? _emailCtrl.text.trim() : null,
         bio: _bioCtrl.text.trim(),
         emergencyContact: _emergencyCtrl.text.trim(),
         preferences: prefsJson,
@@ -299,10 +322,32 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
     }
   }
 
+  void _handleDiscardChanges() {
+    final authState = ref.read(authControllerProvider);
+    final user = _snapshot?.user ??
+        (authState is AuthStateAuthenticated ? authState.user : null);
+    if (user == null) return;
+    setState(() {
+      _hydrateControllersFromUser(user, _snapshot?.emergencyContact ?? '');
+    });
+  }
+
   Future<void> _syncPreferencesToServer() async {
+    if (!mounted) return;
+    final isOnline = ref.read(isOnlineProvider);
+    if (!isOnline) {
+      setState(() {
+        _themeSyncStatus = ThemeSyncStatus.error;
+        _themeSyncError = 'Offline - changes kept locally until online';
+      });
+      return;
+    }
+
+    setState(() {
+      _themeSyncStatus = ThemeSyncStatus.saving;
+      _themeSyncError = null;
+    });
     try {
-      final isOnline = ref.read(isOnlineProvider);
-      if (!isOnline) return;
       final api = ref.read(profileApiServiceProvider);
       final res = await api.updateProfile(
         preferences: ref.read(themeControllerProvider).toPreferencesJson(),
@@ -311,43 +356,70 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
       await ref
           .read(authControllerProvider.notifier)
           .updateAuthenticatedUser(res.user);
-    } catch (_) {}
-  }
-
-  Future<void> _handleInitiateMfa() async {
-    setState(() => _isMfaBusy = true);
-    try {
-      final api = ref.read(profileApiServiceProvider);
-      final bundle = await api.initiateMfaSetup();
       if (!mounted) return;
-      setState(() => _pendingMfaBundle = bundle);
+      setState(() {
+        _themeSyncStatus = ThemeSyncStatus.saved;
+        _themeSyncError = null;
+        if (_snapshot != null) {
+          _snapshot = StaffProfileSnapshot(
+            user: res.user,
+            emergencyContact: _snapshot!.emergencyContact,
+            canSelfChangePassword: _snapshot!.canSelfChangePassword,
+            remainingBackupCodes: _snapshot!.remainingBackupCodes,
+            mfaEnrolledAt: _snapshot!.mfaEnrolledAt,
+            recentActivity: _snapshot!.recentActivity,
+          );
+        }
+      });
     } catch (e) {
-      _showSnack(AppErrorDetails.from(e).message, isError: true);
-    } finally {
-      if (mounted) setState(() => _isMfaBusy = false);
+      if (!mounted) return;
+      setState(() {
+        _themeSyncStatus = ThemeSyncStatus.error;
+        _themeSyncError = AppErrorDetails.from(e).message;
+      });
     }
   }
 
-  Future<void> _handleActivateMfa(String code) async {
-    final clean = code.trim();
-    if (clean.length < 6) {
-      _showSnack('Enter the 6-digit code from your authenticator app.',
-          isError: true);
-      return;
-    }
+  Future<EmailVerificationRequestResult> _handleRequestEmailVerification(
+      String email) async {
+    final api = ref.read(profileApiServiceProvider);
+    return api.requestEmailVerification(email);
+  }
+
+  Future<String> _handleConfirmEmailVerification({
+    required String email,
+    required String code,
+  }) async {
+    final api = ref.read(profileApiServiceProvider);
+    final res = await api.confirmEmailVerification(email: email, code: code);
+    if (!mounted) return res.message;
+
+    await ref
+        .read(authControllerProvider.notifier)
+        .updateAuthenticatedUser(res.user);
+    _hydrateControllersFromUser(res.user, _emergencyCtrl.text.trim());
+    await _loadProfile(forceHydrateFields: false);
+    return res.message;
+  }
+
+  Future<Email2faEnableResult?> _handleEnableEmail2fa() async {
     setState(() => _isMfaBusy = true);
     try {
       final api = ref.read(profileApiServiceProvider);
-      final msg = await api.activateMfa(clean);
-      if (!mounted) return;
+      final res = await api.enableEmail2fa();
+      if (!mounted) return res;
       if (ref.read(themeControllerProvider).hapticsEnabled) {
         HapticFeedback.mediumImpact();
       }
-      setState(() => _pendingMfaBundle = null);
+      await ref
+          .read(authControllerProvider.notifier)
+          .updateAuthenticatedUser(res.user);
       await _loadProfile(forceHydrateFields: false);
-      _showSnack(msg);
+      _showSnack(res.message);
+      return res;
     } catch (e) {
       _showSnack(AppErrorDetails.from(e).message, isError: true);
+      return null;
     } finally {
       if (mounted) setState(() => _isMfaBusy = false);
     }
@@ -357,7 +429,7 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
     setState(() => _isMfaBusy = true);
     try {
       final api = ref.read(profileApiServiceProvider);
-      final msg = await api.disableMfa(password);
+      final msg = await api.disableEmail2fa(password);
       if (!mounted) return;
       await _loadProfile(forceHydrateFields: false);
       _showSnack(msg);
@@ -368,8 +440,10 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
     }
   }
 
-  Future<bool> _handleChangePassword(
-      String currentPassword, String newPassword) async {
+  Future<({bool success, String? errorMessage})> _handleChangePassword(
+    String currentPassword,
+    String newPassword,
+  ) async {
     setState(() => _isPasswordBusy = true);
     try {
       final api = ref.read(profileApiServiceProvider);
@@ -377,7 +451,7 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
         currentPassword: currentPassword,
         newPassword: newPassword,
       );
-      if (!mounted) return false;
+      if (!mounted) return (success: true, errorMessage: null);
       final currentAuth = ref.read(authControllerProvider);
       if (currentAuth is AuthStateAuthenticated) {
         await ref.read(authControllerProvider.notifier).updateAuthenticatedUser(
@@ -386,16 +460,40 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
               refreshedCsrfToken: res.csrfToken,
             );
       }
+      await _loadProfile(forceHydrateFields: false);
       if (ref.read(themeControllerProvider).hapticsEnabled) {
         HapticFeedback.mediumImpact();
       }
       _showSnack(res.message);
-      return true;
+      return (success: true, errorMessage: null);
     } catch (e) {
-      _showSnack(AppErrorDetails.from(e).message, isError: true);
-      return false;
+      final msg = AppErrorDetails.from(e).message;
+      _showSnack(msg, isError: true);
+      return (success: false, errorMessage: msg);
     } finally {
       if (mounted) setState(() => _isPasswordBusy = false);
+    }
+  }
+
+  Future<void> _handleRevokeOtherSessions() async {
+    setState(() => _isSessionBusy = true);
+    try {
+      final api = ref.read(profileApiServiceProvider);
+      final res = await api.revokeOtherSessions();
+      if (!mounted) return;
+      final currentAuth = ref.read(authControllerProvider);
+      if (currentAuth is AuthStateAuthenticated) {
+        await ref.read(authControllerProvider.notifier).updateAuthenticatedUser(
+              currentAuth.user,
+              refreshedBearerToken: res.accessToken,
+              refreshedCsrfToken: res.csrfToken,
+            );
+      }
+      _showSnack(res.message);
+    } catch (e) {
+      _showSnack(AppErrorDetails.from(e).message, isError: true);
+    } finally {
+      if (mounted) setState(() => _isSessionBusy = false);
     }
   }
 
@@ -426,11 +524,156 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
           .clearSessionStorage(clearOutbox: false);
       _showSnack('Read cache cleared. Outbox preserved.');
     } catch (e) {
-      _showSnack('Could not clear read cache: ${AppErrorDetails.from(e).message}', isError: true);
+      _showSnack(
+        'Could not clear read cache: ${AppErrorDetails.from(e).message}',
+        isError: true,
+      );
     }
   }
 
-  Widget _buildMobileSectionBar(IcareSurfaceTokens tokens, bool haptics) {
+  Widget _buildDesktopSidebar(
+    IcareSurfaceTokens tokens,
+    bool haptics,
+    bool showEmailWarningDot,
+  ) {
+    final activeBg = tokens.brandSoftBg;
+    return Container(
+      width: 224,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: tokens.borderSubtle),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Text(
+              'SETTINGS',
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.9,
+                color: tokens.textMuted,
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          ..._SettingsSection.values.map((section) {
+            final selected = _activeSection == section;
+            final showDot =
+                section == _SettingsSection.email && showEmailWarningDot;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Semantics(
+                button: true,
+                selected: selected,
+                label: section.label,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () {
+                    if (haptics) HapticFeedback.selectionClick();
+                    setState(() => _activeSection = section);
+                  },
+                  child: AnimatedContainer(
+                    duration: IcareMotion.resolve(context, IcareMotion.fast),
+                    curve: IcareMotion.standardCurve,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: selected ? activeBg : Colors.transparent,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: selected
+                            ? tokens.brandSoftBorder
+                            : Colors.transparent,
+                      ),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Icon(
+                          section.icon,
+                          size: 18,
+                          color: selected
+                              ? tokens.brandPrimary
+                              : tokens.textMuted,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                section.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: selected
+                                      ? FontWeight.w700
+                                      : FontWeight.w600,
+                                  color: selected
+                                      ? tokens.textPrimary
+                                      : tokens.textSecondary,
+                                ),
+                              ),
+                              Text(
+                                section.subtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  color: tokens.textMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (showDot)
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: tokens.warningDot,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }),
+          if (widget.onRequestSignOut != null) ...[
+            const SizedBox(height: 6),
+            Divider(color: tokens.borderSubtle, height: 1),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () => widget.onRequestSignOut?.call(),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: tokens.dangerText,
+                side: BorderSide(color: tokens.dangerBorder),
+                minimumSize: const Size(0, 38),
+              ),
+              icon: const Icon(Icons.logout, size: 15),
+              label: const Text('Sign Out'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMobileSectionBar(
+    IcareSurfaceTokens tokens,
+    bool haptics,
+    bool showEmailWarningDot,
+  ) {
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
@@ -441,28 +684,30 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Row(
-          children: _ProfileSectionTab.values.map((tab) {
-            final selected = _activeTab == tab;
+          children: _SettingsSection.values.map((section) {
+            final selected = _activeSection == section;
             final activeBg =
                 tokens.isDark ? tokens.brandPrimaryDark : tokens.brandPrimary;
+            final showDot =
+                section == _SettingsSection.email && showEmailWarningDot;
             return Padding(
               padding: const EdgeInsets.only(right: 4),
               child: Semantics(
                 button: true,
                 selected: selected,
-                label: '${tab.label} section',
+                label: section.label,
                 child: InkWell(
                   borderRadius: BorderRadius.circular(8),
                   onTap: () {
                     if (haptics) HapticFeedback.selectionClick();
-                    setState(() => _activeTab = tab);
+                    setState(() => _activeSection = section);
                   },
                   child: AnimatedContainer(
                     duration: IcareMotion.resolve(context, IcareMotion.fast),
                     curve: IcareMotion.standardCurve,
                     constraints: const BoxConstraints(minHeight: 38),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 7),
                     decoration: BoxDecoration(
                       color: selected ? activeBg : Colors.transparent,
                       borderRadius: BorderRadius.circular(8),
@@ -471,13 +716,13 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          tab.icon,
+                          section.icon,
                           size: 15,
                           color: selected ? Colors.white : tokens.textMuted,
                         ),
                         const SizedBox(width: 6),
                         Text(
-                          tab.label,
+                          section.label,
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight:
@@ -486,6 +731,17 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
                                 selected ? Colors.white : tokens.textSecondary,
                           ),
                         ),
+                        if (showDot && !selected) ...[
+                          const SizedBox(width: 5),
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: tokens.warningDot,
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -494,6 +750,62 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
             );
           }).toList(),
         ),
+      ),
+    );
+  }
+
+  Widget _buildUnsavedBar(IcareSurfaceTokens tokens) {
+    return Container(
+      margin: const EdgeInsets.only(top: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: tokens.warningBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: tokens.warningBorder),
+      ),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12,
+        runSpacing: 8,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.edit_note_rounded, size: 18, color: tokens.warningText),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  'You have unsaved changes in Account & Profile.',
+                  softWrap: true,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: tokens.warningText,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextButton(
+                onPressed: _isSavingProfile ? null : _handleDiscardChanges,
+                child: const Text('Discard'),
+              ),
+              const SizedBox(width: 6),
+              ElevatedButton(
+                onPressed:
+                    _isSavingProfile ? null : _handleSavePersonalDetails,
+                style: ElevatedButton.styleFrom(
+                  minimumSize: const Size(0, 36),
+                ),
+                child: Text(_isSavingProfile ? 'Saving...' : 'Save Changes'),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -511,20 +823,26 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
     final tokens = IcareSurfaceTokens.of(context);
 
     final user = _snapshot?.user ?? authState.user;
-    final canChangePw = _snapshot?.canSelfChangePassword ??
-        !{
-          'co',
-          'credit officer',
-          'officer',
-          'credit_officer',
-        }.contains(user.role.trim().toLowerCase());
+    final canSelfChangePw = _snapshot?.canSelfChangePassword ??
+        !IcareRoleUtils.isCo(user.role);
+    final showEmailWarningDot =
+        canSelfChangePw && (!user.emailVerified || user.email.trim().isEmpty);
 
     if (_isLoading && _snapshot == null) {
       return const IcareFormSkeleton(fieldCount: 4);
     }
 
-    final personalDetailsCard = ProfilePersonalDetailsCard(
+    final heroCard = ProfileIdentityHeroCard(
       user: user,
+      isUploadingAvatar: _isUploadingAvatar,
+      onPickAvatar: _handlePickAndUploadAvatar,
+      onRemoveAvatar: _handleRemoveAvatar,
+      isOnline: isOnline,
+    );
+
+    final accountCard = ProfilePersonalDetailsCard(
+      user: user,
+      canSelfManageRecoveryEmail: canSelfChangePw,
       phoneController: _phoneCtrl,
       emailController: _emailCtrl,
       emergencyController: _emergencyCtrl,
@@ -533,72 +851,108 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
       isSaving: _isSavingProfile,
       hasUnsavedChanges: _hasUnsavedChanges,
       onSave: _handleSavePersonalDetails,
+      onOpenEmailRecovery: () {
+        setState(() => _activeSection = _SettingsSection.email);
+      },
     );
 
-    final themeStudioCard = AppearanceThemeStudioCard(
-      settings: appearance,
-      onThemeModeChanged: (m) async {
-        await ref.read(themeControllerProvider.notifier).setThemeMode(m);
-        _syncPreferencesToServer();
-      },
-      onAccentPresetChanged: (p) async {
-        await ref.read(themeControllerProvider.notifier).setAccentPreset(p);
-        _syncPreferencesToServer();
-      },
-      onCompactDensityChanged: (v) async {
-        await ref.read(themeControllerProvider.notifier).setCompactDensity(v);
-        _syncPreferencesToServer();
-      },
-      onReduceMotionChanged: (v) async {
-        await ref.read(themeControllerProvider.notifier).setReduceMotion(v);
-        _syncPreferencesToServer();
-      },
-      onHapticsChanged: (v) async {
-        await ref.read(themeControllerProvider.notifier).setHapticsEnabled(v);
-        _syncPreferencesToServer();
-      },
-      onResetDefaults: () async {
-        await ref.read(themeControllerProvider.notifier).resetToDefaults();
-        _syncPreferencesToServer();
-        _showSnack('Theme preferences reset to default.');
-      },
+    final emailCard = EmailRecoveryCard(
+      user: user,
+      canSelfManageRecovery: canSelfChangePw,
+      onRequestVerification: _handleRequestEmailVerification,
+      onConfirmVerification: _handleConfirmEmailVerification,
     );
 
     final securityCard = SecurityMfaPasswordCard(
       mfaEnabled: user.mfaEnabled,
+      mfaMethod: user.mfaMethod,
+      emailVerified: user.emailVerified,
+      recoveryEmail: user.email,
       mfaEnrolledAt: _snapshot?.mfaEnrolledAt,
+      passwordChangedAt: user.passwordChangedAt,
       remainingBackupCodes: _snapshot?.remainingBackupCodes ?? 0,
-      canSelfChangePassword: canChangePw,
+      canSelfChangePassword: canSelfChangePw,
       isMfaBusy: _isMfaBusy,
       isPasswordBusy: _isPasswordBusy,
-      pendingMfaBundle: _pendingMfaBundle,
-      onInitiateMfaSetup: _handleInitiateMfa,
-      onCancelMfaSetup: () => setState(() => _pendingMfaBundle = null),
-      onActivateMfa: _handleActivateMfa,
+      isSessionBusy: _isSessionBusy,
+      onGoToEmailRecovery: () {
+        setState(() => _activeSection = _SettingsSection.email);
+      },
+      onEnableEmail2fa: _handleEnableEmail2fa,
       onDisableMfa: _handleDisableMfa,
       onChangePassword: _handleChangePassword,
+      onRevokeOtherSessions: _handleRevokeOtherSessions,
     );
 
-    final deviceCard = DeviceSessionActivityCard(
-      isOnline: isOnline,
-      pendingOutboxCount: pendingOutbox,
-      recentActivity: _snapshot?.recentActivity ?? const [],
-      onOpenOutboxSync: widget.onOpenOutboxSync,
-      onClearLocalCache: _handleClearReadCache,
-      onSignOut: () => widget.onRequestSignOut?.call(),
+    final appearanceAndDeviceSection = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AppearanceThemeStudioCard(
+          settings: appearance,
+          syncStatus: _themeSyncStatus,
+          syncErrorMessage: _themeSyncError,
+          onRetrySync: _syncPreferencesToServer,
+          onThemeModeChanged: (m) async {
+            await ref.read(themeControllerProvider.notifier).setThemeMode(m);
+            await _syncPreferencesToServer();
+          },
+          onAccentPresetChanged: (p) async {
+            await ref.read(themeControllerProvider.notifier).setAccentPreset(p);
+            await _syncPreferencesToServer();
+          },
+          onCompactDensityChanged: (v) async {
+            await ref
+                .read(themeControllerProvider.notifier)
+                .setCompactDensity(v);
+            await _syncPreferencesToServer();
+          },
+          onReduceMotionChanged: (v) async {
+            await ref.read(themeControllerProvider.notifier).setReduceMotion(v);
+            await _syncPreferencesToServer();
+          },
+          onHapticsChanged: (v) async {
+            await ref
+                .read(themeControllerProvider.notifier)
+                .setHapticsEnabled(v);
+            await _syncPreferencesToServer();
+          },
+          onResetDefaults: () async {
+            await ref.read(themeControllerProvider.notifier).resetToDefaults();
+            await _syncPreferencesToServer();
+            _showSnack('Theme preferences reset to default.');
+          },
+        ),
+        const SizedBox(height: 16),
+        DeviceSessionActivityCard(
+          isOnline: isOnline,
+          pendingOutboxCount: pendingOutbox,
+          recentActivity: _snapshot?.recentActivity ?? const [],
+          onOpenOutboxSync: widget.onOpenOutboxSync,
+          onClearLocalCache: _handleClearReadCache,
+          onSignOut: () => widget.onRequestSignOut?.call(),
+        ),
+      ],
     );
+
+    Widget activeSectionWidget;
+    switch (_activeSection) {
+      case _SettingsSection.account:
+        activeSectionWidget = accountCard;
+        break;
+      case _SettingsSection.email:
+        activeSectionWidget = emailCard;
+        break;
+      case _SettingsSection.security:
+        activeSectionWidget = securityCard;
+        break;
+      case _SettingsSection.appearance:
+        activeSectionWidget = appearanceAndDeviceSection;
+        break;
+    }
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final isTwoColumn = constraints.maxWidth >= 880;
-        final showProfile = _activeTab == _ProfileSectionTab.all ||
-            _activeTab == _ProfileSectionTab.profile;
-        final showTheme = _activeTab == _ProfileSectionTab.all ||
-            _activeTab == _ProfileSectionTab.theme;
-        final showSecurity = _activeTab == _ProfileSectionTab.all ||
-            _activeTab == _ProfileSectionTab.security;
-        final showDevice = _activeTab == _ProfileSectionTab.all ||
-            _activeTab == _ProfileSectionTab.device;
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -637,61 +991,46 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
                 ),
               ),
             ],
-
-            // 1. Compact Profile Hero Card
-            ProfileIdentityHeroCard(
-              user: user,
-              isUploadingAvatar: _isUploadingAvatar,
-              onPickAvatar: _handlePickAndUploadAvatar,
-              onRemoveAvatar: _handleRemoveAvatar,
-              isOnline: isOnline,
-            ),
-            const SizedBox(height: 12),
-
-            // 2. Container-Responsive Layout
             if (isTwoColumn)
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    flex: 6,
-                    child: Column(
-                      children: [
-                        personalDetailsCard,
-                        const SizedBox(height: 16),
-                        securityCard,
-                      ],
-                    ),
+                  _buildDesktopSidebar(
+                    tokens,
+                    appearance.hapticsEnabled,
+                    showEmailWarningDot,
                   ),
-                  const SizedBox(width: 16),
+                  const SizedBox(width: 20),
                   Expanded(
-                    flex: 5,
-                    child: Column(
-                      children: [
-                        themeStudioCard,
-                        const SizedBox(height: 16),
-                        deviceCard,
-                      ],
+                    child: Align(
+                      alignment: Alignment.topLeft,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 820),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            heroCard,
+                            const SizedBox(height: 16),
+                            activeSectionWidget,
+                            if (_hasUnsavedChanges) _buildUnsavedBar(tokens),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ],
               )
             else ...[
-              _buildMobileSectionBar(tokens, appearance.hapticsEnabled),
+              heroCard,
               const SizedBox(height: 12),
-              if (showTheme) ...[
-                themeStudioCard,
-                const SizedBox(height: 12),
-              ],
-              if (showProfile) ...[
-                personalDetailsCard,
-                const SizedBox(height: 12),
-              ],
-              if (showSecurity) ...[
-                securityCard,
-                const SizedBox(height: 12),
-              ],
-              if (showDevice) deviceCard,
+              _buildMobileSectionBar(
+                tokens,
+                appearance.hapticsEnabled,
+                showEmailWarningDot,
+              ),
+              const SizedBox(height: 12),
+              activeSectionWidget,
+              if (_hasUnsavedChanges) _buildUnsavedBar(tokens),
             ],
           ],
         );

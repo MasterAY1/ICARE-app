@@ -178,6 +178,12 @@ def test_revoke_sessions_enforces_am_branch_and_revokes_store():
         branch_id="b-1",
         assigned_branch_ids=["b-1"],
     )
+    hr_caller = CurrentUser(
+        id="hr-1",
+        username="HRLead",
+        role="HR",
+        branch="Head Office",
+    )
     target_co = User(
         id="co-1",
         username="CO1",
@@ -188,22 +194,28 @@ def test_revoke_sessions_enforces_am_branch_and_revokes_store():
         branch_name="Ogijo",
         created_at=None,
     )
-    foreign_co = User(
-        id="co-9",
-        username="CO9",
-        full_name="Officer Nine",
+    protected_auditor = User(
+        id="aud-1",
+        username="ChiefAuditor",
+        full_name="Auditor One",
         password_hash="x",
-        role="Credit Officer",
-        branch_id="b-9",
-        branch_name="Other",
+        role="Auditor",
+        branch_id=None,
+        branch_name="Head Office",
         created_at=None,
     )
     uow = _make_uow()
     app.dependency_overrides[get_current_user] = lambda: am_caller
     app.dependency_overrides[get_uow] = lambda: uow
 
-    uow.users.find_by_id.return_value = foreign_co
-    assert client.post("/api/v1/users/co-9/revoke-sessions").status_code == 403
+    # Area Manager and Branch Manager cannot revoke sessions (HR & Admin boundary)
+    uow.users.find_by_id.return_value = target_co
+    assert client.post("/api/v1/users/co-1/revoke-sessions").status_code == 403
+
+    # HR can revoke sessions for non-protected roles (CO/BM/AM), but blocked from Auditor/Director/Admin
+    app.dependency_overrides[get_current_user] = lambda: hr_caller
+    uow.users.find_by_id.return_value = protected_auditor
+    assert client.post("/api/v1/users/aud-1/revoke-sessions").status_code == 403
 
     uow.users.find_by_id.return_value = target_co
     fake_store = MagicMock()

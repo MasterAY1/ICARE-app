@@ -6,6 +6,7 @@ Single source of truth for navigation permissions, data visibility, search scope
 from typing import Dict, Any, List, Optional
 from dataclasses import dataclass, field
 import pandas as pd
+from config.roles import get_role_org_scope, is_non_branch_label
 
 
 @dataclass
@@ -18,10 +19,16 @@ class RBACScope:
     assigned_branch_ids: List[str] = field(default_factory=list)
     assigned_branch_names: List[str] = field(default_factory=list)
     scope_level: str = "OFFICER"  # OFFICER, BRANCH, REGION, INSTITUTION
+    org_scope: str = "BRANCH"  # HEAD_OFFICE, AREA, BRANCH
     is_director: bool = False
+    is_auditor: bool = False
 
     def is_read_only(self) -> bool:
-        return self.is_director or self.role in ["Director", "DIRECTOR", "Board Director"]
+        return (
+            self.is_director
+            or self.is_auditor
+            or self.role in ["Director", "DIRECTOR", "Board Director", "Auditor", "AUDITOR", "Internal Auditor"]
+        )
 
 
 class UnknownRoleError(ValueError):
@@ -36,25 +43,31 @@ class RBACScopeService:
             "CO Cashbook"
         ],
         "Branch Manager": [
-            "Dashboard", "Portfolio", "Master Cashbook", "User Management", "Audit Ledger", "Reports & Export"
+            "Dashboard", "Portfolio", "Groups & Members", "Stock Inventory", "Master Cashbook", "User Management", "Audit Ledger", "Reports & Export"
         ],
         "Area Manager": [
-            "Dashboard", "Portfolio", "Master Cashbook", "CO Cashbook", "User Management",
+            "Dashboard", "Portfolio", "Groups & Members", "Stock Inventory", "Master Cashbook", "CO Cashbook", "User Management",
             "Audit Ledger", "Reports & Export"
         ],
         "Account Manager": [
-            "Dashboard", "Master Cashbook", "Reports & Export"
+            "Dashboard", "Stock Inventory", "Master Cashbook", "Reports & Export"
         ],
         "Procurement Officer": [
-            "Dashboard", "Asset & Procurement"
+            "Dashboard", "Asset & Procurement", "Stock Inventory"
+        ],
+        "HR": [
+            "Dashboard", "User Management", "Workforce Logs"
+        ],
+        "Auditor": [
+            "Dashboard", "Asset & Procurement", "Portfolio", "Groups & Members", "Stock Inventory", "Master Cashbook", "Audit Ledger", "Reports & Export"
         ],
         "Admin": [
-            "Dashboard", "Asset & Procurement", "Portfolio", "Loan Origination", "Collections", "Withdrawal Operations", "Legacy LAPS Migration", "CO Cashbook",
+            "Dashboard", "Asset & Procurement", "Portfolio", "Groups & Members", "Stock Inventory", "Loan Origination", "Collections", "Withdrawal Operations", "Legacy LAPS Migration", "CO Cashbook",
             "Master Cashbook", "User Management", "Audit Ledger",
             "Reports & Export"
         ],
         "Director": [
-            "Dashboard", "Portfolio", "Loan Origination", "Collections", "Withdrawal Operations",
+            "Dashboard", "Portfolio", "Stock Inventory", "Loan Origination", "Collections", "Withdrawal Operations",
             "Audit Ledger", "Reports & Export"
         ]
     }
@@ -83,6 +96,17 @@ class RBACScopeService:
         "ASSET MANAGER": "Procurement Officer",
         "ASSET_MANAGER": "Procurement Officer",
         "PO": "Procurement Officer",
+        "HR": "HR",
+        "HUMAN RESOURCES": "HR",
+        "HUMAN_RESOURCES": "HR",
+        "HR MANAGER": "HR",
+        "HR_MANAGER": "HR",
+        "HR OFFICER": "HR",
+        "HR_OFFICER": "HR",
+        "AUDITOR": "Auditor",
+        "INTERNAL AUDITOR": "Auditor",
+        "INTERNAL_AUDITOR": "Auditor",
+        "CHIEF AUDITOR": "Auditor",
         "ADMIN": "Admin",
         "ADMINISTRATOR": "Admin",
         "SUPER_ADMIN": "Admin",
@@ -95,7 +119,9 @@ class RBACScopeService:
         "DIRECTOR": "Director",
         "BOARD_DIRECTOR": "Director",
         "BOARD DIRECTOR": "Director",
-        "EXECUTIVE": "Director"
+        "EXECUTIVE": "Director",
+        "EXECUTIVE DIRECTOR": "Director",
+        "EXECUTIVE_DIRECTOR": "Director",
     }
 
     @classmethod
@@ -141,33 +167,42 @@ class RBACScopeService:
 
         u_id = current_user.get("id") or current_user.get("user_id")
         u_name = current_user.get("username") or current_user.get("name") or ""
-        b_id = current_user.get("branch_id")
-        b_name = current_user.get("branch") or current_user.get("branch_name") or ""
+        raw_bid = current_user.get("branch_id")
+        b_id = None if raw_bid is None or str(raw_bid).strip().lower() in ("", "none", "null") else str(raw_bid).strip()
+        raw_bname = current_user.get("branch") or current_user.get("branch_name") or ""
+        b_name = "" if is_non_branch_label(raw_bname) else str(raw_bname).strip()
+
+        org_scope = str(current_user.get("org_scope") or "").strip().upper()
+        if org_scope not in ("HEAD_OFFICE", "AREA", "BRANCH"):
+            org_scope = get_role_org_scope(norm_role)
 
         assigned_names = current_user.get("assigned_branches") or []
         if isinstance(assigned_names, str):
             assigned_names = [assigned_names]
-        if not assigned_names and b_name:
+        assigned_names = [str(x).strip() for x in assigned_names if x and not is_non_branch_label(str(x))]
+        if not assigned_names and b_name and org_scope == "BRANCH":
             assigned_names = [b_name]
 
         assigned_ids = current_user.get("assigned_branch_ids") or []
         if isinstance(assigned_ids, str):
             assigned_ids = [assigned_ids]
-        if not assigned_ids and b_id:
+        assigned_ids = [str(x).strip() for x in assigned_ids if x and str(x).strip().lower() not in ("none", "null")]
+        if not assigned_ids and b_id and org_scope == "BRANCH":
             assigned_ids = [b_id]
 
         if norm_role == "CO":
             level = "OFFICER"
-        elif norm_role in ("Branch Manager", "Account Manager"):
+        elif norm_role == "Branch Manager":
             level = "BRANCH"
         elif norm_role == "Area Manager":
             level = "REGION"
-        elif norm_role in ("Director", "Admin", "Procurement Officer"):
+        elif norm_role in ("Director", "Auditor", "Admin", "Procurement Officer", "HR", "Account Manager"):
             level = "INSTITUTION"
         else:
             raise UnknownRoleError(f"Unrecognized normalized role: '{norm_role}'.")
 
         is_dir = (norm_role == "Director")
+        is_aud = (norm_role == "Auditor")
 
         return RBACScope(
             user_id=u_id,
@@ -178,7 +213,9 @@ class RBACScopeService:
             assigned_branch_ids=assigned_ids,
             assigned_branch_names=assigned_names,
             scope_level=level,
-            is_director=is_dir
+            org_scope=org_scope,
+            is_director=is_dir,
+            is_auditor=is_aud,
         )
 
     @classmethod

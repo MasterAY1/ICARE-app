@@ -86,7 +86,7 @@ def get_co_cashbook(
     Returns live 2-sided Balanced T-Account CO Cashbook projection backed by Account 1000,
     including Arrears Tally, EOD reversal options, and officer selection for managers.
     """
-    mgr_roles = {"BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive"}
+    mgr_roles = {"BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive", "Auditor", "Internal Auditor"}
     can_manage = current_user.role in mgr_roles
 
     if branch and not can_manage and branch != current_user.branch and branch != current_user.branch_id:
@@ -96,6 +96,9 @@ def get_co_cashbook(
         )
 
     target_branch = branch if (branch and can_manage) else current_user.branch
+    from config.roles import is_non_branch_label
+    if is_non_branch_label(target_branch):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Please select an operational branch to view CO Cashbook.")
     branch_id = uow.cashbook._resolve_branch_id(target_branch)
     check_branch_access(current_user, branch_id, "view CO cashbook")
     
@@ -488,6 +491,9 @@ def _resolve_co_treasury_context(
             detail="Forbidden: Credit Officers cannot post entries to another branch.",
         )
     target_branch = branch if (branch and can_manage) else current_user.branch
+    from config.roles import is_non_branch_label
+    if is_non_branch_label(target_branch):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Please select an operational branch to {action_label}.")
     branch_id = uow.cashbook._resolve_branch_id(target_branch) or current_user.branch_id
     check_branch_access(current_user, branch_id, action_label)
 
@@ -642,6 +648,9 @@ def submit_eod_adjustments(
     from domain.entities.event_store import DomainEvent
     from services.posting_engine import FinancialPostingEngine
 
+    from config.roles import is_non_branch_label
+    if is_non_branch_label(current_user.branch) and not current_user.branch_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Please select an operational branch.")
     b_uuid = uow.cashbook._resolve_branch_id(current_user.branch) or current_user.branch_id
 
     if payload.date:

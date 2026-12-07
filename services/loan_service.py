@@ -437,6 +437,7 @@ class LoanService:
                 performed_by=user_id or loan.credit_officer,
                 is_cash_and_carry=is_cash_and_carry,
                 product_type=loan.product_type,
+                fail_closed=True,
             )
 
         # Rebuild projection

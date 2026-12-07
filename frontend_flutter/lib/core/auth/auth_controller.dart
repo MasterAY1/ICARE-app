@@ -200,12 +200,19 @@ class AuthController extends StateNotifier<AuthState> {
             return;
           }
           final msg = data['message']?.toString().trim();
+          final mfaMethod = data['mfa_method']?.toString().trim().toLowerCase() ?? 'email_otp';
+          final rawDest = data['mfa_destination']?.toString().trim();
+          final mfaDest = (rawDest != null && rawDest.isNotEmpty && rawDest != 'null') ? rawDest : null;
           state = AuthStateMfaRequired(
             mfaToken: mfaToken,
             username: username,
+            mfaMethod: mfaMethod.isEmpty ? 'email_otp' : mfaMethod,
+            mfaDestination: mfaDest,
             message: (msg != null && msg.isNotEmpty)
                 ? msg
-                : 'Enter the 6-digit code from your authenticator app or a recovery backup code.',
+                : (mfaMethod == 'totp'
+                    ? 'Enter the 6-digit code from your authenticator app or a recovery backup code.'
+                    : 'Enter the 6-digit verification code sent to your email or a recovery backup code.'),
           );
           return;
         }
@@ -300,12 +307,17 @@ class AuthController extends StateNotifier<AuthState> {
           final mfaToken = data['mfa_token']?.toString().trim() ?? '';
           if (mfaToken.isNotEmpty && mfaToken != 'null') {
             final msg = data['message']?.toString().trim();
+            final mfaMethod = data['mfa_method']?.toString().trim().toLowerCase() ?? 'email_otp';
+            final rawDest = data['mfa_destination']?.toString().trim();
+            final mfaDest = (rawDest != null && rawDest.isNotEmpty && rawDest != 'null') ? rawDest : null;
             state = AuthStateMfaRequired(
               mfaToken: mfaToken,
               username: current.username,
+              mfaMethod: mfaMethod.isEmpty ? 'email_otp' : mfaMethod,
+              mfaDestination: mfaDest,
               message: (msg != null && msg.isNotEmpty)
                   ? msg
-                  : 'Password updated. Enter your authentication code to complete sign in.',
+                  : 'Password updated. Enter your verification code to complete sign in.',
             );
             return;
           }
@@ -341,6 +353,97 @@ class AuthController extends StateNotifier<AuthState> {
         isSubmitting: false,
         errorMessage: 'Unexpected error updating password: ${AppErrorDetails.from(e).message}',
       );
+    }
+  }
+
+  Future<({bool success, String message, int cooldownSeconds, String? destination})> resendMfaCode() async {
+    final current = state;
+    if (current is! AuthStateMfaRequired) {
+      return (
+        success: false,
+        message: 'No active verification challenge.',
+        cooldownSeconds: 0,
+        destination: null,
+      );
+    }
+    try {
+      final response = await _apiClient.post(
+        '/api/v1/auth/mfa/resend',
+        data: {'mfa_token': current.mfaToken},
+      );
+      final data = response.data is Map ? Map<String, dynamic>.from(response.data as Map) : const <String, dynamic>{};
+      final dest = data['mfa_destination']?.toString().trim();
+      final msg = data['message']?.toString().trim() ?? 'Verification code resent.';
+      final cooldown = int.tryParse(data['cooldown_seconds']?.toString() ?? '') ?? 60;
+      state = current.copyWith(
+        mfaDestination: (dest != null && dest.isNotEmpty && dest != 'null') ? dest : current.mfaDestination,
+        message: msg,
+        clearError: true,
+      );
+      return (
+        success: true,
+        message: msg,
+        cooldownSeconds: cooldown,
+        destination: dest,
+      );
+    } on DioException catch (e) {
+      final msg = _extractDioError(e, unauthorizedMessage: 'Challenge expired. Sign in again.');
+      final retryHeader = e.response?.headers.value('retry-after');
+      final retry = int.tryParse(retryHeader ?? '') ?? 0;
+      return (
+        success: false,
+        message: msg,
+        cooldownSeconds: retry,
+        destination: current.mfaDestination,
+      );
+    } catch (e) {
+      return (
+        success: false,
+        message: 'Could not resend code: ${AppErrorDetails.from(e).message}',
+        cooldownSeconds: 0,
+        destination: current.mfaDestination,
+      );
+    }
+  }
+
+  Future<({bool success, String message})> requestForgotPasswordOtp(String identifier) async {
+    try {
+      final response = await _apiClient.post(
+        '/api/v1/auth/forgot-password/request',
+        data: {'identifier': identifier.trim()},
+      );
+      final data = response.data is Map ? Map<String, dynamic>.from(response.data as Map) : const <String, dynamic>{};
+      final msg = data['message']?.toString().trim() ??
+          'If an eligible account with a verified email matches your entry, a 6-digit password reset code has been sent.';
+      return (success: data['success'] != false, message: msg);
+    } on DioException catch (e) {
+      return (success: false, message: _extractDioError(e));
+    } catch (e) {
+      return (success: false, message: 'Could not request reset code: ${AppErrorDetails.from(e).message}');
+    }
+  }
+
+  Future<({bool success, String message})> confirmForgotPassword({
+    required String identifier,
+    required String code,
+    required String newPassword,
+  }) async {
+    try {
+      final response = await _apiClient.post(
+        '/api/v1/auth/forgot-password/confirm',
+        data: {
+          'identifier': identifier.trim(),
+          'code': code.trim(),
+          'new_password': newPassword,
+        },
+      );
+      final data = response.data is Map ? Map<String, dynamic>.from(response.data as Map) : const <String, dynamic>{};
+      final msg = data['message']?.toString().trim() ?? 'Password reset successfully. Sign in with your new password.';
+      return (success: data['success'] != false, message: msg);
+    } on DioException catch (e) {
+      return (success: false, message: _extractDioError(e));
+    } catch (e) {
+      return (success: false, message: 'Could not reset password: ${AppErrorDetails.from(e).message}');
     }
   }
 

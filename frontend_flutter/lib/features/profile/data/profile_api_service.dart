@@ -124,4 +124,63 @@ class ProfileApiService {
       csrfToken: data['csrf_token']?.toString(),
     );
   }
+
+  /// POST /api/v1/auth/email/request-verification
+  Future<EmailVerificationRequestResult> requestEmailVerification(String email) async {
+    final res = await _client.post(
+      '/api/v1/auth/email/request-verification',
+      data: {'email': email.trim()},
+    );
+    return EmailVerificationRequestResult.fromJson(
+      Map<String, dynamic>.from(res.data as Map),
+    );
+  }
+
+  /// POST /api/v1/auth/email/confirm-verification
+  Future<({AuthUser user, String message})> confirmEmailVerification({
+    required String email,
+    required String code,
+  }) async {
+    final res = await _client.post(
+      '/api/v1/auth/email/confirm-verification',
+      data: {
+        'email': email.trim(),
+        'code': code.trim(),
+      },
+    );
+    final data = Map<String, dynamic>.from(res.data as Map);
+    final rawUser = data['user'] is Map
+        ? Map<String, dynamic>.from(data['user'] as Map)
+        : <String, dynamic>{};
+    return (
+      user: AuthUser.fromJson(rawUser),
+      message: data['message']?.toString() ?? 'Email address verified successfully.',
+    );
+  }
+
+  /// POST /api/v1/auth/email-2fa/enable
+  Future<Email2faEnableResult> enableEmail2fa() async {
+    final res = await _client.post('/api/v1/auth/email-2fa/enable');
+    return Email2faEnableResult.fromJson(
+      Map<String, dynamic>.from(res.data as Map),
+    );
+  }
+
+  /// POST /api/v1/auth/email-2fa/disable
+  Future<String> disableEmail2fa(String password) async {
+    final res = await _client.post(
+      '/api/v1/auth/email-2fa/disable',
+      data: {'password': password},
+    );
+    final data = Map<String, dynamic>.from(res.data as Map);
+    return data['message']?.toString() ?? 'Two-factor authentication disabled.';
+  }
+
+  /// POST /api/v1/auth/sessions/revoke-others
+  Future<SessionRevokeOthersResult> revokeOtherSessions() async {
+    final res = await _client.post('/api/v1/auth/sessions/revoke-others');
+    return SessionRevokeOthersResult.fromJson(
+      Map<String, dynamic>.from(res.data as Map),
+    );
+  }
 }

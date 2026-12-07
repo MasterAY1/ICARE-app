@@ -35,7 +35,7 @@ router = APIRouter(prefix="/api/v1/bm", tags=["BM Approvals & Operations"])
 @router.get("/approvals/client-updates/pending", response_model=List[PendingClientUpdateItem])
 def get_pending_client_update_requests(
     branch_id: Optional[str] = Query(None, description="Optional branch filter for supervising roles"),
-    current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin"])),
+    current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin", "Auditor", "Internal Auditor"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """

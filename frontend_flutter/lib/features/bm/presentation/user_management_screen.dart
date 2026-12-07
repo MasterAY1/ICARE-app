@@ -10,6 +10,7 @@ import 'providers/user_management_providers.dart';
 import 'widgets/um_directory_tab.dart';
 import 'widgets/um_governance_tabs.dart';
 import 'widgets/um_provisioning_tabs.dart';
+import 'widgets/um_transfer_history_tab.dart';
 
 class UserManagementScreen extends ConsumerStatefulWidget {
   const UserManagementScreen({super.key});
@@ -47,6 +48,8 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
         return Icons.inventory_2_outlined;
       case 'AM Assignments':
         return Icons.account_tree_outlined;
+      case 'Transfer History':
+        return Icons.compare_arrows_rounded;
       case 'Branch Closures':
         return Icons.event_busy_outlined;
       case 'Audit Logs':
@@ -81,10 +84,11 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
     }
 
     final isAdmin = IcareRoleUtils.isAdmin(user.role);
+    final isHr = IcareRoleUtils.isHr(user.role);
     final isBm = IcareRoleUtils.isBm(user.role);
     final isAm = IcareRoleUtils.isAm(user.role);
 
-    if (!isAdmin && !isBm && !isAm) {
+    if (!isAdmin && !isHr && !isBm && !isAm) {
       return IcareCard(
         topAccentColor: tokens.dangerDot,
         child: Row(
@@ -115,14 +119,26 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
         'Officer Turnover',
         'Product Assignment',
         'AM Assignments',
+        'Transfer History',
         'Branch Closures',
         'Audit Logs',
         'Login History',
       ];
+    } else if (isHr) {
+      tabs = const [
+        'Users Directory',
+        'Create User',
+        'Password Reset',
+        'AM Assignments',
+        'Transfer History',
+        'Officer Turnover',
+        'Branch Closures',
+        'Login History',
+        'Audit Logs',
+      ];
     } else {
       tabs = const [
         'Branch Staff',
-        'Create User',
         'Password Reset',
         'Product Assignment',
         'Branch Closures',
@@ -145,7 +161,9 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
               ? 'Branch User Management'
               : (isAm
                   ? 'Area Staff & Closures'
-                  : 'Enterprise User & Security Control'),
+                  : (isHr
+                      ? 'Human Resources Staff Governance'
+                      : 'Enterprise User & Security Control')),
           style: TextStyle(
             fontSize: isMobile ? 20 : 25,
             fontWeight: FontWeight.w800,
@@ -159,7 +177,9 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
               ? 'Manage Credit Officers, product access, and closure schedules for ${user.branch}.'
               : (isAm
                   ? 'Supervise branch personnel, product permissions, and custom closures across assigned branches.'
-                  : 'Full institutional directory, role provisioning, supervisory branch spans, and authentication logs.'),
+                  : (isHr
+                      ? 'Provision operational and Head Office personnel, manage branch closures, and monitor activity logs.'
+                      : 'Full institutional directory, role provisioning, supervisory branch spans, and authentication logs.')),
           style: TextStyle(fontSize: 13, color: tokens.textMuted),
         ),
         const SizedBox(height: 16),
@@ -265,6 +285,7 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
 
         _buildActiveTab(
           isAdmin: isAdmin,
+          isHr: isHr,
           isBm: isBm,
           isAm: isAm,
           callerBranchName: user.branch,
@@ -275,6 +296,7 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
 
   Widget _buildActiveTab({
     required bool isAdmin,
+    required bool isHr,
     required bool isBm,
     required bool isAm,
     required String callerBranchName,
@@ -284,6 +306,7 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
       case 'Branch Staff':
         return UmDirectoryTab(
           isAdmin: isAdmin,
+          isHr: isHr,
           isBm: isBm,
           isAm: isAm,
           onFlash: _setFlash,
@@ -291,6 +314,7 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
       case 'Create User':
         return UmCreateUserTab(
           isAdmin: isAdmin,
+          isHr: isHr,
           isBm: isBm,
           isAm: isAm,
           callerBranchName: callerBranchName,
@@ -298,6 +322,7 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
         );
       case 'Password Reset':
         return UmPasswordResetTab(
+          isHr: isHr,
           isBm: isBm,
           isAm: isAm,
           onFlash: _setFlash,
@@ -308,9 +333,11 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
         return UmProductAssignmentTab(onFlash: _setFlash);
       case 'AM Assignments':
         return UmAmAssignmentsTab(onFlash: _setFlash);
+      case 'Transfer History':
+        return const UmTransferHistoryTab();
       case 'Branch Closures':
         return UmBranchClosuresTab(
-          isAdmin: isAdmin,
+          isAdmin: isAdmin || isHr,
           isBm: isBm,
           isAm: isAm,
           callerBranchName: callerBranchName,

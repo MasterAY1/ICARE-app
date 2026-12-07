@@ -10,6 +10,13 @@ from pydantic import BaseModel, Field
 # -----------------------------------------------------------------------------
 # User Listing & CRUD
 # -----------------------------------------------------------------------------
+class HeadOfficeUnitOptionItem(BaseModel):
+    unit_id: str
+    code: str
+    name: str
+    description: Optional[str] = None
+
+
 class UserListItem(BaseModel):
     id: str
     username: str
@@ -17,6 +24,10 @@ class UserListItem(BaseModel):
     role: str
     branch_name: Optional[str] = None
     branch_id: Optional[str] = None
+    org_scope: str = "BRANCH"
+    head_office_unit_id: Optional[str] = None
+    head_office_unit_name: Optional[str] = None
+    head_office_unit_code: Optional[str] = None
     is_active: bool = True
     created_at: Optional[str] = None
     last_login: Optional[str] = None
@@ -27,20 +38,34 @@ class UserListResponse(BaseModel):
     users: List[UserListItem]
     total_count: int
     available_branches: List["BranchOptionItem"] = Field(default_factory=list)
+    available_head_office_units: List[HeadOfficeUnitOptionItem] = Field(default_factory=list)
 
 
 class CreateUserRequest(BaseModel):
     username: str = Field(..., min_length=2, max_length=50)
     full_name: str = Field(..., min_length=2, max_length=100)
-    password: str = Field(..., min_length=4)
+    password: str = Field(..., min_length=8)
     role: str
     branch_name: Optional[str] = None
+    head_office_unit_id: Optional[str] = None
+    email: Optional[str] = Field(None, max_length=120)
 
 
 class CreateUserResponse(BaseModel):
     success: bool
     message: str
     user: Optional[UserListItem] = None
+
+
+class UpdateUserProfileRequest(BaseModel):
+    username: Optional[str] = Field(None, min_length=2, max_length=50)
+    full_name: Optional[str] = Field(None, min_length=2, max_length=100)
+    role: Optional[str] = None
+    branch_id: Optional[str] = None
+    branch_name: Optional[str] = None
+    head_office_unit_id: Optional[str] = None
+    clear_branch: bool = False
+    reason: Optional[str] = Field(None, max_length=240)
 
 
 class UserStatusToggleRequest(BaseModel):
@@ -57,7 +82,11 @@ class GenericActionResponse(BaseModel):
 # -----------------------------------------------------------------------------
 class PasswordResetRequest(BaseModel):
     username: str
-    new_password: str = Field(..., min_length=4)
+    new_password: str = Field(..., min_length=8)
+
+
+class SendPasswordResetOtpRequest(BaseModel):
+    username: str = Field(..., min_length=2, max_length=50)
 
 
 class OfficerTurnoverRequest(BaseModel):
@@ -165,12 +194,17 @@ class UserAuditLogsResponse(BaseModel):
 
 class LoginHistoryItem(BaseModel):
     id: Optional[str] = None
+    user_id: Optional[str] = None
     login_time: str
     username: str
     status: str
     session_id: Optional[str] = None
     logout_time: Optional[str] = None
     failed_attempts: Optional[int] = 0
+    ip_address: Optional[str] = None
+    device_name: Optional[str] = None
+    browser: Optional[str] = None
+    operating_system: Optional[str] = None
 
 
 class LoginHistoryResponse(BaseModel):

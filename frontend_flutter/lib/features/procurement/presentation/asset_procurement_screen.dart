@@ -11,6 +11,7 @@ import '../../../core/widgets/icare_card.dart';
 import '../../../core/widgets/icare_metric_card.dart';
 import '../../../core/widgets/icare_skeleton_loader.dart';
 import '../data/datasources/procurement_api_service.dart';
+import 'widgets/ho_stock_operations_tab.dart';
 import 'widgets/procurement_analytics_charts.dart';
 
 /// Shared navigation & filter coordination providers so quick actions on
@@ -95,7 +96,7 @@ class _AssetProcurementScreenState
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         ref.read(activeProcurementTabProvider.notifier).state =
-            widget.initialTabIndex!.clamp(0, 2);
+            widget.initialTabIndex!.clamp(0, 3);
       });
     }
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadData());
@@ -109,7 +110,7 @@ class _AssetProcurementScreenState
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         ref.read(activeProcurementTabProvider.notifier).state =
-            widget.initialTabIndex!.clamp(0, 2);
+            widget.initialTabIndex!.clamp(0, 3);
       });
     }
   }
@@ -153,8 +154,8 @@ class _AssetProcurementScreenState
         _matrix = mx;
         _isLoading = false;
         _loadError = null;
-        if (_grnBranchId == null && branches.isNotEmpty) {
-          _grnBranchId = branches.first['branch_id']?.toString();
+        if (_grnBranchId == null) {
+          _grnBranchId = 'HO_WAREHOUSE';
         }
         if (_woBranchId == null && branches.isNotEmpty) {
           _woBranchId = branches.first['branch_id']?.toString();
@@ -205,7 +206,7 @@ class _AssetProcurementScreenState
     final authState = ref.watch(authControllerProvider);
     final user = authState is AuthStateAuthenticated ? authState.user : null;
     final canEdit = isProcurementOperatorRole(user);
-    final activeTab = ref.watch(activeProcurementTabProvider).clamp(0, 2);
+    final activeTab = ref.watch(activeProcurementTabProvider).clamp(0, 3);
 
     ref.listen<int>(procurementRefreshSignalProvider, (prev, next) {
       if (prev != next) {
@@ -623,6 +624,7 @@ class _AssetProcurementScreenState
         (2, 'Receive Stock (GRN) & Write-Offs', Icons.inventory_2_outlined)
       else
         (2, 'Branch Valuation & Movement Log', Icons.history_edu_outlined),
+      (3, 'HO Warehouse & Approvals', Icons.warehouse_outlined),
     ];
 
     return Container(
@@ -757,6 +759,14 @@ class _AssetProcurementScreenState
           return _buildReceiveAndWriteOffTab(tokens);
         }
         return _buildAdminAuditAndValuationTab(tokens, isMobile: isMobile);
+      case 3:
+        return HoStockOperationsTab(
+          canEdit: canEdit,
+          branches: _branches,
+          matrixItems: _matrixItems,
+          onParentReload: () => _loadData(silent: true),
+          onFlash: ({String? success, String? error}) => _setFlash(success: success, error: error),
+        );
       default:
         return const SizedBox.shrink();
     }
@@ -1283,7 +1293,9 @@ class _AssetProcurementScreenState
                       const DataColumn(
                           label: Text('Cash Price'), numeric: true),
                       const DataColumn(
-                          label: Text('Total Avail'), numeric: true),
+                          label: Text('Branch Avail'), numeric: true),
+                      const DataColumn(
+                          label: Text('HO Warehouse'), numeric: true),
                       ...branches.map(
                         (b) => DataColumn(
                           label: Text(b['name']?.toString() ?? 'Branch'),
@@ -1294,6 +1306,8 @@ class _AssetProcurementScreenState
                     ],
                     rows: pageRows.map((it) {
                       final bStocks = (it['branch_stocks'] as Map?) ?? const {};
+                      final hoSt = (it['ho_stock'] as Map?) ?? const {};
+                      final hoAvail = (hoSt['quantity_available'] as num?)?.toInt() ?? 0;
                       final totAvail =
                           (it['total_available'] as num?)?.toInt() ?? 0;
                       return DataRow(
@@ -1357,6 +1371,20 @@ class _AssetProcurementScreenState
                                   : tokens.textMuted,
                               border: totAvail > 0
                                   ? tokens.successBorder
+                                  : tokens.borderSubtle,
+                            ),
+                          ),
+                          DataCell(
+                            ProcurementStatusPill(
+                              label: '$hoAvail',
+                              bg: hoAvail > 0
+                                  ? tokens.infoBg
+                                  : tokens.surfaceSubtle,
+                              fg: hoAvail > 0
+                                  ? tokens.infoText
+                                  : tokens.textMuted,
+                              border: hoAvail > 0
+                                  ? tokens.infoBorder
                                   : tokens.borderSubtle,
                             ),
                           ),
@@ -1893,21 +1921,26 @@ class _AssetProcurementScreenState
             runSpacing: 12,
             children: [
               SizedBox(
-                width: 240,
+                width: 260,
                 child: DropdownButtonFormField<String>(
-                  value: _grnBranchId,
+                  key: ValueKey('grn_dest_$_grnBranchId'),
+                  initialValue: _grnBranchId ?? 'HO_WAREHOUSE',
                   isExpanded: true,
                   dropdownColor: tokens.surfaceElevated,
                   decoration: const InputDecoration(
-                    labelText: 'Destination Branch',
+                    labelText: 'Receiving Location',
                     border: OutlineInputBorder(),
                   ),
-                  items: branches
-                      .map((b) => DropdownMenuItem(
-                            value: b['branch_id'].toString(),
-                            child: Text(b['name'].toString()),
-                          ))
-                      .toList(),
+                  items: [
+                    const DropdownMenuItem(
+                      value: 'HO_WAREHOUSE',
+                      child: Text('Head Office Central Warehouse'),
+                    ),
+                    ...branches.map((b) => DropdownMenuItem(
+                          value: b['branch_id'].toString(),
+                          child: Text(b['name'].toString()),
+                        )),
+                  ],
                   onChanged: (v) => setState(() => _grnBranchId = v),
                 ),
               ),
@@ -2163,7 +2196,8 @@ class _AssetProcurementScreenState
                         try {
                           final api = ref.read(procurementApiServiceProvider);
                           final payload = {
-                            'branch_id': _grnBranchId,
+                            if (_grnBranchId != 'HO_WAREHOUSE') 'branch_id': _grnBranchId,
+                            'destination_type': _grnBranchId == 'HO_WAREHOUSE' ? 'HO_WAREHOUSE' : 'BRANCH',
                             'supplier_name': _grnSupplierCtrl.text.trim(),
                             'reference_code': _grnReferenceCtrl.text.trim(),
                             'remarks': _grnRemarksCtrl.text.trim(),

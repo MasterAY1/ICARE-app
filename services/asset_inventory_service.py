@@ -18,6 +18,24 @@ from services.asset_inventory_data import (
 )
 
 
+HO_PROC_UNIT_ID = "10000000-0000-4000-8000-000000000004"
+
+_COST_STRIP_KEYS = (
+    "unit_cost_price",
+    "has_cost_price",
+    "retail_margin_amount",
+    "retail_margin_pct",
+    "easy_buy_60d_total_profit",
+    "easy_buy_120d_total_profit",
+    "supplier_name",
+)
+
+
+def strip_cost_fields(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Removes wholesale supplier cost and margin fields for branch/CO/AM retail-only responses."""
+    return {k: v for k, v in row.items() if k not in _COST_STRIP_KEYS}
+
+
 def _table_missing_error(exc: Exception) -> bool:
     msg = str(exc).lower()
     return (
@@ -284,7 +302,10 @@ class AssetInventoryService:
                     inv = inv_map.get(iid, {})
                     on_hand = int(inv.get("quantity_on_hand") or 0)
                     reserved = int(inv.get("quantity_reserved") or 0)
-                    avail = max(0, on_hand - reserved)
+                    pending_trf = int(inv.get("quantity_pending_transfer") or 0)
+                    in_transit_out = int(inv.get("quantity_in_transit_out") or 0)
+                    reorder_lvl = int(inv.get("reorder_level") or 0)
+                    avail = max(0, on_hand - reserved - pending_trf)
                     pricing = _compute_pricing_metrics(
                         c.get("unit_cost_price"),
                         c.get("cash_and_carry_price"),
@@ -306,7 +327,11 @@ class AssetInventoryService:
                             or seed_meta.get("ogijo_excel_name"),
                             "quantity_on_hand": on_hand,
                             "quantity_reserved": reserved,
+                            "quantity_pending_transfer": pending_trf,
+                            "quantity_in_transit_out": in_transit_out,
+                            "reorder_level": reorder_lvl,
                             "quantity_available": avail,
+                            "is_low_stock": bool(reorder_lvl > 0 and avail <= reorder_lvl),
                             "in_stock": avail > 0,
                         }
                     )
@@ -375,7 +400,11 @@ class AssetInventoryService:
                     "branch_item_alias": s.get("ogijo_excel_name") if is_ogijo else None,
                     "quantity_on_hand": on_hand,
                     "quantity_reserved": reserved,
+                    "quantity_pending_transfer": 0,
+                    "quantity_in_transit_out": 0,
+                    "reorder_level": 0,
                     "quantity_available": avail,
+                    "is_low_stock": False,
                     "in_stock": avail > 0,
                 }
             )
@@ -390,6 +419,7 @@ class AssetInventoryService:
         category: Optional[str] = None,
         search: Optional[str] = None,
         in_stock_only: bool = False,
+        include_cost_fields: bool = True,
     ) -> Dict[str, Any]:
         """Returns branch asset catalog items, category summaries, and valuation metrics."""
         bid, bname, all_items, db_backed = cls._load_raw_branch_items(
@@ -410,6 +440,7 @@ class AssetInventoryService:
         total_reserved = 0
         total_avail = 0
         stocked_skus = 0
+        low_stock_skus = 0
         val_cash = 0.0
         val_60d = 0.0
         val_120d = 0.0
@@ -432,6 +463,8 @@ class AssetInventoryService:
             total_on_hand += on_hand
             total_reserved += resv
             total_avail += avail
+            if it.get("is_low_stock"):
+                low_stock_skus += 1
             if avail > 0:
                 stocked_skus += 1
                 cs["in_stock_skus"] += 1
@@ -482,15 +515,17 @@ class AssetInventoryService:
             if k not in MASTER_ASSET_CATEGORIES and v["catalog_skus"] > 0
         ]
 
+        out_items = filtered if include_cost_fields else [strip_cost_fields(it) for it in filtered]
         return {
             "branch_id": bid,
             "branch_name": bname,
             "db_backed": db_backed,
             "categories": ordered_cats,
-            "items": filtered,
+            "items": out_items,
             "summary": {
                 "total_catalog_skus": len(all_items),
                 "branch_stocked_skus": stocked_skus,
+                "low_stock_skus": low_stock_skus,
                 "total_units_on_hand": total_on_hand,
                 "total_units_reserved": total_reserved,
                 "total_units_available": total_avail,
@@ -676,6 +711,7 @@ class AssetInventoryService:
         performed_by: Optional[str] = None,
         is_cash_and_carry: bool = False,
         product_type: Optional[str] = None,
+        fail_closed: bool = False,
     ) -> None:
         """Deducts physical stock on loan disbursement or Cash & Carry sale completion."""
         ef = _parse_extra_fields(extra_fields)
@@ -683,6 +719,7 @@ class AssetInventoryService:
         if not branch_id or not isinstance(asset_items, list) or not asset_items:
             return
         eff_product_type = product_type or ef.get("product_type")
+        sale_type = "CASH_AND_CARRY" if is_cash_and_carry else "ASSET_LOAN"
         try:
             for ln in asset_items:
                 if not isinstance(ln, dict):
@@ -700,10 +737,18 @@ class AssetInventoryService:
                     .execute()
                 )
                 if not getattr(res_inv, "data", None):
+                    if fail_closed:
+                        raise ValueError(
+                            f"Branch stock record missing for item '{ln.get('item_name') or iid}' during disbursement."
+                        )
                     continue
                 inv = res_inv.data[0]
                 on_hand = int(inv.get("quantity_on_hand") or 0)
                 curr_resv = int(inv.get("quantity_reserved") or 0)
+                if fail_closed and on_hand < qty:
+                    raise ValueError(
+                        f"Insufficient branch stock on hand for '{ln.get('item_name') or iid}': available {on_hand}, required {qty}."
+                    )
                 new_on_hand = max(0, on_hand - qty)
                 new_resv = min(new_on_hand, max(0, curr_resv - qty))
                 uow.client.table("branch_asset_inventory").update(
@@ -742,9 +787,12 @@ class AssetInventoryService:
                 uow.client.table("asset_stock_movements").insert(
                     {
                         "branch_id": branch_id,
+                        "location_type": "BRANCH",
                         "item_id": iid,
                         "loan_id": loan_id,
                         "movement_type": "DEDUCT_ON_DISBURSE",
+                        "sale_type": sale_type,
+                        "serial_or_warranty_note": ln.get("serial_or_warranty_note"),
                         "quantity_delta": -qty,
                         "reserved_delta": -min(curr_resv, qty),
                         "balance_after": new_on_hand,
@@ -762,6 +810,8 @@ class AssetInventoryService:
                 ).execute()
         except Exception as ex:
             if not _table_missing_error(ex):
+                if fail_closed:
+                    raise
                 print(f"[ASSET CATALOG] Stock disbursement deduction warning: {ex}")
 
     @classmethod
@@ -967,17 +1017,33 @@ class AssetInventoryService:
     # =========================================================================
 
     @classmethod
+    def _safe_optional_rows(
+        cls,
+        uow: Any,
+        table_name: str,
+        eq_filters: Optional[Dict[str, Any]] = None,
+    ) -> List[Dict[str, Any]]:
+        try:
+            return cls._fetch_all_rows(uow, table_name, eq_filters=eq_filters)
+        except Exception as ex:
+            if _table_missing_error(ex):
+                return []
+            raise
+
+    @classmethod
     def _load_institution_snapshot(
         cls, uow: Any
     ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], bool]:
-        """Loads active branches, catalog items, all branch inventories, and movements."""
+        """Loads active operational branches, catalog items, all branch inventories, and movements."""
+        from config.roles import is_operational_branch_row
+
         branches_raw = cls._fetch_all_rows(uow, "branches")
         branches = [
             {"branch_id": str(b["branch_id"]), "name": str(b.get("name") or "Branch")}
             for b in branches_raw
-            if b.get("branch_id") and b.get("is_active", True) is not False
+            if b.get("branch_id") and b.get("is_active", True) is not False and is_operational_branch_row(b)
         ]
-        branches.sort(key=lambda b: (1 if "head" in b["name"].lower() else 0, b["name"]))
+        branches.sort(key=lambda b: b["name"])
 
         db_backed = cls._ensure_catalog_seeded_in_db(uow)
         if db_backed:
@@ -1065,6 +1131,66 @@ class AssetInventoryService:
             }
 
         target_bid = str(branch_id).strip() if branch_id and str(branch_id).strip().upper() != "ALL" else None
+        ho_inv_rows = cls._safe_optional_rows(uow, "ho_warehouse_inventory") if db_backed else []
+        req_rows = cls._safe_optional_rows(uow, "stock_restock_requisitions") if db_backed else []
+        disp_rows = cls._safe_optional_rows(uow, "stock_dispatches") if db_backed else []
+        adj_rows = cls._safe_optional_rows(uow, "stock_adjustment_requests") if db_backed else []
+        rep_rows = cls._safe_optional_rows(uow, "branch_monthly_stock_reports") if db_backed else []
+
+        ho_summary: Dict[str, Any] = {
+            "head_office_unit_id": HO_PROC_UNIT_ID,
+            "unit_name": "Procurement & Assets",
+            "stocked_skus": 0,
+            "units_on_hand": 0,
+            "units_in_transit_out": 0,
+            "units_available": 0,
+            "low_stock_skus": 0,
+            "inventory_cost_value": 0.0,
+            "inventory_cash_value": 0.0,
+            "inventory_60d_value": 0.0,
+        }
+        for hv in ho_inv_rows:
+            iid = str(hv.get("item_id") or "")
+            c_meta = cat_map.get(iid)
+            if not c_meta:
+                continue
+            oh = int(hv.get("quantity_on_hand") or 0)
+            tr = int(hv.get("quantity_in_transit_out") or 0)
+            rl = int(hv.get("reorder_level") or 0)
+            if oh > 0:
+                ho_summary["stocked_skus"] += 1
+            if rl > 0 and oh <= rl:
+                ho_summary["low_stock_skus"] += 1
+            ho_summary["units_on_hand"] += oh
+            ho_summary["units_in_transit_out"] += tr
+            ho_summary["units_available"] += oh
+            ho_summary["inventory_cost_value"] += oh * c_meta["unit_cost_price"]
+            ho_summary["inventory_cash_value"] += oh * c_meta["cash_and_carry_price"]
+            ho_summary["inventory_60d_value"] += oh * c_meta["easy_buy_60d_price"]
+        ho_summary["inventory_cost_value"] = round(ho_summary["inventory_cost_value"], 2)
+        ho_summary["inventory_cash_value"] = round(ho_summary["inventory_cash_value"], 2)
+        ho_summary["inventory_60d_value"] = round(ho_summary["inventory_60d_value"], 2)
+
+        pending_counts = {
+            "requisitions": sum(
+                1 for r in req_rows if str(r.get("status") or "") in ("PENDING", "APPROVED", "PARTIALLY_DISPATCHED")
+            ),
+            "transfer_requests": sum(
+                1
+                for d in disp_rows
+                if str(d.get("dispatch_type") or "") == "INTER_BRANCH"
+                and str(d.get("status") or "") == "PENDING_HO_APPROVAL"
+            ),
+            "in_transit_dispatches": sum(
+                1 for d in disp_rows if str(d.get("status") or "") == "IN_TRANSIT"
+            ),
+            "write_off_requests": sum(
+                1 for a in adj_rows if str(a.get("status") or "") == "PENDING_APPROVAL"
+            ),
+            "monthly_reports_submitted": sum(
+                1 for rp in rep_rows if str(rp.get("status") or "") == "BM_SUBMITTED"
+            ),
+        }
 
         # Per-branch inventory valuation & stock counts
         branch_acc: Dict[str, Dict[str, Any]] = {
@@ -1094,7 +1220,8 @@ class AssetInventoryService:
                 continue
             on_hand = int(inv.get("quantity_on_hand") or 0)
             reserved = int(inv.get("quantity_reserved") or 0)
-            avail = max(0, on_hand - reserved)
+            pending_trf = int(inv.get("quantity_pending_transfer") or 0)
+            avail = max(0, on_hand - reserved - pending_trf)
 
             ba = branch_acc[bid]
             if on_hand > 0:
@@ -1168,9 +1295,18 @@ class AssetInventoryService:
             q_delta = int(m.get("quantity_delta") or 0)
             qty_abs = abs(q_delta)
 
-            if m_type == "RESTOCK" and q_delta > 0:
+            if m_type in ("RESTOCK", "HO_RECEIPT") and q_delta > 0:
                 units_restocked += q_delta
-            elif m_type in ("TRANSFER_OUT", "TRANSFER_IN"):
+            elif m_type in (
+                "TRANSFER_OUT",
+                "TRANSFER_IN",
+                "HO_DISPATCH_OUT",
+                "HO_DISPATCH_IN",
+                "HO_DISPATCH_RETURNED",
+                "TRANSFER_DISPATCH_OUT",
+                "TRANSFER_IN_CONFIRMED",
+                "DISPATCH_RETURNED",
+            ):
                 units_transferred += qty_abs
             elif m_type == "DEDUCT_ON_DISBURSE" and qty_abs > 0:
                 m_cost = float(m.get("unit_cost_price") or (c_meta["unit_cost_price"] if c_meta else 0.0) or 0.0)
@@ -1212,7 +1348,7 @@ class AssetInventoryService:
                 else:
                     realized_uncosted_units += qty_abs
 
-            elif m_type == "DAMAGE_WRITE_OFF" and qty_abs > 0:
+            elif m_type in ("DAMAGE_WRITE_OFF", "COUNT_SHORTAGE", "DISPATCH_VARIANCE") and qty_abs > 0:
                 w_cost = float(m.get("unit_cost_price") or (c_meta["unit_cost_price"] if c_meta else 0.0) or 0.0)
                 w_cash = float(m.get("unit_cash_price") or (c_meta["cash_and_carry_price"] if c_meta else 0.0) or 0.0)
                 write_off_units += qty_abs
@@ -1296,18 +1432,30 @@ class AssetInventoryService:
             iid = str(m.get("item_id") or "")
             c_meta = cat_map.get(iid, {})
             cp_bid = str(m.get("counterparty_branch_id") or "")
+            loc_type = str(
+                m.get("location_type") or ("HO_WAREHOUSE" if not m.get("branch_id") else "BRANCH")
+            )
+            mov_bid = str(m.get("branch_id") or "")
+            mov_bname = (
+                "Head Office Central Warehouse"
+                if loc_type == "HO_WAREHOUSE"
+                else branch_map.get(mov_bid, "Branch")
+            )
             recent_movements.append(
                 {
                     "movement_id": str(m.get("movement_id") or ""),
                     "created_at": str(m.get("created_at") or ""),
-                    "branch_id": str(m.get("branch_id") or ""),
-                    "branch_name": branch_map.get(str(m.get("branch_id") or ""), "Branch"),
+                    "location_type": loc_type,
+                    "branch_id": mov_bid,
+                    "branch_name": mov_bname,
                     "counterparty_branch_name": branch_map.get(cp_bid) if cp_bid else None,
                     "item_id": iid,
                     "sku_code": c_meta.get("sku_code", ""),
                     "item_name": c_meta.get("item_name", iid),
                     "category": c_meta.get("category", ""),
                     "movement_type": str(m.get("movement_type") or ""),
+                    "sale_type": m.get("sale_type"),
+                    "serial_or_warranty_note": m.get("serial_or_warranty_note"),
                     "quantity_delta": int(m.get("quantity_delta") or 0),
                     "reserved_delta": int(m.get("reserved_delta") or 0),
                     "balance_after": int(m.get("balance_after") or 0),
@@ -1334,6 +1482,8 @@ class AssetInventoryService:
                 "cost_pending_skus": cost_pending_skus,
                 "custom_price_skus": custom_price_skus,
             },
+            "ho_warehouse_summary": ho_summary,
+            "pending_counts": pending_counts,
             "inventory_summary": inv_summary,
             "branch_summaries": list(branch_acc.values()),
             "pnl_summary": {
@@ -1366,8 +1516,12 @@ class AssetInventoryService:
         search: Optional[str] = None,
         in_stock_only: bool = False,
     ) -> Dict[str, Any]:
-        """Returns SKU-by-branch matrix across all active branches for procurement control."""
+        """Returns SKU-by-branch matrix across HO Central Warehouse and all active branches."""
         branches, cat_rows, inv_rows, _, db_backed = cls._load_institution_snapshot(uow)
+        ho_rows = cls._safe_optional_rows(uow, "ho_warehouse_inventory") if db_backed else []
+        ho_by_item: Dict[str, Dict[str, Any]] = {
+            str(r["item_id"]): r for r in ho_rows if r.get("item_id")
+        }
         inv_by_item_branch: Dict[Tuple[str, str], Dict[str, Any]] = {}
         for inv in inv_rows:
             inv_by_item_branch[(str(inv["item_id"]), str(inv["branch_id"]))] = inv
@@ -1378,6 +1532,8 @@ class AssetInventoryService:
 
         items_out: List[Dict[str, Any]] = []
         categories_set: List[str] = []
+        ho_tot_on_hand = 0
+        ho_tot_transit = 0
 
         for c in cat_rows:
             iid = str(c["item_id"])
@@ -1391,6 +1547,13 @@ class AssetInventoryService:
                 c.get("easy_buy_120d_price"),
             )
 
+            ho_rec = ho_by_item.get(iid, {})
+            ho_oh = int(ho_rec.get("quantity_on_hand") or 0)
+            ho_tr = int(ho_rec.get("quantity_in_transit_out") or 0)
+            ho_rl = int(ho_rec.get("reorder_level") or 0)
+            ho_tot_on_hand += ho_oh
+            ho_tot_transit += ho_tr
+
             branch_stocks: Dict[str, Dict[str, Any]] = {}
             tot_on_hand = 0
             tot_resv = 0
@@ -1400,19 +1563,26 @@ class AssetInventoryService:
                 inv = inv_by_item_branch.get((iid, bid), {})
                 oh = int(inv.get("quantity_on_hand") or 0)
                 rsv = int(inv.get("quantity_reserved") or 0)
-                av = max(0, oh - rsv)
+                pending_trf = int(inv.get("quantity_pending_transfer") or 0)
+                in_tr_out = int(inv.get("quantity_in_transit_out") or 0)
+                rl = int(inv.get("reorder_level") or 0)
+                av = max(0, oh - rsv - pending_trf)
                 tot_on_hand += oh
                 tot_resv += rsv
                 tot_avail += av
                 branch_stocks[bid] = {
                     "quantity_on_hand": oh,
                     "quantity_reserved": rsv,
+                    "quantity_pending_transfer": pending_trf,
+                    "quantity_in_transit_out": in_tr_out,
+                    "reorder_level": rl,
                     "quantity_available": av,
+                    "is_low_stock": bool(rl > 0 and av <= rl),
                 }
 
             if cat_filter and cat_filter != "ALL" and cat_name.upper() != cat_filter:
                 continue
-            if in_stock_only and tot_avail <= 0:
+            if in_stock_only and (tot_avail + ho_oh) <= 0:
                 continue
             if q_filter:
                 hay = f"{c.get('item_name', '')} {c.get('sku_code', '')} {cat_name} {c.get('supplier_name') or ''}".lower()
@@ -1429,16 +1599,25 @@ class AssetInventoryService:
                     "is_custom_price_allowed": bool(c.get("is_custom_price_allowed")),
                     "in_master_pdf": bool(c.get("in_master_pdf", True)),
                     **pricing,
+                    "ho_stock": {
+                        "quantity_on_hand": ho_oh,
+                        "quantity_in_transit_out": ho_tr,
+                        "quantity_available": ho_oh,
+                        "reorder_level": ho_rl,
+                        "is_low_stock": bool(ho_rl > 0 and ho_oh <= ho_rl),
+                    },
                     "total_on_hand": tot_on_hand,
                     "total_reserved": tot_resv,
                     "total_available": tot_avail,
+                    "institution_total_on_hand": ho_oh + tot_on_hand,
+                    "institution_total_available": ho_oh + tot_avail,
                     "branch_stocks": branch_stocks,
                 }
             )
 
         items_out.sort(
             key=lambda x: (
-                0 if x["total_available"] > 0 else 1,
+                0 if x["institution_total_available"] > 0 else 1,
                 cat_order.get(x["category"], 999),
                 x["item_name"],
             )
@@ -1450,6 +1629,11 @@ class AssetInventoryService:
             "db_backed": db_backed,
             "branches": branches,
             "categories": ordered_cats,
+            "ho_warehouse_summary": {
+                "units_on_hand": ho_tot_on_hand,
+                "units_in_transit_out": ho_tot_transit,
+                "units_available": ho_tot_on_hand,
+            },
             "items": items_out,
         }
 
@@ -1457,34 +1641,52 @@ class AssetInventoryService:
     def receive_stock_batch(
         cls,
         uow: Any,
-        branch_id: str,
+        branch_id: Optional[str],
         items: List[Dict[str, Any]],
         reference_code: str = "",
         supplier_name: str = "",
         remarks: str = "",
         performed_by: str = "SYSTEM",
+        destination_type: str = "BRANCH",
     ) -> Dict[str, Any]:
-        """Records a multi-item supplier GRN delivery, updates Weighted Average Cost, and logs RESTOCK movements."""
-        if not branch_id:
+        """Records a multi-item supplier GRN delivery into HO Central Warehouse or a branch and updates WAC."""
+        is_ho = (
+            str(destination_type or "").strip().upper() == "HO_WAREHOUSE"
+            or str(branch_id or "").strip().upper() == "HO_WAREHOUSE"
+        )
+        if not is_ho and not branch_id:
             raise ValueError("Destination branch_id is required.")
         if not items:
             raise ValueError("At least one asset item must be included in the stock receipt.")
 
-        bid, bname = cls._resolve_branch_meta(uow, branch_id)
         branches, cat_rows, inv_rows, _, db_backed = cls._load_institution_snapshot(uow)
         if not db_backed:
             raise RuntimeError("Asset inventory tables are not initialized in Supabase.")
-        if bid not in {b["branch_id"] for b in branches}:
-            raise ValueError(f"Destination branch '{branch_id}' was not found.")
+
+        if is_ho:
+            bid = None
+            bname = "Head Office Central Warehouse"
+        else:
+            bid, bname = cls._resolve_branch_meta(uow, branch_id)
+            if bid not in {b["branch_id"] for b in branches}:
+                raise ValueError(f"Destination branch '{branch_id}' was not found.")
+
+        ho_rows = cls._safe_optional_rows(uow, "ho_warehouse_inventory")
+        ho_inv_by_item: Dict[str, Dict[str, Any]] = {
+            str(r["item_id"]): r for r in ho_rows if r.get("item_id")
+        }
 
         cat_by_id = {str(c["item_id"]): c for c in cat_rows}
         cat_by_sku = {str(c["sku_code"]): c for c in cat_rows}
         total_oh_by_item: Dict[str, int] = {}
         branch_inv_by_item: Dict[str, Dict[str, Any]] = {}
+        for hv in ho_rows:
+            iid = str(hv["item_id"])
+            total_oh_by_item[iid] = total_oh_by_item.get(iid, 0) + int(hv.get("quantity_on_hand") or 0)
         for inv in inv_rows:
             iid = str(inv["item_id"])
             total_oh_by_item[iid] = total_oh_by_item.get(iid, 0) + int(inv.get("quantity_on_hand") or 0)
-            if str(inv.get("branch_id") or "") == bid:
+            if not is_ho and str(inv.get("branch_id") or "") == bid:
                 branch_inv_by_item[iid] = inv
 
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -1552,49 +1754,96 @@ class AssetInventoryService:
                 cat["easy_buy_60d_price"] = updated_60d
                 cat["easy_buy_120d_price"] = updated_120d
 
-            cur_b_inv = branch_inv_by_item.get(iid, {})
-            cur_b_oh = int(cur_b_inv.get("quantity_on_hand") or 0)
-            cur_b_rsv = int(cur_b_inv.get("quantity_reserved") or 0)
-            new_b_oh = cur_b_oh + qty_rec
+            line_cost_for_mov = round(float(in_cost), 2) if (in_cost is not None and float(in_cost) > 0) else updated_cost
             total_oh_by_item[iid] = existing_oh_all + qty_rec
 
-            uow.client.table("branch_asset_inventory").upsert(
-                {
+            if is_ho:
+                cur_ho = ho_inv_by_item.get(iid, {})
+                cur_ho_oh = int(cur_ho.get("quantity_on_hand") or 0)
+                cur_ho_tr = int(cur_ho.get("quantity_in_transit_out") or 0)
+                cur_ho_rl = int(cur_ho.get("reorder_level") or 0)
+                new_b_oh = cur_ho_oh + qty_rec
+                uow.client.table("ho_warehouse_inventory").upsert(
+                    {
+                        "head_office_unit_id": HO_PROC_UNIT_ID,
+                        "item_id": iid,
+                        "quantity_on_hand": new_b_oh,
+                        "quantity_in_transit_out": cur_ho_tr,
+                        "reorder_level": cur_ho_rl,
+                        "updated_at": now_iso,
+                    },
+                    on_conflict="head_office_unit_id,item_id",
+                ).execute()
+                ho_inv_by_item[iid] = {
+                    "head_office_unit_id": HO_PROC_UNIT_ID,
+                    "item_id": iid,
+                    "quantity_on_hand": new_b_oh,
+                    "quantity_in_transit_out": cur_ho_tr,
+                    "reorder_level": cur_ho_rl,
+                }
+                uow.client.table("asset_stock_movements").insert(
+                    {
+                        "branch_id": None,
+                        "location_type": "HO_WAREHOUSE",
+                        "head_office_unit_id": HO_PROC_UNIT_ID,
+                        "item_id": iid,
+                        "movement_type": "HO_RECEIPT",
+                        "quantity_delta": qty_rec,
+                        "reserved_delta": 0,
+                        "balance_after": new_b_oh,
+                        "unit_cost_price": line_cost_for_mov,
+                        "unit_cash_price": updated_cash,
+                        "unit_selling_price": updated_cash,
+                        "reference_code": clean_ref,
+                        "performed_by": performed_by,
+                        "remarks": (remarks or "").strip()
+                        or f"Received {qty_rec} unit(s) into Head Office Central Warehouse"
+                        + (f" from {line_supplier}" if line_supplier else ""),
+                    }
+                ).execute()
+            else:
+                cur_b_inv = branch_inv_by_item.get(iid, {})
+                cur_b_oh = int(cur_b_inv.get("quantity_on_hand") or 0)
+                cur_b_rsv = int(cur_b_inv.get("quantity_reserved") or 0)
+                new_b_oh = cur_b_oh + qty_rec
+
+                uow.client.table("branch_asset_inventory").upsert(
+                    {
+                        "branch_id": bid,
+                        "item_id": iid,
+                        "quantity_on_hand": new_b_oh,
+                        "quantity_reserved": cur_b_rsv,
+                        "branch_item_alias": cur_b_inv.get("branch_item_alias"),
+                        "updated_at": now_iso,
+                    },
+                    on_conflict="branch_id,item_id",
+                ).execute()
+                branch_inv_by_item[iid] = {
                     "branch_id": bid,
                     "item_id": iid,
                     "quantity_on_hand": new_b_oh,
                     "quantity_reserved": cur_b_rsv,
                     "branch_item_alias": cur_b_inv.get("branch_item_alias"),
-                    "updated_at": now_iso,
-                },
-                on_conflict="branch_id,item_id",
-            ).execute()
-            branch_inv_by_item[iid] = {
-                "branch_id": bid,
-                "item_id": iid,
-                "quantity_on_hand": new_b_oh,
-                "quantity_reserved": cur_b_rsv,
-                "branch_item_alias": cur_b_inv.get("branch_item_alias"),
-            }
-
-            line_cost_for_mov = round(float(in_cost), 2) if (in_cost is not None and float(in_cost) > 0) else updated_cost
-            uow.client.table("asset_stock_movements").insert(
-                {
-                    "branch_id": bid,
-                    "item_id": iid,
-                    "movement_type": "RESTOCK",
-                    "quantity_delta": qty_rec,
-                    "reserved_delta": 0,
-                    "balance_after": new_b_oh,
-                    "unit_cost_price": line_cost_for_mov,
-                    "unit_cash_price": updated_cash,
-                    "unit_selling_price": updated_cash,
-                    "reference_code": clean_ref,
-                    "performed_by": performed_by,
-                    "remarks": (remarks or "").strip()
-                    or f"Received {qty_rec} unit(s) at {bname}" + (f" from {line_supplier}" if line_supplier else ""),
                 }
-            ).execute()
+
+                uow.client.table("asset_stock_movements").insert(
+                    {
+                        "branch_id": bid,
+                        "location_type": "BRANCH",
+                        "item_id": iid,
+                        "movement_type": "RESTOCK",
+                        "quantity_delta": qty_rec,
+                        "reserved_delta": 0,
+                        "balance_after": new_b_oh,
+                        "unit_cost_price": line_cost_for_mov,
+                        "unit_cash_price": updated_cash,
+                        "unit_selling_price": updated_cash,
+                        "reference_code": clean_ref,
+                        "performed_by": performed_by,
+                        "remarks": (remarks or "").strip()
+                        or f"Received {qty_rec} unit(s) at {bname}" + (f" from {line_supplier}" if line_supplier else ""),
+                    }
+                ).execute()
 
             total_units_received += qty_rec
             total_cost_value += qty_rec * line_cost_for_mov
@@ -1612,6 +1861,7 @@ class AssetInventoryService:
 
         return {
             "success": True,
+            "destination_type": "HO_WAREHOUSE" if is_ho else "BRANCH",
             "branch_id": bid,
             "branch_name": bname,
             "reference_code": clean_ref,
@@ -1962,23 +2212,22 @@ class AssetInventoryService:
                 }
             ).execute()
         else:
-            audit_bid = cls._resolve_audit_branch_id(uow, initial_branch_id)
-            if audit_bid:
-                uow.client.table("asset_stock_movements").insert(
+            try:
+                uow.client.table("asset_catalog_price_audit").insert(
                     {
-                        "branch_id": audit_bid,
                         "item_id": resolved_id,
-                        "movement_type": "PRICE_UPDATE",
-                        "quantity_delta": 0,
-                        "reserved_delta": 0,
-                        "balance_after": 0,
+                        "head_office_unit_id": "10000000-0000-4000-8000-000000000004",
+                        "action_type": "CATALOG_CREATED" if created else "CATALOG_UPDATED",
                         "unit_cost_price": cost_val,
-                        "unit_cash_price": cash_val,
-                        "unit_selling_price": cash_val,
+                        "cash_and_carry_price": cash_val,
+                        "easy_buy_60d_price": p60_val,
+                        "easy_buy_120d_price": p120_val,
                         "performed_by": performed_by,
                         "remarks": f"Catalog {'created' if created else 'updated'}: {clean_name} (Cost ₦{cost_val:,.2f}, Cash ₦{cash_val:,.2f})",
                     }
                 ).execute()
+            except Exception:
+                pass
 
         pricing = _compute_pricing_metrics(cost_val, cash_val, p60_val, p120_val)
         return {
@@ -2010,7 +2259,6 @@ class AssetInventoryService:
         cat_rows = cls._fetch_all_rows(uow, "asset_catalog_items")
         by_id = {str(c["item_id"]): c for c in cat_rows}
         by_sku = {str(c["sku_code"]).upper(): c for c in cat_rows}
-        audit_bid = cls._resolve_audit_branch_id(uow)
         now_iso = datetime.now(timezone.utc).isoformat()
         updated_items: List[Dict[str, Any]] = []
 
@@ -2064,22 +2312,22 @@ class AssetInventoryService:
                 }
             ).eq("item_id", cat["item_id"]).execute()
 
-            if audit_bid:
-                uow.client.table("asset_stock_movements").insert(
+            try:
+                uow.client.table("asset_catalog_price_audit").insert(
                     {
-                        "branch_id": audit_bid,
                         "item_id": cat["item_id"],
-                        "movement_type": "PRICE_UPDATE",
-                        "quantity_delta": 0,
-                        "reserved_delta": 0,
-                        "balance_after": 0,
+                        "head_office_unit_id": "10000000-0000-4000-8000-000000000004",
+                        "action_type": "BULK_PRICE_UPDATE",
                         "unit_cost_price": cost_val,
-                        "unit_cash_price": cash_val,
-                        "unit_selling_price": cash_val,
+                        "cash_and_carry_price": cash_val,
+                        "easy_buy_60d_price": p60_val,
+                        "easy_buy_120d_price": p120_val,
                         "performed_by": performed_by,
                         "remarks": f"Bulk price update: Cost ₦{cost_val:,.2f}, Cash ₦{cash_val:,.2f}",
                     }
                 ).execute()
+            except Exception:
+                pass
 
             pricing = _compute_pricing_metrics(cost_val, cash_val, p60_val, p120_val)
             updated_items.append(

@@ -8,6 +8,7 @@ Enforces Account 1000 vault cash invariants (Rule 1) and ledger immutability (Ru
 """
 from typing import Dict, Any, List, Optional
 from datetime import datetime, date
+import uuid
 from interfaces.unit_of_work import UnitOfWork
 from services.report_service import ReportService
 from services.area_manager_service import AreaManagerService
@@ -60,11 +61,12 @@ class MonthlyReportWorkflowService:
     def _get_supervised_branches_for_user(uow: UnitOfWork, user_id: str) -> List[Dict[str, Any]]:
         user = uow.users.find_by_id(user_id)
         role = (user.role or "").strip() if user else ""
-        if role in ["Admin", "Super Admin", "ADMIN", "Director"]:
-            res = uow.client.table("branches").select("branch_id, name").execute()
+        if role in ["Admin", "Super Admin", "ADMIN", "Director", "Auditor", "Internal Auditor"]:
+            from config.roles import is_operational_branch_row
+            res = uow.client.table("branches").select("branch_id, name, code, is_operational").execute()
             return [
                 b for b in (res.data or [])
-                if b.get("branch_id") and (b.get("name") or "").strip().lower() not in ["head office", "headquarters"]
+                if b.get("branch_id") and is_operational_branch_row(b)
             ]
         return AreaManagerService.get_assigned_branches(uow, user_id)
 
@@ -452,6 +454,70 @@ class MonthlyReportWorkflowService:
             "month": month,
             "status": "ADMIN_LOCKED",
             "message": "Report permanently locked and archived in institutional records."
+        }
+
+    @staticmethod
+    def reopen_by_super_admin(
+        uow: UnitOfWork,
+        submission_id: str,
+        admin_user_id: str,
+        admin_username: str,
+        reason: str,
+    ) -> Dict[str, Any]:
+        """
+        Super Admin audited override: reopens a locked or endorsed monthly report back to
+        RETURNED_FOR_CORRECTION so authorized branch/area adjustments can proceed.
+        """
+        clean_reason = (reason or "").strip()
+        if len(clean_reason) < 10:
+            raise ValueError("A detailed justification (at least 10 characters) is required to reopen a monthly report.")
+
+        res = uow.client.table("monthly_report_submissions").select("*").eq("id", submission_id).limit(1).execute()
+        if not getattr(res, "data", None):
+            raise ValueError("Monthly report submission not found.")
+
+        row = res.data[0]
+        prev_status = str(row.get("status") or "").strip()
+        allowed_from = {"ADMIN_LOCKED", "AREA_SEALED", "AM_VERIFIED", "BM_SUBMITTED"}
+        if prev_status not in allowed_from:
+            raise ValueError(f"Monthly report in status '{prev_status}' cannot be reopened.")
+
+        now_iso = datetime.now().isoformat()
+        prior_notes = str(row.get("admin_notes") or "").strip()
+        note_line = f"[Reopened by {admin_username} on {date.today().isoformat()}: {clean_reason}]"
+        merged_notes = f"{prior_notes}\n{note_line}".strip() if prior_notes else note_line
+
+        uow.client.table("monthly_report_submissions").update({
+            "status": "RETURNED_FOR_CORRECTION",
+            "admin_locked_at": None,
+            "admin_user_id": admin_user_id if admin_user_id else row.get("admin_user_id"),
+            "admin_name": admin_username,
+            "admin_notes": merged_notes,
+            "am_query_notes": clean_reason,
+            "updated_at": now_iso,
+        }).eq("id", submission_id).execute()
+
+        try:
+            uow.client.table("audit_logs").insert({
+                "id": str(uuid.uuid4()),
+                "user_id": admin_user_id if admin_user_id and len(str(admin_user_id)) == 36 else None,
+                "action": "SUPERADMIN_MONTHLY_REPORT_REOPEN",
+                "description": f"[System Control · {admin_username}] Reopened monthly report {submission_id} ({prev_status} -> RETURNED_FOR_CORRECTION): {clean_reason}",
+                "table_name": "monthly_report_submissions",
+                "record_id": submission_id,
+            }).execute()
+        except Exception:
+            pass
+
+        return {
+            "success": True,
+            "submission_id": submission_id,
+            "branch_id": row.get("branch_id"),
+            "year": row.get("year"),
+            "month": row.get("month"),
+            "previous_status": prev_status,
+            "status": "RETURNED_FOR_CORRECTION",
+            "message": f"Monthly report reopened from {prev_status} to RETURNED_FOR_CORRECTION.",
         }
 
     @staticmethod

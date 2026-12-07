@@ -1336,6 +1336,26 @@ class UmLoginHistoryTab extends ConsumerWidget {
                                   color: tokens.textSecondary,
                                 ),
                               ),
+                              if ((h.ipAddress ?? '').isNotEmpty ||
+                                  (h.browser ?? '').isNotEmpty ||
+                                  (h.deviceName ?? '').isNotEmpty)
+                                Text(
+                                  [
+                                    h.ipAddress,
+                                    h.deviceName,
+                                    h.browser,
+                                    h.operatingSystem,
+                                  ]
+                                      .where(
+                                          (e) => e != null && e.trim().isNotEmpty)
+                                      .join(' · '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: tokens.textMuted,
+                                  ),
+                                ),
                               if (h.failedAttempts > 0)
                                 Text(
                                   'Failed Attempts: ${h.failedAttempts}',
@@ -1352,16 +1372,25 @@ class UmLoginHistoryTab extends ConsumerWidget {
                   )
                 else
                   IcareDataTable(
-                    minWidth: math.max(width - 4, 720),
+                    minWidth: math.max(width - 4, 860),
                     columns: const [
                       DataColumn(label: Text('Login Time')),
                       DataColumn(label: Text('Username')),
                       DataColumn(label: Text('Status')),
+                      DataColumn(label: Text('IP Address')),
+                      DataColumn(label: Text('Device & Browser')),
                       DataColumn(label: Text('Session ID')),
                       DataColumn(label: Text('Logout Time')),
                       DataColumn(label: Text('Failed Attempts')),
                     ],
                     rows: history.map((h) {
+                      final deviceParts = [
+                        h.deviceName,
+                        h.browser,
+                        h.operatingSystem,
+                      ]
+                          .where((e) => e != null && e.trim().isNotEmpty)
+                          .join(' · ');
                       return DataRow(
                         cells: [
                           DataCell(Text(h.loginTime)),
@@ -1373,6 +1402,12 @@ class UmLoginHistoryTab extends ConsumerWidget {
                             ),
                           ),
                           DataCell(IcareStatusBadge.fromStatus(h.status)),
+                          DataCell(Text(h.ipAddress ?? 'Unknown')),
+                          DataCell(
+                            Text(
+                              deviceParts.isNotEmpty ? deviceParts : 'Web / Client',
+                            ),
+                          ),
                           DataCell(
                             Text(
                               h.sessionId ?? 'N/A',

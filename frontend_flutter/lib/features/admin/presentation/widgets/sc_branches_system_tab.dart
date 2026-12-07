@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -15,6 +14,7 @@ class ScBranchesSystemTab extends ConsumerStatefulWidget {
   final List<Map<String, dynamic>> officers;
   final List<Map<String, dynamic>> inspectableTables;
   final VoidCallback onOverviewRefreshRequested;
+  final VoidCallback? onOpenDatabaseExplorer;
   final void Function(String message, {bool isError}) onFlash;
 
   const ScBranchesSystemTab({
@@ -23,6 +23,7 @@ class ScBranchesSystemTab extends ConsumerStatefulWidget {
     required this.officers,
     required this.inspectableTables,
     required this.onOverviewRefreshRequested,
+    this.onOpenDatabaseExplorer,
     required this.onFlash,
   });
 
@@ -31,43 +32,36 @@ class ScBranchesSystemTab extends ConsumerStatefulWidget {
 }
 
 class _ScBranchesSystemTabState extends ConsumerState<ScBranchesSystemTab> {
+  static const _weekdays = <String>[
+    'Monday',
+    'Tuesday',
+    'Wednesday',
+    'Thursday',
+    'Friday',
+  ];
+
   bool _loadingBranches = true;
   List<Map<String, dynamic>> _branches = [];
   String? _branchErr;
 
-  // Super Admin exclusive technical mode: 0=Branch Setup, 1=System Parameters, 2=Record Inspector
+  // Super Admin exclusive mode: 0=Branch & Hierarchy Setup, 1=System Parameters
   int _techMode = 0;
 
   bool _loadingSettings = false;
   List<Map<String, dynamic>> _settings = [];
 
-  String? _selectedEntity;
-  String _recordBranchFilter = 'ALL';
-  final _recordSearchCtrl = TextEditingController();
-  bool _loadingRecords = false;
-  String? _recordsErr;
-  List<String> _recordColumns = [];
-  List<Map<String, dynamic>> _recordRows = [];
-  int _recordTotal = 0;
-  int _recordOffset = 0;
-  static const int _recordLimit = 25;
+  List<Map<String, dynamic>> _regions = [];
+  List<Map<String, dynamic>> _zones = [];
+  List<Map<String, dynamic>> _products = [];
 
   @override
   void initState() {
     super.initState();
-    if (widget.inspectableTables.isNotEmpty) {
-      _selectedEntity = widget.inspectableTables.first['entity']?.toString();
-    }
     _loadBranches();
     if (widget.isSuperAdmin) {
       _loadSettings();
+      _loadHierarchyAndProducts();
     }
-  }
-
-  @override
-  void dispose() {
-    _recordSearchCtrl.dispose();
-    super.dispose();
   }
 
   Future<void> _loadBranches() async {
@@ -107,34 +101,25 @@ class _ScBranchesSystemTabState extends ConsumerState<ScBranchesSystemTab> {
     }
   }
 
-  Future<void> _loadRecords() async {
-    if (!widget.isSuperAdmin || _selectedEntity == null || !mounted) return;
-    setState(() {
-      _loadingRecords = true;
-      _recordsErr = null;
-    });
+  Future<void> _loadHierarchyAndProducts() async {
+    if (!widget.isSuperAdmin || !mounted) return;
+    final api = ref.read(systemAdminApiServiceProvider);
     try {
-      final res = await ref.read(systemAdminApiServiceProvider).inspectRecords(
-        _selectedEntity!,
-        branchId: _recordBranchFilter,
-        search: _recordSearchCtrl.text.trim(),
-        limit: _recordLimit,
-        offset: _recordOffset,
-      );
+      final hier = await api.getHierarchy();
+      final prods = await api.listProducts();
       if (!mounted) return;
       setState(() {
-        _recordColumns = (res['columns'] as List<dynamic>? ?? const []).map((e) => e.toString()).toList();
-        _recordRows = (res['rows'] as List<dynamic>? ?? const []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
-        _recordTotal = (res['total'] as num?)?.toInt() ?? _recordRows.length;
-        _loadingRecords = false;
+        _regions = (hier['regions'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        _zones = (hier['zones'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        _products = prods.where((p) => p['is_active'] != false).toList();
       });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _recordsErr = AppErrorDetails.from(e).message;
-        _loadingRecords = false;
-      });
-    }
+    } catch (_) {}
   }
 
   Future<void> _assignMiscOfficer(Map<String, dynamic> branch) async {
@@ -180,11 +165,32 @@ class _ScBranchesSystemTabState extends ConsumerState<ScBranchesSystemTab> {
   }
 
   Future<void> _openBranchTechDialog([Map<String, dynamic>? existing]) async {
+    if (_zones.isEmpty && _products.isEmpty) {
+      await _loadHierarchyAndProducts();
+    }
+    if (!mounted) return;
     final isEdit = existing != null;
     final nameCtrl = TextEditingController(text: existing?['name']?.toString() ?? '');
     final codeCtrl = TextEditingController(text: existing?['code']?.toString() ?? '');
     final dormancyCtrl = TextEditingController(text: (existing?['dormancy_threshold_days'] ?? 90).toString());
     bool isActive = existing?['is_active'] != false;
+    String? selectedZoneId = existing?['zone_id']?.toString();
+    if (selectedZoneId != null && selectedZoneId.isEmpty) selectedZoneId = null;
+    if (selectedZoneId != null && !_zones.any((z) => z['zone_id']?.toString() == selectedZoneId)) {
+      selectedZoneId = null;
+    }
+
+    final workingDays = <String>{
+      ...(existing?['working_days'] as List<dynamic>? ?? const ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'])
+          .map((e) => e.toString()),
+    };
+    final meetingDays = <String>{
+      ...(existing?['meeting_days'] as List<dynamic>? ?? const []).map((e) => e.toString()),
+    };
+    final defaultProds = <String>{
+      ...(existing?['default_loan_products'] as List<dynamic>? ?? const []).map((e) => e.toString()),
+    };
+
     String? err;
     bool busy = false;
 
@@ -194,31 +200,96 @@ class _ScBranchesSystemTabState extends ConsumerState<ScBranchesSystemTab> {
         builder: (ctx, setS) => AlertDialog(
           title: Text(isEdit ? 'Edit Branch Configuration' : 'Create New Branch'),
           content: SizedBox(
-            width: 440,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (err != null) ...[
-                  Text(err!, style: const TextStyle(color: Colors.red, fontSize: 12.5)),
-                  const SizedBox(height: 8),
-                ],
-                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Branch Name', border: OutlineInputBorder())),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(child: TextField(controller: codeCtrl, decoration: const InputDecoration(labelText: 'Branch Code (e.g. OGI)', border: OutlineInputBorder()))),
-                    const SizedBox(width: 10),
-                    Expanded(child: TextField(controller: dormancyCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Dormancy Days', border: OutlineInputBorder()))),
+            width: 540,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (err != null) ...[
+                    Text(err!, style: const TextStyle(color: Colors.red, fontSize: 12.5)),
+                    const SizedBox(height: 8),
                   ],
-                ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Branch Active Status'),
-                  value: isActive,
-                  onChanged: (v) => setS(() => isActive = v),
-                ),
-              ],
+                  TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Branch Name', border: OutlineInputBorder())),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(child: TextField(controller: codeCtrl, decoration: const InputDecoration(labelText: 'Branch Code (e.g. OGI)', border: OutlineInputBorder()))),
+                      const SizedBox(width: 10),
+                      Expanded(child: TextField(controller: dormancyCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Dormancy Days', border: OutlineInputBorder()))),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String?>(
+                    value: selectedZoneId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Supervisory Zone', border: OutlineInputBorder()),
+                    items: [
+                      const DropdownMenuItem<String?>(value: null, child: Text('Unassigned Zone')),
+                      ..._zones.map((z) => DropdownMenuItem<String?>(
+                            value: z['zone_id'].toString(),
+                            child: Text('${z['name']} (${z['region_name'] ?? 'Region'})'),
+                          )),
+                    ],
+                    onChanged: (v) => setS(() => selectedZoneId = v),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('Operating Working Days', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: _weekdays.map((d) {
+                      final sel = workingDays.contains(d);
+                      return FilterChip(
+                        label: Text(d.substring(0, 3)),
+                        selected: sel,
+                        onSelected: (v) => setS(() => v ? workingDays.add(d) : workingDays.remove(d)),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('Group Collection Meeting Days', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: _weekdays.map((d) {
+                      final sel = meetingDays.contains(d);
+                      return FilterChip(
+                        label: Text(d.substring(0, 3)),
+                        selected: sel,
+                        onSelected: (v) => setS(() => v ? meetingDays.add(d) : meetingDays.remove(d)),
+                      );
+                    }).toList(),
+                  ),
+                  if (_products.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    const Text('Default Branch Loan Products', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: _products.map((p) {
+                        final pname = p['name']?.toString() ?? '';
+                        final sel = defaultProds.contains(pname);
+                        return FilterChip(
+                          label: Text(pname),
+                          selected: sel,
+                          onSelected: (v) => setS(() => v ? defaultProds.add(pname) : defaultProds.remove(pname)),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Branch Active Status'),
+                    value: isActive,
+                    onChanged: (v) => setS(() => isActive = v),
+                  ),
+                ],
+              ),
             ),
           ),
           actions: [
@@ -234,11 +305,15 @@ class _ScBranchesSystemTabState extends ConsumerState<ScBranchesSystemTab> {
                       setS(() => busy = true);
                       try {
                         final api = ref.read(systemAdminApiServiceProvider);
-                        final body = {
+                        final body = <String, dynamic>{
                           'name': nameCtrl.text.trim(),
                           'code': codeCtrl.text.trim().toUpperCase(),
+                          'zone_id': selectedZoneId ?? '',
                           'dormancy_threshold_days': int.tryParse(dormancyCtrl.text.trim()) ?? 90,
                           'is_active': isActive,
+                          'working_days': workingDays.toList(),
+                          'meeting_days': meetingDays.toList(),
+                          'default_loan_products': defaultProds.toList(),
                         };
                         if (isEdit) {
                           await api.updateBranchTechnical(existing['branch_id'].toString(), body);
@@ -266,6 +341,132 @@ class _ScBranchesSystemTabState extends ConsumerState<ScBranchesSystemTab> {
       widget.onFlash(isEdit ? 'Updated branch configuration.' : 'Created new branch.');
       widget.onOverviewRefreshRequested();
       await _loadBranches();
+    }
+  }
+
+  Future<void> _openRegionDialog([Map<String, dynamic>? existing]) async {
+    final ctrl = TextEditingController(text: existing?['name']?.toString() ?? '');
+    String? err;
+    bool busy = false;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text(existing != null ? 'Rename Region' : 'Create Region'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (err != null) Text(err!, style: const TextStyle(color: Colors.red, fontSize: 12.5)),
+              TextField(controller: ctrl, decoration: const InputDecoration(labelText: 'Region Name', border: OutlineInputBorder())),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: busy ? null : () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      if (ctrl.text.trim().isEmpty) {
+                        setS(() => err = 'Region name is required.');
+                        return;
+                      }
+                      setS(() => busy = true);
+                      try {
+                        await ref.read(systemAdminApiServiceProvider).upsertRegion(
+                              ctrl.text.trim(),
+                              regionId: existing?['region_id']?.toString(),
+                            );
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } catch (e) {
+                        setS(() {
+                          err = AppErrorDetails.from(e).message;
+                          busy = false;
+                        });
+                      }
+                    },
+              child: Text(busy ? 'Saving...' : 'Save Region'),
+            ),
+          ],
+        ),
+      ),
+    );
+    ctrl.dispose();
+    if (saved == true) {
+      widget.onFlash('Organization region saved.');
+      await _loadHierarchyAndProducts();
+    }
+  }
+
+  Future<void> _openZoneDialog([Map<String, dynamic>? existing]) async {
+    final ctrl = TextEditingController(text: existing?['name']?.toString() ?? '');
+    String? selRegion = existing?['region_id']?.toString();
+    if (selRegion != null && !_regions.any((r) => r['region_id']?.toString() == selRegion)) {
+      selRegion = null;
+    }
+    selRegion ??= _regions.isNotEmpty ? _regions.first['region_id'].toString() : null;
+    String? err;
+    bool busy = false;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text(existing != null ? 'Edit Supervisory Zone' : 'Create Supervisory Zone'),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (err != null) Text(err!, style: const TextStyle(color: Colors.red, fontSize: 12.5)),
+                TextField(controller: ctrl, decoration: const InputDecoration(labelText: 'Zone Name', border: OutlineInputBorder())),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String?>(
+                  value: selRegion,
+                  decoration: const InputDecoration(labelText: 'Parent Region', border: OutlineInputBorder()),
+                  items: [
+                    const DropdownMenuItem<String?>(value: null, child: Text('Unassigned')),
+                    ..._regions.map((r) => DropdownMenuItem<String?>(value: r['region_id'].toString(), child: Text(r['name'].toString()))),
+                  ],
+                  onChanged: (v) => setS(() => selRegion = v),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: busy ? null : () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      if (ctrl.text.trim().isEmpty) {
+                        setS(() => err = 'Zone name is required.');
+                        return;
+                      }
+                      setS(() => busy = true);
+                      try {
+                        await ref.read(systemAdminApiServiceProvider).upsertZone(
+                              ctrl.text.trim(),
+                              regionId: selRegion,
+                              zoneId: existing?['zone_id']?.toString(),
+                            );
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } catch (e) {
+                        setS(() {
+                          err = AppErrorDetails.from(e).message;
+                          busy = false;
+                        });
+                      }
+                    },
+              child: Text(busy ? 'Saving...' : 'Save Zone'),
+            ),
+          ],
+        ),
+      ),
+    );
+    ctrl.dispose();
+    if (saved == true) {
+      widget.onFlash('Supervisory zone saved.');
+      await _loadHierarchyAndProducts();
     }
   }
 
@@ -348,32 +549,10 @@ class _ScBranchesSystemTabState extends ConsumerState<ScBranchesSystemTab> {
   Future<void> _flushServerCaches() async {
     try {
       await ref.read(systemAdminApiServiceProvider).flushCaches();
-      widget.onFlash('Backend metadata and business date caches flushed.');
+      widget.onFlash('Backend metadata and operational date caches flushed.');
     } catch (e) {
       widget.onFlash(AppErrorDetails.from(e).message, isError: true);
     }
-  }
-
-  void _showRecordDetailDialog(Map<String, dynamic> row) {
-    final prettyJson = const JsonEncoder.withIndent('  ').convert(row);
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Record Detail (Read-Only)'),
-        content: SizedBox(
-          width: 560,
-          child: SingleChildScrollView(
-            child: SelectableText(
-              prettyJson,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
-        ],
-      ),
-    );
   }
 
   @override
@@ -382,7 +561,10 @@ class _ScBranchesSystemTabState extends ConsumerState<ScBranchesSystemTab> {
     ref.listen<int>(systemControlRefreshSignalProvider, (p, n) {
       if (n != p) {
         _loadBranches();
-        if (widget.isSuperAdmin) _loadSettings();
+        if (widget.isSuperAdmin) {
+          _loadSettings();
+          _loadHierarchyAndProducts();
+        }
       }
     });
 
@@ -447,7 +629,7 @@ class _ScBranchesSystemTabState extends ConsumerState<ScBranchesSystemTab> {
                       Text('Super Admin Technical Controls Locked', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: tokens.textPrimary)),
                       const SizedBox(height: 2),
                       Text(
-                        'Branch structural setup, system configuration parameters, cache management, and raw cross-table record exploration are reserved strictly for the Super Admin role.',
+                        'Branch structural setup, regions & zones, system parameters, and cache management are reserved strictly for the Super Admin role.',
                         style: TextStyle(color: tokens.textSecondary, fontSize: 12.5),
                       ),
                     ],
@@ -457,36 +639,40 @@ class _ScBranchesSystemTabState extends ConsumerState<ScBranchesSystemTab> {
             ),
           )
         else ...[
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            spacing: 12,
+            runSpacing: 10,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(Icons.admin_panel_settings_outlined, color: tokens.brandPrimary, size: 20),
                   const SizedBox(width: 8),
-                  Text('Super Admin Technical Zone', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: tokens.textPrimary)),
+                  Flexible(
+                    child: Text('Super Admin Technical Zone', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: tokens.textPrimary)),
+                  ),
                 ],
               ),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  ChoiceChip(label: const Text('Branch Setup'), selected: _techMode == 0, onSelected: (_) => setState(() => _techMode = 0)),
+                  ChoiceChip(label: const Text('Branch & Hierarchy Setup'), selected: _techMode == 0, onSelected: (_) => setState(() => _techMode = 0)),
                   ChoiceChip(label: const Text('System Parameters'), selected: _techMode == 1, onSelected: (_) => setState(() => _techMode = 1)),
-                  ChoiceChip(
-                    label: const Text('Records Inspector'),
-                    selected: _techMode == 2,
-                    onSelected: (_) {
-                      setState(() => _techMode = 2);
-                      if (_recordRows.isEmpty && !_loadingRecords) _loadRecords();
-                    },
-                  ),
+                  if (widget.onOpenDatabaseExplorer != null)
+                    ActionChip(
+                      avatar: const Icon(Icons.table_view_outlined, size: 16),
+                      label: Text('Open Full Records Explorer (${widget.inspectableTables.length})'),
+                      onPressed: widget.onOpenDatabaseExplorer,
+                    ),
                 ],
               ),
             ],
           ),
           const SizedBox(height: 12),
-          if (_techMode == 0)
+          if (_techMode == 0) ...[
             IcareCard(
               padding: const EdgeInsets.all(16),
               child: Column(
@@ -522,8 +708,77 @@ class _ScBranchesSystemTabState extends ConsumerState<ScBranchesSystemTab> {
                   ),
                 ],
               ),
-            )
-          else if (_techMode == 1)
+            ),
+            const SizedBox(height: 12),
+            IcareCard(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: double.infinity,
+                    child: Wrap(
+                      spacing: 12,
+                      runSpacing: 10,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text('Organization Regions & Supervisory Zones', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: tokens.textPrimary)),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: () => _openRegionDialog(),
+                              icon: const Icon(Icons.add, size: 16),
+                              label: const Text('New Region'),
+                            ),
+                            ElevatedButton.icon(
+                              onPressed: () => _openZoneDialog(),
+                              icon: const Icon(Icons.add_location_alt_outlined, size: 16),
+                              label: const Text('New Zone'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  if (_regions.isNotEmpty) ...[
+                    Text('Regions', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textMuted)),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: _regions
+                          .map((r) => ActionChip(
+                                avatar: const Icon(Icons.public_outlined, size: 15),
+                                label: Text(r['name']?.toString() ?? ''),
+                                onPressed: () => _openRegionDialog(r),
+                              ))
+                          .toList(),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  if (_zones.isNotEmpty) ...[
+                    Text('Supervisory Zones', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textMuted)),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: _zones
+                          .map((z) => ActionChip(
+                                avatar: const Icon(Icons.map_outlined, size: 15),
+                                label: Text('${z['name']} (${z['region_name'] ?? 'Region'})'),
+                                onPressed: () => _openZoneDialog(z),
+                              ))
+                          .toList(),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ] else
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -570,112 +825,6 @@ class _ScBranchesSystemTabState extends ConsumerState<ScBranchesSystemTab> {
                         ],
                       );
                     }).toList(),
-                  ),
-              ],
-            )
-          else
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                ScToolbar(
-                  searchController: _recordSearchCtrl,
-                  searchHint: 'Filter text fields or reference...',
-                  onSearchSubmitted: () {
-                    setState(() => _recordOffset = 0);
-                    _loadRecords();
-                  },
-                  filters: [
-                    ScFilterDropdown<String?>(
-                      label: 'Dataset',
-                      value: _selectedEntity,
-                      maxWidth: 260,
-                      items: widget.inspectableTables
-                          .map((t) => DropdownMenuItem<String?>(
-                                value: t['entity'].toString(),
-                                child: Text(t['label'].toString(), overflow: TextOverflow.ellipsis),
-                              ))
-                          .toList(),
-                      onChanged: (v) {
-                        setState(() {
-                          _selectedEntity = v;
-                          _recordOffset = 0;
-                        });
-                        _loadRecords();
-                      },
-                    ),
-                    ScFilterDropdown<String>(
-                      label: 'Branch',
-                      value: _recordBranchFilter,
-                      items: [
-                        const DropdownMenuItem(value: 'ALL', child: Text('All Branches')),
-                        ..._branches.map((b) => DropdownMenuItem(value: b['branch_id'].toString(), child: Text(b['name'].toString()))),
-                      ],
-                      onChanged: (v) {
-                        setState(() {
-                          _recordBranchFilter = v ?? 'ALL';
-                          _recordOffset = 0;
-                        });
-                        _loadRecords();
-                      },
-                    ),
-                  ],
-                  actions: [
-                    ElevatedButton.icon(
-                      onPressed: _loadRecords,
-                      icon: const Icon(Icons.refresh, size: 17),
-                      label: const Text('Query'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                if (_loadingRecords)
-                  const IcareDashboardSkeleton()
-                else if (_recordsErr != null)
-                  ScEmptyState(icon: Icons.error_outline, title: 'Query Error', subtitle: _recordsErr!)
-                else if (_recordRows.isEmpty)
-                  const ScEmptyState(icon: Icons.table_rows_outlined, title: 'No Matching Records', subtitle: 'Select another dataset or adjust filters.')
-                else
-                  ScTableCard(
-                    columns: [
-                      const DataColumn(label: Text('Inspect')),
-                      ..._recordColumns.take(7).map((c) => DataColumn(label: Text(c))),
-                    ],
-                    rows: _recordRows.map((row) {
-                      return DataRow(
-                        cells: [
-                          DataCell(
-                            TextButton(
-                              onPressed: () => _showRecordDetailDialog(row),
-                              child: const Text('View'),
-                            ),
-                          ),
-                          ..._recordColumns.take(7).map((col) {
-                            final raw = row[col];
-                            final str = raw == null ? '-' : raw.toString();
-                            return DataCell(
-                              ConstrainedBox(
-                                constraints: const BoxConstraints(maxWidth: 180),
-                                child: Text(str, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: tokens.textPrimary)),
-                              ),
-                            );
-                          }),
-                        ],
-                      );
-                    }).toList(),
-                    footer: ScPagerBar(
-                      offset: _recordOffset,
-                      limit: _recordLimit,
-                      total: _recordTotal,
-                      currentCount: _recordRows.length,
-                      onPrevious: () {
-                        setState(() => _recordOffset = (_recordOffset - _recordLimit).clamp(0, _recordTotal));
-                        _loadRecords();
-                      },
-                      onNext: () {
-                        setState(() => _recordOffset += _recordLimit);
-                        _loadRecords();
-                      },
-                    ),
                   ),
               ],
             ),

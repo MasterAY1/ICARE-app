@@ -5,6 +5,7 @@ import '../../../../core/widgets/icare_card.dart';
 
 class ProfilePersonalDetailsCard extends StatelessWidget {
   final AuthUser user;
+  final bool canSelfManageRecoveryEmail;
   final TextEditingController phoneController;
   final TextEditingController emailController;
   final TextEditingController emergencyController;
@@ -13,10 +14,12 @@ class ProfilePersonalDetailsCard extends StatelessWidget {
   final bool isSaving;
   final bool hasUnsavedChanges;
   final VoidCallback onSave;
+  final VoidCallback? onOpenEmailRecovery;
 
   const ProfilePersonalDetailsCard({
     super.key,
     required this.user,
+    this.canSelfManageRecoveryEmail = true,
     required this.phoneController,
     required this.emailController,
     required this.emergencyController,
@@ -25,6 +28,7 @@ class ProfilePersonalDetailsCard extends StatelessWidget {
     required this.isSaving,
     required this.hasUnsavedChanges,
     required this.onSave,
+    this.onOpenEmailRecovery,
   });
 
   @override
@@ -35,26 +39,6 @@ class ProfilePersonalDetailsCard extends StatelessWidget {
       builder: (context, constraints) {
         final isCompact = constraints.maxWidth < 520;
         final twoColFields = constraints.maxWidth >= 460;
-        final twoColIdentity = constraints.maxWidth >= 260;
-
-        final lockedFields = [
-          _LockedField(
-            label: 'Full Name',
-            value: user.fullName.isNotEmpty ? user.fullName : user.username,
-          ),
-          _LockedField(
-            label: 'Username',
-            value: '@${user.username}',
-          ),
-          _LockedField(
-            label: 'Role',
-            value: user.role,
-          ),
-          _LockedField(
-            label: 'Branch',
-            value: user.branch.isNotEmpty ? user.branch : 'Head Office',
-          ),
-        ];
 
         final phoneField = TextFormField(
           controller: phoneController,
@@ -74,23 +58,83 @@ class ProfilePersonalDetailsCard extends StatelessWidget {
           },
         );
 
-        final emailField = TextFormField(
-          controller: emailController,
-          keyboardType: TextInputType.emailAddress,
-          decoration: const InputDecoration(
-            labelText: 'Email Address',
-            hintText: 'staff.name@icare.ng',
-            prefixIcon: Icon(Icons.mail_outline, size: 18),
-          ),
-          validator: (val) {
-            final v = (val ?? '').trim();
-            if (v.isEmpty) return null;
-            if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(v)) {
-              return 'Enter a valid email address.';
-            }
-            return null;
-          },
-        );
+        final emailField = canSelfManageRecoveryEmail
+            ? InkWell(
+                onTap: onOpenEmailRecovery,
+                borderRadius: BorderRadius.circular(10),
+                child: InputDecorator(
+                  decoration: InputDecoration(
+                    labelText: 'Recovery Email',
+                    prefixIcon: const Icon(Icons.mail_outline, size: 18),
+                    suffixIcon: Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: user.emailVerified
+                                  ? tokens.successBg
+                                  : tokens.warningBg,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: user.emailVerified
+                                    ? tokens.successBorder
+                                    : tokens.warningBorder,
+                              ),
+                            ),
+                            child: Text(
+                              user.emailVerified ? 'Verified' : 'Verify',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: user.emailVerified
+                                    ? tokens.successText
+                                    : tokens.warningText,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(Icons.chevron_right_rounded,
+                              size: 18, color: tokens.textMuted),
+                        ],
+                      ),
+                    ),
+                  ),
+                  child: Text(
+                    user.email.trim().isNotEmpty
+                        ? user.email
+                        : 'Set up in Email & Recovery',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      color: user.email.trim().isNotEmpty
+                          ? tokens.textPrimary
+                          : tokens.textMuted,
+                    ),
+                  ),
+                ),
+              )
+            : TextFormField(
+                controller: emailController,
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(
+                  labelText: 'Contact Email',
+                  hintText: 'staff.name@icare.ng',
+                  prefixIcon: Icon(Icons.mail_outline, size: 18),
+                ),
+                validator: (val) {
+                  final v = (val ?? '').trim();
+                  if (v.isEmpty) return null;
+                  if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(v)) {
+                    return 'Enter a valid email address.';
+                  }
+                  return null;
+                },
+              );
 
         return IcareCard(
           padding: EdgeInsets.all(isCompact ? 14 : 18),
@@ -146,47 +190,7 @@ class ProfilePersonalDetailsCard extends StatelessWidget {
                       ),
                   ],
                 ),
-                const SizedBox(height: 12),
-
-                // Compact 2x2 Read-Only Identity Summary
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: tokens.surfaceSubtle,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: tokens.borderSubtle),
-                  ),
-                  child: twoColIdentity
-                      ? Column(
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(child: lockedFields[0]),
-                                const SizedBox(width: 10),
-                                Expanded(child: lockedFields[1]),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                Expanded(child: lockedFields[2]),
-                                const SizedBox(width: 10),
-                                Expanded(child: lockedFields[3]),
-                              ],
-                            ),
-                          ],
-                        )
-                      : Column(
-                          children: lockedFields
-                              .map((f) => Padding(
-                                    padding: const EdgeInsets.only(bottom: 8),
-                                    child: f,
-                                  ))
-                              .toList(),
-                        ),
-                ),
-
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
 
                 if (twoColFields)
                   Row(
@@ -265,42 +269,6 @@ class ProfilePersonalDetailsCard extends StatelessWidget {
           ),
         );
       },
-    );
-  }
-}
-
-class _LockedField extends StatelessWidget {
-  final String label;
-  final String value;
-
-  const _LockedField({required this.label, required this.value});
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = IcareSurfaceTokens.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 10,
-            fontWeight: FontWeight.w600,
-            color: tokens.textMuted,
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          value,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w700,
-            color: tokens.textPrimary,
-          ),
-        ),
-      ],
     );
   }
 }

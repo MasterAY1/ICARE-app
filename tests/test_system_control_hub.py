@@ -226,8 +226,13 @@ def test_super_admin_can_access_technical_routes_and_record_explorer_scrubs_secr
         assert "password_hash" not in payload["columns"]
         assert "password_hash" not in payload["rows"][0]
 
-        # Non-whitelisted arbitrary table rejected cleanly
-        bad_tbl = client.get("/api/v1/admin/system/technical/records/revoked_tokens")
+        # Newly expanded explorer supports revoked_tokens while scrubbing sensitive token_hash
+        rev_rec = client.get("/api/v1/admin/system/technical/records/revoked_tokens")
+        assert rev_rec.status_code == 200
+        assert "token_hash" not in rev_rec.json()["columns"]
+
+        # Non-whitelisted arbitrary table still rejected cleanly
+        bad_tbl = client.get("/api/v1/admin/system/technical/records/nonexistent_secret_table")
         assert bad_tbl.status_code == 400
     finally:
         app.dependency_overrides.clear()

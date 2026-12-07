@@ -260,25 +260,32 @@ class TestStrictRoleNormalization:
         assert RBACScopeService.normalize_role("Accountant") == "Account Manager"
         scope = RBACScopeService.resolve_scope({
             "id": "usr-acct-1",
-            "username": "acct_ikeja",
+            "username": "acct_ho",
             "role": "Accountant",
-            "branch": "Ikeja",
-            "branch_id": "b-ikeja",
+            "branch": "Head Office",
+            "branch_id": None,
+            "org_scope": "HEAD_OFFICE",
         })
         assert scope.role == "Account Manager"
-        assert scope.scope_level == "BRANCH"
+        assert scope.scope_level == "INSTITUTION"
+        assert scope.org_scope == "HEAD_OFFICE"
 
         acct_user = CurrentUser(
             id="usr-acct-1",
-            username="acct_ikeja",
+            username="acct_ho",
             role="Account Manager",
-            branch="Ikeja",
-            branch_id="b-ikeja",
+            branch="Head Office",
+            branch_id="",
+            org_scope="HEAD_OFFICE",
         )
         check_branch_access(acct_user, "b-ikeja", "view branch report")
-        with pytest.raises(Exception) as cross_exc:
-            check_branch_access(acct_user, "b-yaba", "view branch report")
-        assert getattr(cross_exc.value, "status_code", None) == 403
+        check_branch_access(acct_user, "b-yaba", "view master cashbook")
+        check_branch_access(acct_user, "b-yaba", "record branch bank deposit")
+
+        for restricted_action in ("disburse loan", "manage staff user", "execute EOD day close"):
+            with pytest.raises(Exception) as restricted_exc:
+                check_branch_access(acct_user, "b-yaba", restricted_action)
+            assert getattr(restricted_exc.value, "status_code", None) == 403
 
 
 class TestMfaAfterPasswordChangeAndSingleUseTokens:
