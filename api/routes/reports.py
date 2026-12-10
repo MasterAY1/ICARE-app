@@ -182,7 +182,7 @@ def _load_loans_df(uow: SupabaseUnitOfWork) -> pd.DataFrame:
             df['Date'] = pd.to_datetime(df['Date'], errors='coerce').dt.strftime('%Y-%m-%d')
 
         res_c = uow.client.table("clients").select(
-            "client_id, client_code, group_id, groups(name, meeting_day), "
+            "client_id, client_code, group_id, groups!clients_group_id_fkey(name, meeting_day), "
             "client_memberships(group_id, groups(name, meeting_day)), "
             "app_users!clients_officer_id_fkey(full_name)"
         ).execute()

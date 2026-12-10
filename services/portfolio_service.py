@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor
 import logging
 import re
+import uuid
 import pandas as pd
 
 logger = logging.getLogger(__name__)
@@ -1393,23 +1394,45 @@ class PortfolioService:
         audit_records = []
 
         # 1. Customer Info (supports client_code, -ASSET / -L<n> virtual row suffix, UUID, or nickname)
+        raw_lookup = str(client_id or "").strip()
+        client_select = "*, groups!clients_group_id_fkey(name)"
         try:
-            raw_lookup = str(client_id or "").strip()
             base_lookup = re.sub(r"-(ASSET|L\d+)$", "", raw_lookup, flags=re.IGNORECASE)
-            res = uow.client.table("clients").select("*, groups(name)").eq("client_code", raw_lookup).execute()
+            res = uow.client.table("clients").select(client_select).eq("client_code", raw_lookup).execute()
             if (not res or not res.data) and base_lookup and base_lookup != raw_lookup:
-                res = uow.client.table("clients").select("*, groups(name)").eq("client_code", base_lookup).execute()
+                res = uow.client.table("clients").select(client_select).eq("client_code", base_lookup).execute()
             if not res or not res.data:
+                candidate = base_lookup or raw_lookup
+                is_uuid = False
                 try:
-                    res = uow.client.table("clients").select("*, groups(name)").eq("client_id", base_lookup or raw_lookup).execute()
-                except Exception:
-                    res = None
+                    uuid.UUID(candidate)
+                    is_uuid = True
+                except ValueError:
+                    is_uuid = False
+                if is_uuid:
+                    try:
+                        res = uow.client.table("clients").select(client_select).eq("client_id", candidate).execute()
+                    except Exception as exc:
+                        logger.warning("Client 360 lookup by client_id failed for '%s': %s", raw_lookup, exc)
+                        res = None
             if not res or not res.data:
-                res = uow.client.table("clients").select("*, groups(name)").eq("nickname", base_lookup or raw_lookup).execute()
+                res = uow.client.table("clients").select(client_select).eq("nickname", base_lookup or raw_lookup).execute()
 
             info = res.data[0] if (res and res.data) else {}
-        except Exception:
+        except Exception as exc:
+            logger.warning("Client 360 lookup failed for '%s': %s", raw_lookup, exc)
             info = {}
+
+        if not info:
+            return {
+                "customer_info": {},
+                "loan_history": pd.DataFrame(),
+                "repayment_history": pd.DataFrame(),
+                "savings_history": pd.DataFrame(),
+                "collection_history": pd.DataFrame(),
+                "loan_schedule": pd.DataFrame(),
+                "audit_history": pd.DataFrame(),
+            }
 
         actual_cid = info.get("client_id") or info.get("id") or client_id
 

@@ -163,7 +163,7 @@ class ClientService:
         """Lists all pending client update requests for a branch."""
         query = (
             uow.client.table("client_profile_update_requests")
-            .select("*, clients(name, client_code), app_users(full_name, username), branches(name)")
+            .select("*, clients(name, client_code), app_users!client_profile_update_requests_requested_by_fkey(full_name, username), branches(name)")
             .eq("status", ClientProfileUpdateStatus.PENDING.value)
             .order("created_at", desc=True)
         )

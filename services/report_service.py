@@ -149,7 +149,7 @@ class ReportService:
         """
         # 1. Fetch Client mappings (UUID -> code, name, branch, officer, group)
         res_c = uow.client.table("clients") \
-            .select("client_id, client_code, name, branch_id, officer_id, group_id, groups(name), branches(name), app_users!clients_officer_id_fkey(full_name)") \
+            .select("client_id, client_code, name, branch_id, officer_id, group_id, groups!clients_group_id_fkey(name), branches(name), app_users!clients_officer_id_fkey(full_name)") \
             .execute()
         clients_map = {}
         for c in (res_c.data or []):

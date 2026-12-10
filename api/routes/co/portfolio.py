@@ -352,7 +352,7 @@ def get_client_dossier(
     """
     dd = PortfolioService.get_client_360_drilldown(uow=uow, client_id=client_code, scope=scope)
     c_info = dd.get("customer_info", {})
-    if not c_info:
+    if not c_info or not (c_info.get("client_id") or c_info.get("id")):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Client '{client_code}' not found.")
 
     # Authorize client dossier access according to scope boundaries

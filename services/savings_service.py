@@ -3081,7 +3081,7 @@ class SavingsService:
 
         query = (
             uow.client.table("clients")
-            .select("client_id, name, client_code, branch_id, officer_id, status, status_changed_at, created_at, branches(name), app_users(username, full_name)")
+            .select("client_id, name, client_code, branch_id, officer_id, status, status_changed_at, created_at, branches(name), app_users!clients_officer_id_fkey(username, full_name)")
         )
         if branch_id:
             query = query.eq("branch_id", branch_id)

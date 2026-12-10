@@ -119,7 +119,7 @@ def get_collection_sheet(
 
     # 1. Fetch all clients and groups for officer to build disambiguated labels (app.py L4995-5064)
     res_c = uow.client.table("clients").select(
-        "client_id, client_code, name, status, status_id, group_id, groups(name), client_memberships(group_id, groups(name)), client_statuses(name)"
+        "client_id, client_code, name, status, status_id, group_id, groups!clients_group_id_fkey(name), client_memberships(group_id, groups(name)), client_statuses(name)"
     ).eq("officer_id", officer_id).execute()
     raw_clients = res_c.data or []
 
@@ -475,7 +475,7 @@ def get_single_client_options(
     is_open, open_reason = BusinessDateService.is_operational_open(uow, current_user.branch_id, target_date)
     officer_id = uow.loans._resolve_officer_id(current_user.username) or current_user.id
     res_c = uow.client.table("clients").select(
-        "client_id, client_code, name, status, group_id, groups(name), client_memberships(group_id, groups(name)), client_statuses(name)"
+        "client_id, client_code, name, status, group_id, groups!clients_group_id_fkey(name), client_memberships(group_id, groups(name)), client_statuses(name)"
     ).eq("officer_id", officer_id).execute()
 
     client_items = []
@@ -1305,11 +1305,11 @@ def get_collections_history(
 
     q_reps = uow.client.table("repayments").select(
         "id, client_id, amount_paid, transaction_type, date, created_at, note, officer_id, loan_id, payment_status, expected_amount, overdue_amount, "
-        "clients(name, client_code, group_id, groups(name)), loans(loan_amount, active_credit, loan_products(name))"
+        "clients(name, client_code, group_id, groups!clients_group_id_fkey(name)), loans(loan_amount, active_credit, loan_products(name))"
     )
     q_sav = uow.client.table("individual_savings").select(
         "id, client_id, deposit_amount, withdrawal_amount, posting_date, created_at, reference, remarks, officer_id, "
-        "clients(name, client_code, group_id, groups(name))"
+        "clients(name, client_code, group_id, groups!clients_group_id_fkey(name))"
     )
     q_gsav = uow.client.table("group_savings").select(
         "id, group_id, deposit_amount, withdrawal_amount, posting_date, created_at, reference, remarks, officer_id, groups(name)"
