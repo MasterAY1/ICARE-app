@@ -459,13 +459,20 @@ def check_loan_eligibility(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found.")
     _verify_client_ownership(current_user, uow, client, "check loan eligibility")
 
-    is_eligible, reasons, warnings = RenewalService.check_eligibility(
+    eval_res = RenewalService.evaluate_eligibility_with_history(
         uow, payload.client_id, payload.requested_amount, payload.product_type, payload.product_category
     )
     return EligibilityCheckResponse(
-        is_eligible=is_eligible,
-        reasons=reasons,
-        warnings=warnings
+        is_eligible=eval_res["is_eligible"],
+        reasons=eval_res["reasons"],
+        warnings=eval_res["warnings"],
+        qualification_action=eval_res.get("qualification_action"),
+        recommended_multiplier=eval_res.get("recommended_multiplier"),
+        max_recommended_amount=eval_res.get("max_recommended_amount"),
+        risk_grade=eval_res.get("risk_grade"),
+        historical_missed_count=int(eval_res.get("historical_missed_count") or 0),
+        past_defaulter_flags=int(eval_res.get("past_defaulter_flags") or 0),
+        credit_history=eval_res.get("credit_history"),
     )
 
 
@@ -1368,9 +1375,11 @@ def get_pending_disbursements(
     res = query.order("created_at", desc=True).limit(100).execute()
     loans: List[PendingLoanItem] = []
 
-    # Pre-cache groups for group_name resolution
+    # Pre-cache groups and permanent client credit history
     res_all_groups = uow.client.table("groups").select("group_id, name").execute()
     group_map = {str(g["group_id"]): g["name"] for g in (res_all_groups.data or [])}
+    credit_hist_cache: Dict[str, Optional[Dict[str, Any]]] = {}
+    from services.client_risk_rating_service import ClientRiskRatingService
 
     for l in (res_data := (res.data or [])):
         if l.get("is_deleted"):
@@ -1404,9 +1413,17 @@ def get_pending_disbursements(
         else:
             masked_sel = raw_sel
 
+        cid_str = str(l.get("client_id") or "")
+        if cid_str and cid_str not in credit_hist_cache:
+            try:
+                credit_hist_cache[cid_str] = ClientRiskRatingService.compute_permanent_credit_history(uow, cid_str)
+            except Exception:
+                credit_hist_cache[cid_str] = None
+        c_hist = credit_hist_cache.get(cid_str)
+
         loans.append(PendingLoanItem(
             loan_id=str(l.get("loan_id")),
-            client_id=str(l.get("client_id")),
+            client_id=cid_str,
             client_name=c_name,
             client_code=c_code,
             group_name=grp_name,
@@ -1418,6 +1435,11 @@ def get_pending_disbursements(
             exceeds_bm_limit=(norm_role == "Branch Manager" and amt > _BM_DISBURSEMENT_CEILING),
             asset_summary=extra.get("asset_summary"),
             selected_assets=masked_sel,
+            qualification_action=c_hist.get("qualification_action") if c_hist else None,
+            risk_grade=c_hist.get("risk_grade") if c_hist else None,
+            historical_missed_count=int(c_hist.get("historical_missed_count") or 0) if c_hist else 0,
+            past_defaulter_flags=int(c_hist.get("past_defaulter_flags") or 0) if c_hist else 0,
+            credit_history=c_hist,
         ))
 
     can_auth = current_user.role in ["BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin"]

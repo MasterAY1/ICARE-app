@@ -115,6 +115,9 @@ class RepaymentSummaryResponse(BaseModel):
     base_collections: float
     collection_efficiency: float
     total_overdue_collected: float
+    total_overdue_recovered: float = 0.0
+    total_overdue_shortfall: float = 0.0
+    recovery_events_count: int = 0
     full_payoff_amount: float
     full_payoff_count: int
     excess_payment_amount: float
@@ -165,6 +168,9 @@ class AreaBranchRow(BaseModel):
     outstanding_portfolio: float
     par_percentage: float
     status: str
+    overdue_amount: float = 0.0
+    overdue_recovered: float = 0.0
+    recovery_rate_pct: float = 0.0
 
 
 class AreaComparisonResponse(BaseModel):
@@ -178,6 +184,9 @@ class AreaComparisonResponse(BaseModel):
     total_area_savings: float
     total_area_portfolio: float
     overall_par: float
+    total_area_overdue: float = 0.0
+    total_area_recovered: float = 0.0
+    overall_recovery_rate_pct: float = 0.0
     rows: List[AreaBranchRow]
 
 
@@ -386,6 +395,12 @@ class MonthlyWorkflowStatusResponse(BaseModel):
     admin_name: Optional[str] = None
     admin_notes: Optional[str] = None
     admin_locked_at: Optional[str] = None
+    overdue_amount: float = 0.0
+    par_pct: float = 0.0
+    overdue_recovered: float = 0.0
+    recovery_count: int = 0
+    recovery_rate_pct: float = 0.0
+    defaulters_count: int = 0
 
 
 class MonthlyWorkflowSubmitRequest(BaseModel):
@@ -450,6 +465,12 @@ class MonthlyWorkflowPendingBranchItem(BaseModel):
     admin_name: Optional[str] = None
     admin_notes: Optional[str] = None
     admin_locked_at: Optional[str] = None
+    overdue_amount: float = 0.0
+    par_pct: float = 0.0
+    overdue_recovered: float = 0.0
+    recovery_count: int = 0
+    recovery_rate_pct: float = 0.0
+    defaulters_count: int = 0
 
 
 

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../core/utils/par_health_utils.dart';
 import '../../../core/widgets/icare_skeleton_loader.dart';
 import '../../shared/presentation/co_app_scaffold.dart';
 import '../data/datasources/am_api_service.dart';
@@ -359,14 +360,19 @@ class _AmPortfolioScreenState extends ConsumerState<AmPortfolioScreen> {
         icon: Icons.people_outline,
         topBorderColor: tokens.brandPrimaryLight,
       ),
-      IcareMetricCard(
-        label: 'Regional PAR > 30d',
-        value: reg.par,
-        delta: 'Delinquency Rate',
-        isInverseDelta: true,
-        icon: Icons.warning_amber_rounded,
-        topBorderColor: tokens.dangerDot,
-      ),
+      Builder(builder: (_) {
+        final parBand = classifyParHealth(reg.parPct > 0 ? reg.parPct : parseParPct(reg.par));
+        return IcareMetricCard(
+          label: 'Portfolio at Risk (PAR)',
+          value: reg.par,
+          delta: reg.overdueRecovered > 0
+              ? '${parBand.label} • Rec ${CurrencyFormatter.formatNaira(reg.overdueRecovered)}'
+              : '${reg.defaultersCount} Defaulters • ${parBand.label}',
+          isInverseDelta: !parBand.isHealthy,
+          icon: Icons.warning_amber_rounded,
+          topBorderColor: parBand.dotColor(tokens),
+        );
+      }),
       IcareMetricCard(
         label: 'Collection Compliance',
         value: '${reg.compliancePct.toStringAsFixed(1)}%',
@@ -703,10 +709,10 @@ class _AmPortfolioScreenState extends ConsumerState<AmPortfolioScreen> {
               const SizedBox(width: 8),
               Expanded(
                 child: _buildMetricTile(
-                  'PAR > 30d',
+                  'PAR %',
                   b.par,
                   Icons.warning_amber_rounded,
-                  color: b.par == '0.0%' ? tokens.successText : tokens.dangerText,
+                  color: classifyParHealth(b.parPct > 0 ? b.parPct : parseParPct(b.par)).textColor(tokens),
                 ),
               ),
             ],

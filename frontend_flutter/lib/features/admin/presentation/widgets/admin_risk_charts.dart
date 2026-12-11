@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import '../../../../core/theme/icare_motion.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/utils/par_health_utils.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_status_badge.dart';
 import '../../data/models/admin_dashboard_models.dart';
@@ -103,7 +104,7 @@ class _AdminRiskAnalyticsChartsState extends State<AdminRiskAnalyticsCharts> {
     }
     overdueTotal = overdueTotal.clamp(0.0, totalBook);
     final healthyTotal = math.max(0.0, totalBook - overdueTotal);
-    final isElevated = widget.risk.parPct > 10.0;
+    final parBand = classifyParHealth(widget.risk.parPct);
 
     return IcareCard(
       padding: EdgeInsets.all(widget.size.isCompact ? 14 : 18),
@@ -192,8 +193,9 @@ class _AdminRiskAnalyticsChartsState extends State<AdminRiskAnalyticsCharts> {
                         ),
                         if (overdueTotal > 0)
                           PieChartSectionData(
-                            color:
-                                isElevated ? tokens.dangerDot : tokens.warningDot,
+                            color: parBand.isCritical
+                                ? tokens.dangerDot
+                                : (parBand.isWatch ? tokens.warningDot : tokens.infoDot),
                             value: overdueTotal,
                             radius: _touchedPieIdx == 1 ? 30 : 24,
                             showTitle: false,
@@ -209,9 +211,7 @@ class _AdminRiskAnalyticsChartsState extends State<AdminRiskAnalyticsCharts> {
                         style: TextStyle(
                           fontSize: 20,
                           fontWeight: FontWeight.w900,
-                          color: isElevated
-                              ? tokens.dangerText
-                              : tokens.successText,
+                          color: parBand.textColor(tokens),
                           fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
@@ -240,7 +240,9 @@ class _AdminRiskAnalyticsChartsState extends State<AdminRiskAnalyticsCharts> {
                 ),
                 _ExposureLegendItem(
                   tokens: tokens,
-                  color: isElevated ? tokens.dangerDot : tokens.warningDot,
+                  color: parBand.isCritical
+                      ? tokens.dangerDot
+                      : (parBand.isWatch ? tokens.warningDot : tokens.infoDot),
                   label: 'Overdue: ${CurrencyFormatter.format(overdueTotal)}',
                 ),
               ],
@@ -616,14 +618,13 @@ class _AdminRiskAnalyticsChartsState extends State<AdminRiskAnalyticsCharts> {
                 ),
                 barGroups: List<BarChartGroupData>.generate(shown.length, (i) {
                   final b = shown[i];
-                  final elevated = b.parPct > 10.0;
                   return BarChartGroupData(
                     x: i,
                     barRods: [
                       BarChartRodData(
                         toY: b.parPct,
                         width: shown.length <= 5 ? 20 : 14,
-                        color: elevated ? tokens.dangerDot : tokens.successDot,
+                        color: classifyParHealth(b.parPct).dotColor(tokens),
                         borderRadius: const BorderRadius.vertical(
                           top: Radius.circular(5),
                         ),

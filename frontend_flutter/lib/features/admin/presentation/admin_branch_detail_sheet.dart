@@ -5,6 +5,7 @@ import '../../../core/errors/app_error_formatter.dart';
 import '../../../core/theme/icare_motion.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
 import '../../../core/utils/currency_formatter.dart';
+import '../../../core/utils/par_health_utils.dart';
 import '../../../core/widgets/icare_card.dart';
 import '../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../core/widgets/icare_status_badge.dart';
@@ -318,8 +319,8 @@ class AdminBranchDetailSheet extends ConsumerWidget {
                         tokens,
                         'Portfolio at Risk (PAR)',
                         '${data.parPct.toStringAsFixed(1)}%',
-                        '${data.defaultersCount} overdue contracts',
-                        data.parPct > 10.0 ? tokens.dangerText : tokens.successText,
+                        '${data.defaultersCount} overdue • ${classifyParHealth(data.parPct).label}',
+                        classifyParHealth(data.parPct).textColor(tokens),
                       ),
                     ),
                   ],
@@ -332,7 +333,7 @@ class AdminBranchDetailSheet extends ConsumerWidget {
                         tokens,
                         'Overdue Arrears Pool',
                         CurrencyFormatter.format(data.overdueAmount),
-                        'Past contractual maturity',
+                        'Current unpaid overdue balance',
                         tokens.warningText,
                       ),
                     ),
@@ -342,7 +343,9 @@ class AdminBranchDetailSheet extends ConsumerWidget {
                         tokens,
                         'Overdue Recovered',
                         CurrencyFormatter.format(data.overdueRecovered),
-                        '${data.fullRecoveriesCount} full rehabilitations',
+                        data.recoveryRatePct > 0
+                            ? '${data.fullRecoveriesCount} cleared • ${data.recoveryRatePct.toStringAsFixed(0)}% rate'
+                            : '${data.fullRecoveriesCount} full rehabilitations',
                         tokens.infoText,
                       ),
                     ),

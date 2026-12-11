@@ -607,3 +607,57 @@ class WithdrawalAuditResponseModel {
     );
   }
 }
+
+class OverdueRecoveriesSummaryModel {
+  final double totalRecovered;
+  final int recoveryCount;
+  final int fullCount;
+  final int partialCount;
+  final double currentOverdue;
+  final double recoveryRatePct;
+
+  OverdueRecoveriesSummaryModel({
+    required this.totalRecovered,
+    required this.recoveryCount,
+    required this.fullCount,
+    required this.partialCount,
+    required this.currentOverdue,
+    required this.recoveryRatePct,
+  });
+
+  factory OverdueRecoveriesSummaryModel.fromJson(Map<String, dynamic> json) {
+    return OverdueRecoveriesSummaryModel(
+      totalRecovered: (json['total_recovered'] as num?)?.toDouble() ?? 0.0,
+      recoveryCount: (json['recovery_count'] as num?)?.toInt() ?? 0,
+      fullCount: (json['full_count'] as num?)?.toInt() ?? 0,
+      partialCount: (json['partial_count'] as num?)?.toInt() ?? 0,
+      currentOverdue: (json['current_overdue'] as num?)?.toDouble() ?? 0.0,
+      recoveryRatePct: (json['recovery_rate_pct'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+}
+
+class OverdueRecoveriesAuditResponseModel {
+  final List<Map<String, dynamic>> records;
+  final int totalCount;
+  final OverdueRecoveriesSummaryModel summary;
+
+  OverdueRecoveriesAuditResponseModel({
+    required this.records,
+    required this.totalCount,
+    required this.summary,
+  });
+
+  factory OverdueRecoveriesAuditResponseModel.fromJson(Map<String, dynamic> json) {
+    return OverdueRecoveriesAuditResponseModel(
+      records: (json['records'] as List<dynamic>?)
+              ?.map((e) => Map<String, dynamic>.from(e as Map))
+              .toList() ??
+          [],
+      totalCount: (json['total_count'] as num?)?.toInt() ?? 0,
+      summary: OverdueRecoveriesSummaryModel.fromJson(
+        json['summary'] as Map<String, dynamic>? ?? {},
+      ),
+    );
+  }
+}

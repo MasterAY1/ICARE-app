@@ -15,6 +15,7 @@ import '../../../core/widgets/icare_data_table.dart';
 import '../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../core/errors/app_error_formatter.dart';
 import '../../../core/utils/currency_formatter.dart';
+import '../../../core/utils/par_health_utils.dart';
 import '../../../core/offline/connectivity_service.dart';
 import '../../../core/offline/offline_database_service.dart';
 import '../../../core/offline/offline_sync_manager.dart';
@@ -646,6 +647,21 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
                 isInverseDelta: true,
                 topBorderColor: IcareColors.metricArrears,
               ),
+            if (data.overdueRecovery.isNotEmpty)
+              Builder(builder: (_) {
+                final ovRec = data.overdueRecovery;
+                final recAmt = (ovRec['recovered_amount'] as num?)?.toDouble() ?? 0.0;
+                final recRate = (ovRec['recovery_rate_pct'] as num?)?.toDouble() ?? 0.0;
+                final parPct = (ovRec['par_pct'] as num?)?.toDouble() ?? 0.0;
+                final parBand = classifyParHealth(parPct);
+                return IcareMetricCard(
+                  label: 'Overdue Recovered (MTD)',
+                  value: CurrencyFormatter.formatNaira(recAmt),
+                  delta: 'PAR ${parPct.toStringAsFixed(1)}% (${parBand.label}) • ${recRate.toStringAsFixed(0)}% Rec Rate',
+                  topBorderColor: parBand.dotColor(tokens),
+                  icon: Icons.restore_outlined,
+                );
+              }),
           ], spacing: 12),
           const SizedBox(height: 24),
 
@@ -1294,6 +1310,24 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
             topAccent: IcareColors.metricArrears,
             valueColor: tokens.dangerText,
           ),
+        ],
+        if (data.overdueRecovery.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Builder(builder: (_) {
+            final ovRec = data.overdueRecovery;
+            final recAmt = (ovRec['recovered_amount'] as num?)?.toDouble() ?? 0.0;
+            final recRate = (ovRec['recovery_rate_pct'] as num?)?.toDouble() ?? 0.0;
+            final parPct = (ovRec['par_pct'] as num?)?.toDouble() ?? 0.0;
+            final parBand = classifyParHealth(parPct);
+            return _buildMiniStatCard(
+              tokens: tokens,
+              label: 'Overdue Recovered (MTD)',
+              value: CurrencyFormatter.formatNaira(recAmt),
+              subtext: 'PAR ${parPct.toStringAsFixed(1)}% (${parBand.label}) • ${recRate.toStringAsFixed(0)}% Rate',
+              topAccent: parBand.dotColor(tokens),
+              valueColor: parBand.textColor(tokens),
+            );
+          }),
         ],
       ],
     );

@@ -6,6 +6,13 @@ class BranchSummaryModel {
   final double activeSavings;
   final double collectionToday;
   final String par;
+  final double parPct;
+  final double overdueAmount;
+  final double overdueRecovered;
+  final int recoveryCount;
+  final double recoveryRatePct;
+  final int defaultersCount;
+  final Map<String, dynamic>? parBand;
 
   BranchSummaryModel({
     required this.activeClients,
@@ -13,15 +20,32 @@ class BranchSummaryModel {
     required this.activeSavings,
     required this.collectionToday,
     required this.par,
+    this.parPct = 0.0,
+    this.overdueAmount = 0.0,
+    this.overdueRecovered = 0.0,
+    this.recoveryCount = 0,
+    this.recoveryRatePct = 0.0,
+    this.defaultersCount = 0,
+    this.parBand,
   });
 
   factory BranchSummaryModel.fromJson(Map<String, dynamic> json) {
+    final parStr = json['par']?.toString() ?? '0.0%';
+    final parsedPar = (json['par_pct'] as num?)?.toDouble() ??
+        (double.tryParse(parStr.replaceAll('%', '').trim()) ?? 0.0);
     return BranchSummaryModel(
       activeClients: (json['active_clients'] as num?)?.toInt() ?? 0,
       activeLoans: (json['active_loans'] as num?)?.toInt() ?? 0,
       activeSavings: (json['active_savings'] as num?)?.toDouble() ?? 0.0,
       collectionToday: (json['collection_today'] as num?)?.toDouble() ?? 0.0,
-      par: json['par']?.toString() ?? '0.0%',
+      par: parStr,
+      parPct: parsedPar,
+      overdueAmount: (json['overdue_amount'] as num?)?.toDouble() ?? 0.0,
+      overdueRecovered: (json['overdue_recovered'] as num?)?.toDouble() ?? 0.0,
+      recoveryCount: (json['recovery_count'] as num?)?.toInt() ?? 0,
+      recoveryRatePct: (json['recovery_rate_pct'] as num?)?.toDouble() ?? 0.0,
+      defaultersCount: (json['defaulters_count'] as num?)?.toInt() ?? 0,
+      parBand: json['par_band'] as Map<String, dynamic>?,
     );
   }
 }
@@ -113,6 +137,11 @@ class PendingLoanApprovalModel {
   final String loanProduct;
   final double loanAmount;
   final String? disbursementDate;
+  final String? qualificationAction;
+  final String? riskGrade;
+  final int historicalMissedCount;
+  final int pastDefaulterFlags;
+  final Map<String, dynamic>? creditHistory;
 
   PendingLoanApprovalModel({
     required this.loanId,
@@ -122,6 +151,11 @@ class PendingLoanApprovalModel {
     required this.loanProduct,
     required this.loanAmount,
     this.disbursementDate,
+    this.qualificationAction,
+    this.riskGrade,
+    this.historicalMissedCount = 0,
+    this.pastDefaulterFlags = 0,
+    this.creditHistory,
   });
 
   factory PendingLoanApprovalModel.fromJson(Map<String, dynamic> json) {
@@ -133,6 +167,11 @@ class PendingLoanApprovalModel {
       loanProduct: json['loan_product']?.toString() ?? '',
       loanAmount: (json['loan_amount'] as num?)?.toDouble() ?? 0.0,
       disbursementDate: json['disbursement_date']?.toString(),
+      qualificationAction: json['qualification_action']?.toString(),
+      riskGrade: json['risk_grade']?.toString(),
+      historicalMissedCount: (json['historical_missed_count'] as num?)?.toInt() ?? 0,
+      pastDefaulterFlags: (json['past_defaulter_flags'] as num?)?.toInt() ?? 0,
+      creditHistory: json['credit_history'] as Map<String, dynamic>?,
     );
   }
 }

@@ -22,6 +22,12 @@ class RegionalSummary(BaseModel):
     par: str
     defaulters_count: int
     assigned_branches: List[str]
+    overdue_amount: float = 0.0
+    overdue_recovered: float = 0.0
+    recovery_events_count: int = 0
+    recovery_rate_pct: float = 0.0
+    par_pct: float = 0.0
+    par_band: Optional[Dict[str, Any]] = None
 
 
 class BranchPerformanceItem(BaseModel):
@@ -48,6 +54,12 @@ class BranchPerformanceItem(BaseModel):
     full_payments_active_credit: float = 0.0
     net_loan_count: int = 0
     net_active_credit_volume: float = 0.0
+    overdue_amount: float = 0.0
+    overdue_recovered: float = 0.0
+    recovery_events_count: int = 0
+    recovery_rate_pct: float = 0.0
+    par_pct: float = 0.0
+    par_band: Optional[Dict[str, Any]] = None
 
 
 class OfficerProductivityItem(BaseModel):
@@ -65,6 +77,12 @@ class OfficerProductivityItem(BaseModel):
     net_active_credit_volume: float = 0.0
     compliance_pct: float = 0.0
     par_pct: str = "0.0%"
+    overdue_amount: float = 0.0
+    overdue_recovered: float = 0.0
+    recovery_events_count: int = 0
+    recovery_rate_pct: float = 0.0
+    defaulters_count: int = 0
+    par_band: Optional[Dict[str, Any]] = None
 
 
 class BranchOfficerProductivityResponse(BaseModel):
@@ -87,6 +105,11 @@ class PendingHighValueLoanItem(BaseModel):
     loan_amount: float
     application_date: str
     escalation_reason: str
+    qualification_action: Optional[str] = None
+    risk_grade: Optional[str] = None
+    historical_missed_count: int = 0
+    past_defaulter_flags: int = 0
+    credit_history: Optional[Dict[str, Any]] = None
 
 
 class PendingBranchTransferItem(BaseModel):

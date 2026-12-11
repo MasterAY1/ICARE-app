@@ -79,6 +79,8 @@ class ClientDossierResponse(BaseModel):
     lifecycle_status: Dict[str, Any] = {}
     loan_schedule: List[Dict[str, Any]] = []
     risk_rating: Dict[str, Any] = {}
+    credit_history: Dict[str, Any] = {}
+    overdue_recovery_history: List[Dict[str, Any]] = []
     audit_history: List[Dict[str, Any]] = []
     status_history: List[Dict[str, Any]] = []
     audit_trail: List[Dict[str, Any]] = []

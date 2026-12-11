@@ -324,6 +324,8 @@ class RepaymentSummaryData {
   final double baseCollections;
   final double collectionEfficiency;
   final double totalOverdueCollected;
+  final double totalOverdueRecovered;
+  final double totalOverdueShortfall;
   final double fullPayoffAmount;
   final int fullPayoffCount;
   final double excessPaymentAmount;
@@ -339,6 +341,8 @@ class RepaymentSummaryData {
     required this.baseCollections,
     required this.collectionEfficiency,
     required this.totalOverdueCollected,
+    this.totalOverdueRecovered = 0.0,
+    this.totalOverdueShortfall = 0.0,
     required this.fullPayoffAmount,
     required this.fullPayoffCount,
     required this.excessPaymentAmount,
@@ -352,6 +356,12 @@ class RepaymentSummaryData {
   factory RepaymentSummaryData.fromJson(Map<String, dynamic> json) {
     final rawCounts = json['status_counts'] as Map<String, dynamic>? ?? {};
     final counts = rawCounts.map((k, v) => MapEntry(k, (v as num).toInt()));
+    final ovCollected =
+        (json['total_overdue_collected'] as num? ?? 0.0).toDouble();
+    final ovRecovered = (json['total_overdue_recovered'] as num? ??
+            json['total_overdue_collected'] as num? ??
+            0.0)
+        .toDouble();
 
     return RepaymentSummaryData(
       totalCollected: (json['total_collected'] as num? ?? 0.0).toDouble(),
@@ -359,8 +369,10 @@ class RepaymentSummaryData {
       baseCollections: (json['base_collections'] as num? ?? 0.0).toDouble(),
       collectionEfficiency:
           (json['collection_efficiency'] as num? ?? 0.0).toDouble(),
-      totalOverdueCollected:
-          (json['total_overdue_collected'] as num? ?? 0.0).toDouble(),
+      totalOverdueCollected: ovCollected,
+      totalOverdueRecovered: ovRecovered,
+      totalOverdueShortfall:
+          (json['total_overdue_shortfall'] as num? ?? 0.0).toDouble(),
       fullPayoffAmount: (json['full_payoff_amount'] as num? ?? 0.0).toDouble(),
       fullPayoffCount: json['full_payoff_count'] as int? ?? 0,
       excessPaymentAmount:
@@ -477,6 +489,9 @@ class AreaBranchRow {
   final double outstandingPortfolio;
   final double parPercentage;
   final String status;
+  final double overdueAmount;
+  final double overdueRecovered;
+  final double recoveryRatePct;
 
   const AreaBranchRow({
     required this.branch,
@@ -490,6 +505,9 @@ class AreaBranchRow {
     required this.outstandingPortfolio,
     required this.parPercentage,
     required this.status,
+    this.overdueAmount = 0.0,
+    this.overdueRecovered = 0.0,
+    this.recoveryRatePct = 0.0,
   });
 
   factory AreaBranchRow.fromJson(Map<String, dynamic> json) {
@@ -509,6 +527,9 @@ class AreaBranchRow {
           (json['outstanding_portfolio'] as num? ?? 0.0).toDouble(),
       parPercentage: (json['par_percentage'] as num? ?? 0.0).toDouble(),
       status: (json['status'] ?? 'INACTIVE') as String,
+      overdueAmount: (json['overdue_amount'] as num? ?? 0.0).toDouble(),
+      overdueRecovered: (json['overdue_recovered'] as num? ?? 0.0).toDouble(),
+      recoveryRatePct: (json['recovery_rate_pct'] as num? ?? 0.0).toDouble(),
     );
   }
 }
@@ -524,6 +545,9 @@ class AreaComparisonData {
   final double totalAreaSavings;
   final double totalAreaPortfolio;
   final double overallPar;
+  final double totalAreaOverdue;
+  final double totalAreaRecovered;
+  final double overallRecoveryRatePct;
   final List<AreaBranchRow> rows;
 
   const AreaComparisonData({
@@ -537,6 +561,9 @@ class AreaComparisonData {
     required this.totalAreaSavings,
     required this.totalAreaPortfolio,
     required this.overallPar,
+    this.totalAreaOverdue = 0.0,
+    this.totalAreaRecovered = 0.0,
+    this.overallRecoveryRatePct = 0.0,
     required this.rows,
   });
 
@@ -556,6 +583,12 @@ class AreaComparisonData {
       totalAreaPortfolio:
           (json['total_area_portfolio'] as num? ?? 0.0).toDouble(),
       overallPar: (json['overall_par'] as num? ?? 0.0).toDouble(),
+      totalAreaOverdue:
+          (json['total_area_overdue'] as num? ?? 0.0).toDouble(),
+      totalAreaRecovered:
+          (json['total_area_recovered'] as num? ?? 0.0).toDouble(),
+      overallRecoveryRatePct:
+          (json['overall_recovery_rate_pct'] as num? ?? 0.0).toDouble(),
       rows: (json['rows'] as List<dynamic>? ?? [])
           .map((e) => AreaBranchRow.fromJson(e as Map<String, dynamic>))
           .toList(),
@@ -1416,6 +1449,11 @@ class MonthlyWorkflowStatusModel {
   final String? adminName;
   final String? adminNotes;
   final String? adminLockedAt;
+  final double parPct;
+  final double overdueAmount;
+  final double overdueRecovered;
+  final double recoveryRatePct;
+  final int defaultersCount;
 
   const MonthlyWorkflowStatusModel({
     this.id,
@@ -1444,6 +1482,11 @@ class MonthlyWorkflowStatusModel {
     this.adminName,
     this.adminNotes,
     this.adminLockedAt,
+    this.parPct = 0.0,
+    this.overdueAmount = 0.0,
+    this.overdueRecovered = 0.0,
+    this.recoveryRatePct = 0.0,
+    this.defaultersCount = 0,
   });
 
   factory MonthlyWorkflowStatusModel.fromJson(Map<String, dynamic> json) {
@@ -1478,6 +1521,11 @@ class MonthlyWorkflowStatusModel {
       adminName: json['admin_name'] as String?,
       adminNotes: json['admin_notes'] as String?,
       adminLockedAt: json['admin_locked_at'] as String?,
+      parPct: (json['par_pct'] as num? ?? 0.0).toDouble(),
+      overdueAmount: (json['overdue_amount'] as num? ?? 0.0).toDouble(),
+      overdueRecovered: (json['overdue_recovered'] as num? ?? 0.0).toDouble(),
+      recoveryRatePct: (json['recovery_rate_pct'] as num? ?? 0.0).toDouble(),
+      defaultersCount: (json['defaulters_count'] as num? ?? 0).toInt(),
     );
   }
 }
@@ -1509,6 +1557,11 @@ class MonthlyWorkflowPendingBranchModel {
   final String? adminName;
   final String? adminNotes;
   final String? adminLockedAt;
+  final double parPct;
+  final double overdueAmount;
+  final double overdueRecovered;
+  final double recoveryRatePct;
+  final int defaultersCount;
 
   const MonthlyWorkflowPendingBranchModel({
     required this.branchId,
@@ -1537,6 +1590,11 @@ class MonthlyWorkflowPendingBranchModel {
     this.adminName,
     this.adminNotes,
     this.adminLockedAt,
+    this.parPct = 0.0,
+    this.overdueAmount = 0.0,
+    this.overdueRecovered = 0.0,
+    this.recoveryRatePct = 0.0,
+    this.defaultersCount = 0,
   });
 
   factory MonthlyWorkflowPendingBranchModel.fromJson(
@@ -1570,6 +1628,11 @@ class MonthlyWorkflowPendingBranchModel {
       adminName: json['admin_name'] as String?,
       adminNotes: json['admin_notes'] as String?,
       adminLockedAt: json['admin_locked_at'] as String?,
+      parPct: (json['par_pct'] as num? ?? 0.0).toDouble(),
+      overdueAmount: (json['overdue_amount'] as num? ?? 0.0).toDouble(),
+      overdueRecovered: (json['overdue_recovered'] as num? ?? 0.0).toDouble(),
+      recoveryRatePct: (json['recovery_rate_pct'] as num? ?? 0.0).toDouble(),
+      defaultersCount: (json['defaulters_count'] as num? ?? 0).toInt(),
     );
   }
 }

@@ -395,7 +395,10 @@ bool _isCurrencyColumn(String col) {
       l.contains('actual') ||
       l.contains('variance') ||
       l.contains('debit') ||
-      l.contains('credit');
+      l.contains('credit') ||
+      l.contains('recovered') ||
+      l.contains('overdue') ||
+      l.contains('repayment');
 }
 
 String formatAuditCellValue(String col, dynamic rawVal) {

@@ -295,6 +295,7 @@ class BranchPerformanceItemModel {
   final double fullPayoffsAmount;
   final String topOfficerName;
   final double compositeScore;
+  final String preventionTier;
   final ScorecardBreakdownModel scorecard;
 
   const BranchPerformanceItemModel({
@@ -322,6 +323,7 @@ class BranchPerformanceItemModel {
     this.fullPayoffsAmount = 0.0,
     this.topOfficerName = 'Lead Officer',
     required this.compositeScore,
+    this.preventionTier = '',
     required this.scorecard,
   });
 
@@ -351,6 +353,7 @@ class BranchPerformanceItemModel {
       fullPayoffsAmount: (json['full_payoffs_amount'] as num?)?.toDouble() ?? 0.0,
       topOfficerName: json['top_officer_name']?.toString() ?? 'Lead Officer',
       compositeScore: (json['composite_score'] as num?)?.toDouble() ?? 0.0,
+      preventionTier: json['prevention_tier']?.toString() ?? '',
       scorecard: ScorecardBreakdownModel.fromJson(json['scorecard'] as Map<String, dynamic>? ?? {}),
     );
   }
@@ -409,6 +412,9 @@ class OfficerPerformanceItemModel {
   final double collectedAmount;
   final double compliancePct;
   final double compositeScore;
+  final int recoveriesCount;
+  final double recoveryRatePct;
+  final String preventionTier;
 
   const OfficerPerformanceItemModel({
     required this.rank,
@@ -429,6 +435,9 @@ class OfficerPerformanceItemModel {
     required this.collectedAmount,
     required this.compliancePct,
     required this.compositeScore,
+    this.recoveriesCount = 0,
+    this.recoveryRatePct = 0.0,
+    this.preventionTier = '',
   });
 
   factory OfficerPerformanceItemModel.fromJson(Map<String, dynamic> json) {
@@ -451,6 +460,9 @@ class OfficerPerformanceItemModel {
       collectedAmount: (json['collected_amount'] as num?)?.toDouble() ?? 0.0,
       compliancePct: (json['compliance_pct'] as num?)?.toDouble() ?? 0.0,
       compositeScore: (json['composite_score'] as num?)?.toDouble() ?? 0.0,
+      recoveriesCount: (json['recoveries_count'] as num?)?.toInt() ?? 0,
+      recoveryRatePct: (json['recovery_rate_pct'] as num?)?.toDouble() ?? 0.0,
+      preventionTier: json['prevention_tier']?.toString() ?? '',
     );
   }
 }
@@ -459,9 +471,11 @@ class OfficerPerformanceItemModel {
 class AdminRiskHealthModel {
   final double parPct;
   final double totalActiveCredit;
+  final double totalOverdueAmount;
   final double totalOverdueRecovered;
   final int recoveryEventsCount;
   final int fullClientRestorations;
+  final double recoveryRatePct;
   final double fullPayoffsSettledAmount;
   final int fullPayoffCount;
   final double excessCashCollected;
@@ -474,9 +488,11 @@ class AdminRiskHealthModel {
   const AdminRiskHealthModel({
     required this.parPct,
     required this.totalActiveCredit,
+    this.totalOverdueAmount = 0.0,
     required this.totalOverdueRecovered,
     required this.recoveryEventsCount,
     required this.fullClientRestorations,
+    this.recoveryRatePct = 0.0,
     required this.fullPayoffsSettledAmount,
     required this.fullPayoffCount,
     required this.excessCashCollected,
@@ -496,9 +512,11 @@ class AdminRiskHealthModel {
     return AdminRiskHealthModel(
       parPct: (ri['par_pct'] as num?)?.toDouble() ?? 0.0,
       totalActiveCredit: (ri['total_active_credit'] as num?)?.toDouble() ?? 0.0,
+      totalOverdueAmount: (ri['total_overdue_amount'] as num?)?.toDouble() ?? 0.0,
       totalOverdueRecovered: (rec['total_overdue_recovered'] as num?)?.toDouble() ?? 0.0,
       recoveryEventsCount: (rec['recovery_events_count'] as num?)?.toInt() ?? 0,
       fullClientRestorations: (rec['full_client_restorations'] as num?)?.toInt() ?? 0,
+      recoveryRatePct: (rec['recovery_rate_pct'] as num?)?.toDouble() ?? 0.0,
       fullPayoffsSettledAmount: (set['full_payoffs_settled_amount'] as num?)?.toDouble() ?? 0.0,
       fullPayoffCount: (set['full_payoff_count'] as num?)?.toInt() ?? 0,
       excessCashCollected: (set['excess_cash_collected'] as num?)?.toDouble() ?? 0.0,
@@ -665,6 +683,8 @@ class AdminBranchDetailModel {
   final int defaultersCount;
   final double overdueRecovered;
   final int fullRecoveriesCount;
+  final double recoveryRatePct;
+  final String preventionTier;
   final double totalDisbursedYtd;
   final int totalDisbursedCount;
   final int officersCount;
@@ -684,6 +704,8 @@ class AdminBranchDetailModel {
     required this.defaultersCount,
     required this.overdueRecovered,
     required this.fullRecoveriesCount,
+    this.recoveryRatePct = 0.0,
+    this.preventionTier = '',
     required this.totalDisbursedYtd,
     required this.totalDisbursedCount,
     required this.officersCount,
@@ -709,6 +731,8 @@ class AdminBranchDetailModel {
       defaultersCount: (json['defaulters_count'] as num?)?.toInt() ?? 0,
       overdueRecovered: (json['overdue_recovered'] as num?)?.toDouble() ?? 0.0,
       fullRecoveriesCount: (json['full_recoveries_count'] as num?)?.toInt() ?? 0,
+      recoveryRatePct: (json['recovery_rate_pct'] as num?)?.toDouble() ?? 0.0,
+      preventionTier: json['prevention_tier']?.toString() ?? '',
       totalDisbursedYtd: (json['total_disbursed_ytd'] as num?)?.toDouble() ?? 0.0,
       totalDisbursedCount: (json['total_disbursed_count'] as num?)?.toInt() ?? 0,
       officersCount: (json['officers_count'] as num?)?.toInt() ?? offList.length,

@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import '../../../../core/errors/app_error_formatter.dart';
 import '../../../../core/theme/icare_motion.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
+import '../../../../core/utils/par_health_utils.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_metric_card.dart';
 import '../../../../core/widgets/icare_skeleton_loader.dart';
@@ -1404,7 +1405,16 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
                       DataColumn(label: Text('Action')),
                     ],
                     rows: data.rows.map((r) {
-                      final bool isHealthy = r.status == 'HEALTHY';
+                      final stUpper = r.status.toUpperCase();
+                      final isHealthy = stUpper == 'HEALTHY' || stUpper == 'EXCELLENT';
+                      final isWatch = stUpper == 'WATCH';
+                      final isInactive = stUpper == 'INACTIVE';
+                      final statusVariant = isHealthy
+                          ? IcareBadgeVariant.success
+                          : (isWatch
+                              ? IcareBadgeVariant.warning
+                              : (isInactive ? IcareBadgeVariant.neutral : IcareBadgeVariant.danger));
+                      final parBand = classifyParHealth(r.parPercentage);
                       return DataRow(
                         cells: [
                           DataCell(
@@ -1428,13 +1438,18 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
                           ),
                           DataCell(Text(_formatNgn(r.outstandingPortfolio))),
                           DataCell(
-                              Text('${r.parPercentage.toStringAsFixed(1)}%')),
+                            Text(
+                              '${r.parPercentage.toStringAsFixed(1)}%',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: parBand.textColor(tokens),
+                              ),
+                            ),
+                          ),
                           DataCell(
                             IcareStatusBadge(
                               label: r.status,
-                              variant: isHealthy
-                                  ? IcareBadgeVariant.success
-                                  : IcareBadgeVariant.danger,
+                              variant: statusVariant,
                             ),
                           ),
                           DataCell(
@@ -1554,7 +1569,16 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
     IcareSurfaceTokens tokens,
     AreaBranchRow r,
   ) {
-    final bool isHealthy = r.status == 'HEALTHY';
+    final stUpper = r.status.toUpperCase();
+    final isHealthy = stUpper == 'HEALTHY' || stUpper == 'EXCELLENT';
+    final isWatch = stUpper == 'WATCH';
+    final isInactive = stUpper == 'INACTIVE';
+    final statusVariant = isHealthy
+        ? IcareBadgeVariant.success
+        : (isWatch
+            ? IcareBadgeVariant.warning
+            : (isInactive ? IcareBadgeVariant.neutral : IcareBadgeVariant.danger));
+    final parBand = classifyParHealth(r.parPercentage);
     final double progress = (r.collectionEfficiency / 100.0).clamp(0.0, 1.0);
 
     return Container(
@@ -1584,9 +1608,7 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
               const SizedBox(width: 8),
               IcareStatusBadge(
                 label: r.status,
-                variant: isHealthy
-                    ? IcareBadgeVariant.success
-                    : IcareBadgeVariant.danger,
+                variant: statusVariant,
               ),
             ],
           ),
@@ -1677,9 +1699,7 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
                 style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w700,
-                  color: r.parPercentage > 5.0
-                      ? tokens.dangerText
-                      : tokens.successText,
+                  color: parBand.textColor(tokens),
                 ),
               ),
             ],

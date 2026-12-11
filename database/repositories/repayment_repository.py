@@ -117,15 +117,23 @@ class SupabaseRepaymentRepository(BaseRepository[Repayment], RepaymentRepository
         if not c_uuid:
             return None
 
-        # Resolve by client active loan
+        # Resolve by client open loan (Active, Disbursed, Approved, or Defaulter)
         try:
-            res = self.client.table("loans").select("loan_id").eq("client_id", c_uuid).eq("status", "Active").execute()
-            if res.data:
-                return res.data[0]["loan_id"]
-            # Fallback to any loan for client
-            res = self.client.table("loans").select("loan_id").eq("client_id", c_uuid).limit(1).execute()
-            if res.data:
-                return res.data[0]["loan_id"]
+            res = (
+                self.client.table("loans")
+                .select("loan_id, status, is_deleted")
+                .eq("client_id", c_uuid)
+                .in_("status", ["Active", "ACTIVE", "Defaulter", "DEFAULTER", "Disbursed", "Approved"])
+                .execute()
+            )
+            open_rows = [r for r in (res.data or []) if not r.get("is_deleted")]
+            if open_rows:
+                return open_rows[0]["loan_id"]
+            # Fallback to any non-deleted loan for client
+            res = self.client.table("loans").select("loan_id, is_deleted").eq("client_id", c_uuid).limit(5).execute()
+            fb_rows = [r for r in (res.data or []) if not r.get("is_deleted")]
+            if fb_rows:
+                return fb_rows[0]["loan_id"]
         except Exception:
             pass
         return None

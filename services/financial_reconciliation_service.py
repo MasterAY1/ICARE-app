@@ -595,37 +595,83 @@ class FinancialReconciliationService:
             proj_diffs = []
         exceptions["projection_differences"] = proj_diffs
 
-        # 12. Missing Collection Records (past-due Active loan schedules with zero payment & still Pending)
+        # 12. Missing Collection Records (past-due Active/Defaulter schedules with zero payment & still Pending)
         missing_colls = []
         try:
+            from services.schedule_service import ScheduleService
+            today_d = ScheduleService._get_wat_today()
+            today_iso = today_d.isoformat()
+
             q_al_mc = FinancialReconciliationService._apply_branch_filter(
-                uow.client.table("loans").select("loan_id, client_id, branch_id").eq("status", "Active"),
+                uow.client.table("loans").select("loan_id, client_id, branch_id, is_deleted, loan_products(name, repayment_cycle)").eq("status", "Active"),
                 branch_id,
             )
-            al_rows = q_al_mc.execute().data or []
-            al_ids = [l["loan_id"] for l in al_rows if l.get("loan_id")]
+            al_rows = list(q_al_mc.execute().data or [])
+            try:
+                q_def_mc = FinancialReconciliationService._apply_branch_filter(
+                    uow.client.table("loans").select("loan_id, client_id, branch_id, is_deleted, loan_products(name, repayment_cycle)").eq("status", "Defaulter"),
+                    branch_id,
+                )
+                def_rows_mc = getattr(q_def_mc.execute(), "data", None)
+                if isinstance(def_rows_mc, list):
+                    al_rows.extend(def_rows_mc)
+            except Exception:
+                pass
+            al_rows = [l for l in al_rows if isinstance(l, dict) and not l.get("is_deleted")]
+            mc_cycle_by_lid = {str(l["loan_id"]): ScheduleService.resolve_loan_cycle(l) for l in al_rows if l.get("loan_id")}
+            al_ids = list(mc_cycle_by_lid.keys())
             if al_ids:
-                today_iso = date.today().isoformat()
                 for chunk in [al_ids[i:i + 50] for i in range(0, len(al_ids), 50)]:
-                    s_res = uow.client.table("loan_schedule").select("id, loan_id, due_date, total_due, paid_amount, status") \
-                        .in_("loan_id", chunk).lt("due_date", today_iso).eq("status", "Pending").limit(200).execute()
+                    s_res = (
+                        uow.client.table("loan_schedule")
+                        .select("id, loan_id, due_date, total_due, paid_amount, status")
+                        .in_("loan_id", chunk)
+                        .lt("due_date", today_iso)
+                        .eq("status", "Pending")
+                        .limit(200)
+                        .execute()
+                    )
                     for sr in (s_res.data or []):
+                        lid_sr = str(sr.get("loan_id") or "")
+                        d_due = ScheduleService._parse_date(sr.get("due_date"))
+                        if d_due and not ScheduleService.is_installment_overdue(d_due, today_d, mc_cycle_by_lid.get(lid_sr, "Weekly")):
+                            continue
                         if float(sr.get("paid_amount") or 0.0) <= 0.0 and float(sr.get("total_due") or 0.0) > 0.0:
                             missing_colls.append(sr)
         except Exception:
             missing_colls = []
         exceptions["missing_collection_records"] = missing_colls
 
-        # 13. Clients with Overdue Repayments
+        # 13. Clients with Overdue Repayments (Active + Defaulter, Monthly month-end aware, non-deleted)
         try:
+            from services.schedule_service import ScheduleService
+            today_d_13 = ScheduleService._get_wat_today()
+            today_str = today_d_13.isoformat()
+
             q = FinancialReconciliationService._apply_branch_filter(
-                uow.client.table("loans").select("loan_id, client_id, active_credit, loan_repay").eq("status", "Active"),
+                uow.client.table("loans").select("loan_id, client_id, active_credit, loan_repay, status, is_deleted, loan_products(name, repayment_cycle)").eq("status", "Active"),
                 branch_id,
             )
             res = q.execute()
-            active_loans = res.data or []
+            raw_open_13 = list(res.data or []) if isinstance(getattr(res, "data", None), list) else []
+            try:
+                q_def_13 = FinancialReconciliationService._apply_branch_filter(
+                    uow.client.table("loans").select("loan_id, client_id, active_credit, loan_repay, status, is_deleted, loan_products(name, repayment_cycle)").eq("status", "Defaulter"),
+                    branch_id,
+                )
+                def_data_13 = getattr(q_def_13.execute(), "data", None)
+                if isinstance(def_data_13, list):
+                    existing_lids_13 = {str(x.get("loan_id")) for x in raw_open_13 if isinstance(x, dict) and x.get("loan_id")}
+                    for dl in def_data_13:
+                        if isinstance(dl, dict) and str(dl.get("loan_id")) not in existing_lids_13:
+                            raw_open_13.append(dl)
+            except Exception:
+                pass
+
+            active_loans = [l for l in raw_open_13 if isinstance(l, dict) and not l.get("is_deleted")]
+            cycle_by_lid_13 = {str(l["loan_id"]): ScheduleService.resolve_loan_cycle(l) for l in active_loans if l.get("loan_id")}
             loan_ids = [l["loan_id"] for l in active_loans if l.get("loan_id")]
-            
+
             # Batch fetch repayments for all loans in a single query
             paid_by_loan = {}
             if loan_ids:
@@ -635,14 +681,21 @@ class FinancialReconciliationService:
                     amt = float(r.get("amount_paid") or 0.0)
                     paid_by_loan[lid] = paid_by_loan.get(lid, 0.0) + amt
 
-            today_str = date.today().isoformat()
             overdue_by_loan = {}
             if loan_ids:
                 try:
-                    overdue_res = uow.client.table("loan_schedule").select("loan_id, total_due, paid_amount") \
-                        .in_("loan_id", loan_ids).lt("due_date", today_str).execute()
+                    overdue_res = (
+                        uow.client.table("loan_schedule")
+                        .select("loan_id, due_date, total_due, paid_amount")
+                        .in_("loan_id", loan_ids)
+                        .lt("due_date", today_str)
+                        .execute()
+                    )
                     for item in (overdue_res.data or []):
-                        lid = item.get("loan_id")
+                        lid = str(item.get("loan_id") or "")
+                        d_due = ScheduleService._parse_date(item.get("due_date"))
+                        if d_due and not ScheduleService.is_installment_overdue(d_due, today_d_13, cycle_by_lid_13.get(lid, "Weekly")):
+                            continue
                         d_amt = float(item.get("total_due") or 0.0)
                         p_amt = float(item.get("paid_amount") or 0.0)
                         if d_amt > p_amt:
@@ -652,7 +705,7 @@ class FinancialReconciliationService:
 
             overdue_loans = []
             for l in active_loans:
-                lid = l.get("loan_id")
+                lid = str(l.get("loan_id") or "")
                 ov_amt = overdue_by_loan.get(lid, 0.0)
                 if ov_amt > 0:
                     overdue_loans.append({**l, "overdue_amount": round(ov_amt, 2)})

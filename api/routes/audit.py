@@ -957,6 +957,163 @@ def get_collections_audit_ledger(
     return CollectionPerformanceResponse(metrics=metrics, records=enriched)
 
 
+@router.get("/overdue-recoveries")
+def get_overdue_recoveries_audit_ledger(
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    branch_id: Optional[str] = None,
+    officer_id: Optional[str] = None,
+    recovery_type: str = "ALL",
+    search: Optional[str] = None,
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """Audit Center ledger of permanent overdue recoveries (loan_overdue_recovery_records)."""
+    _assert_financial_audit_role(current_user)
+    b_id, off_id = _resolve_scope(current_user, branch_id, officer_id)
+    d_from = date.fromisoformat(date_from) if date_from else (date.today() - timedelta(days=30))
+    d_to = date.fromisoformat(date_to) if date_to else date.today()
+
+    from database.query_utils import fetch_all_paginated
+    from services.overdue_metrics_service import OverdueMetricsService
+
+    q = (
+        uow.client.table("loan_overdue_recovery_records")
+        .select(
+            "id, repayment_id, loan_id, client_id, officer_id, branch_id, "
+            "recovery_date, recovery_timestamp, recovered_amount, overdue_before, "
+            "overdue_after, total_repayment_amount, recovery_type, notes"
+        )
+        .gte("recovery_date", d_from.isoformat())
+        .lte("recovery_date", d_to.isoformat())
+        .order("recovery_date", desc=True)
+    )
+    if b_id:
+        if isinstance(b_id, list):
+            q = q.in_("branch_id", b_id) if b_id else q.eq("branch_id", "__none__")
+        else:
+            q = q.eq("branch_id", b_id)
+    if off_id:
+        q = q.eq("officer_id", off_id)
+
+    raw_recs = [r for r in fetch_all_paginated(q) if isinstance(r, dict)]
+    if recovery_type and recovery_type.upper() != "ALL":
+        rt_up = recovery_type.strip().upper()
+        raw_recs = [r for r in raw_recs if str(r.get("recovery_type") or "").upper() == rt_up]
+
+    # Resolve names cleanly in bulk
+    cids = sorted({str(r["client_id"]) for r in raw_recs if r.get("client_id")})
+    oids = sorted({str(r["officer_id"]) for r in raw_recs if r.get("officer_id")})
+    bids = sorted({str(r["branch_id"]) for r in raw_recs if r.get("branch_id")})
+    lids = sorted({str(r["loan_id"]) for r in raw_recs if r.get("loan_id")})
+
+    client_map: Dict[str, dict] = {}
+    for i in range(0, len(cids), 100):
+        try:
+            res_c = uow.client.table("clients").select("client_id, name, client_code").in_("client_id", cids[i:i + 100]).execute()
+            for c in (res_c.data or []):
+                client_map[str(c.get("client_id"))] = c
+        except Exception:
+            pass
+
+    officer_map: Dict[str, str] = {}
+    if oids:
+        try:
+            res_u = uow.client.table("app_users").select("id, full_name, username").in_("id", oids).execute()
+            for u in (res_u.data or []):
+                officer_map[str(u.get("id"))] = u.get("full_name") or u.get("username") or "Officer"
+        except Exception:
+            pass
+
+    branch_map: Dict[str, str] = {}
+    if bids:
+        try:
+            res_b = uow.client.table("branches").select("branch_id, name").in_("branch_id", bids).execute()
+            for b in (res_b.data or []):
+                branch_map[str(b.get("branch_id"))] = b.get("name") or "Branch"
+        except Exception:
+            pass
+
+    prod_map: Dict[str, str] = {}
+    for i in range(0, len(lids), 100):
+        try:
+            res_l = uow.client.table("loans").select("loan_id, loan_products(name)").in_("loan_id", lids[i:i + 100]).execute()
+            for l in (res_l.data or []):
+                lp = l.get("loan_products") or {}
+                prod_map[str(l.get("loan_id"))] = lp.get("name") or "Loan"
+        except Exception:
+            pass
+
+    enriched: List[Dict[str, Any]] = []
+    search_low = (search or "").strip().lower()
+    for r in raw_recs:
+        c_info = client_map.get(str(r.get("client_id") or ""), {})
+        c_name = str(c_info.get("name") or "Unknown Client")
+        c_code = str(c_info.get("client_code") or "")
+        o_name = officer_map.get(str(r.get("officer_id") or ""), "Officer")
+        b_name = branch_map.get(str(r.get("branch_id") or ""), "Branch")
+        p_name = prod_map.get(str(r.get("loan_id") or ""), "Loan")
+        r_type = str(r.get("recovery_type") or "PARTIAL_RECOVERY").upper()
+
+        if search_low:
+            hay = f"{c_name} {c_code} {o_name} {b_name} {p_name} {r.get('notes') or ''}".lower()
+            if search_low not in hay:
+                continue
+
+        enriched.append({
+            "id": r.get("id"),
+            "repayment_id": r.get("repayment_id"),
+            "loan_id": r.get("loan_id"),
+            "client_id": r.get("client_id"),
+            "Recovery Date": str(r.get("recovery_date") or "")[:10],
+            "Timestamp": str(r.get("recovery_timestamp") or "")[:19].replace("T", " "),
+            "Client Code": c_code,
+            "Client Name": c_name,
+            "Loan Product": p_name,
+            "Branch": b_name,
+            "Officer": o_name,
+            "Recovery Type": "Full Recovery" if r_type == "FULL_RECOVERY" else "Partial Recovery",
+            "recovery_type": r_type,
+            "Overdue Before": round(float(r.get("overdue_before") or 0.0), 2),
+            "Recovered Amount": round(float(r.get("recovered_amount") or 0.0), 2),
+            "Overdue After": round(float(r.get("overdue_after") or 0.0), 2),
+            "Total Repayment": round(float(r.get("total_repayment_amount") or 0.0), 2),
+            "Notes": r.get("notes") or "",
+        })
+
+    tot_recovered = round(sum(float(x.get("Recovered Amount") or 0.0) for x in enriched), 2)
+    full_cnt = sum(1 for x in enriched if x.get("recovery_type") == "FULL_RECOVERY")
+    partial_cnt = len(enriched) - full_cnt
+
+    b_single = b_id if (b_id and not isinstance(b_id, list)) else None
+    b_multi = b_id if isinstance(b_id, list) else None
+    ov_snap = OverdueMetricsService.compute_overdue_and_par_snapshot(
+        uow,
+        branch_id=b_single,
+        branch_ids=b_multi,
+        officer_id=off_id,
+        evaluation_date=d_to,
+        recovery_start_date=d_from,
+        recovery_end_date=d_to,
+    )
+    current_overdue = float(ov_snap.get("total_overdue_amount") or 0.0)
+    exp_denom = tot_recovered + current_overdue
+    rec_rate_pct = round((tot_recovered / exp_denom) * 100.0, 1) if exp_denom > 0 else (100.0 if tot_recovered == 0 and current_overdue == 0 and ov_snap.get("open_loans_count", 0) > 0 else 0.0)
+
+    return {
+        "records": enriched,
+        "total_count": len(enriched),
+        "summary": {
+            "total_recovered": tot_recovered,
+            "recovery_count": len(enriched),
+            "full_count": full_cnt,
+            "partial_count": partial_cnt,
+            "current_overdue": round(current_overdue, 2),
+            "recovery_rate_pct": rec_rate_pct,
+        },
+    }
+
+
 # -----------------------------------------------------------------------------
 # TAB 7: 15 Exception Reports
 # -----------------------------------------------------------------------------
@@ -1164,6 +1321,9 @@ def export_audit_csv(
     elif ledger == "collections":
         resp = get_collections_audit_ledger(date_from, date_to, branch_id, officer_id, compliance_status, None, uow, current_user)
         records = resp.records
+    elif ledger == "overdue_recoveries":
+        resp = get_overdue_recoveries_audit_ledger(date_from, date_to, branch_id, officer_id, "ALL", None, uow, current_user)
+        records = resp.get("records", [])
 
     clean_records = []
     for r in records:

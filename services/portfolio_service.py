@@ -210,7 +210,11 @@ class PortfolioService:
         # 1. Fetch Savings across All 3 Tiers (Individual, Group, Misc), Repayments & Payoffs Concurrently
         filtered_cids = [str(c.get("client_id") or c.get("id")) for c in clients_raw if (c.get("client_id") or c.get("id"))]
         all_portfolio_loan_ids = sorted({str(l.get("loan_id")) for l in loans_raw if l.get("loan_id")})
-        active_loan_ids = list(set([str(l.get("loan_id")) for l in loans_raw if l.get("loan_id") and str(l.get("status") or "").upper() in ["ACTIVE", "APPROVED"]]))
+        active_loan_ids = list(set([
+            str(l.get("loan_id")) for l in loans_raw
+            if l.get("loan_id") and not l.get("is_deleted")
+            and str(l.get("status") or "").upper() in ["ACTIVE", "APPROVED", "DISBURSED", "DEFAULTER"]
+        ]))
         
         start_date_str = start_date.isoformat()
         end_date_str = end_date.isoformat()
@@ -526,8 +530,10 @@ class PortfolioService:
         # Build client active loans map for dynamic lifecycle synchronization (BR-CLI-003, BR-CLI-005)
         clients_with_active_loans = set()
         for l in loans_raw:
+            if l.get("is_deleted"):
+                continue
             st_raw = str(l.get("status") or "").upper()
-            if st_raw in ["ACTIVE", "APPROVED"]:
+            if st_raw in ["ACTIVE", "APPROVED", "DISBURSED", "DEFAULTER"]:
                 lid_s = str(l.get("loan_id") or "")
                 cid_s = str(l.get("client_id") or "")
                 act_cred = float(l.get("active_credit") or 0.0)
@@ -610,7 +616,7 @@ class PortfolioService:
             occ = PortfolioService._count_meeting_occurrences(eff_start, eff_end, m_day, is_daily)
             exp_in_period = repay_fixed * occ
 
-            if st_raw in ["ACTIVE", "APPROVED"]:
+            if not l.get("is_deleted") and st_raw in ["ACTIVE", "APPROVED", "DISBURSED", "DEFAULTER"]:
                 tot_due_base = float(l.get("total_due") if l.get("total_due") is not None else act_cred)
                 tot_paid = lifetime_repayments_map.get(lid_s, 0.0)
                 out_bal = max(0.0, tot_due_base - tot_paid)
@@ -914,10 +920,12 @@ class PortfolioService:
         active_loans_by_client = {}
         completed_loans_today_by_client = {}
         for l in loans_raw:
+            if l.get("is_deleted"):
+                continue
             st = str(l.get("status") or "").upper()
             cid_str = str(l.get("client_id") or "")
             lid_str = str(l.get("loan_id") or "")
-            if st in ["ACTIVE", "APPROVED"]:
+            if st in ["ACTIVE", "APPROVED", "DISBURSED", "DEFAULTER"]:
                 active_loans_by_client.setdefault(cid_str, []).append(l)
             elif st in ["COMPLETED", "CLOSED"]:
                 # Check if repayment was received for THIS specific loan in the selected period
@@ -927,8 +935,13 @@ class PortfolioService:
 
         # Pre-fetch loan schedules in chunked batches with full pagination so large portfolios do not truncate
         overdue_cutoff = min(end_date, branch_biz_date)
-        overdue_cutoff_str = overdue_cutoff.isoformat()
-        all_loan_ids = [str(l.get("loan_id")) for l in loans_raw if l.get("loan_id")]
+        from services.schedule_service import ScheduleService
+        loan_cycle_map = {
+            str(l.get("loan_id")): ScheduleService.resolve_loan_cycle(l)
+            for l in loans_raw
+            if l.get("loan_id")
+        }
+        all_loan_ids = [str(l.get("loan_id")) for l in loans_raw if l.get("loan_id") and not l.get("is_deleted")]
         sched_paid_map = {}
         sched_has_map = set()
         sched_overdue_amt_map = {}
@@ -947,8 +960,8 @@ class PortfolioService:
                         p_amt = float(s_row.get("paid_amount") or 0.0)
                         sched_has_map.add(lid)
                         sched_paid_map[lid] = sched_paid_map.get(lid, 0.0) + p_amt
-                        due_dt_str = str(s_row.get("due_date") or "")[:10]
-                        if due_dt_str and due_dt_str < overdue_cutoff_str:
+                        d_due = ScheduleService._parse_date(s_row.get("due_date"))
+                        if d_due and ScheduleService.is_installment_overdue(d_due, overdue_cutoff, loan_cycle_map.get(lid, "Weekly")):
                             d_amt = float(s_row.get("total_due") or 0.0)
                             if d_amt > p_amt:
                                 sched_overdue_amt_map[lid] = sched_overdue_amt_map.get(lid, 0.0) + (d_amt - p_amt)
@@ -1031,7 +1044,7 @@ class PortfolioService:
                     prod_info = l.get("loan_products") or {}
                     prod_name = prod_info.get("name") or l.get("product_category") or ("Asset Loan" if is_asset_l else "Unknown")
 
-                    if str(l.get("status") or "").upper() in ["ACTIVE", "APPROVED"]:
+                    if str(l.get("status") or "").upper() in ["ACTIVE", "APPROVED", "DISBURSED", "DEFAULTER"]:
                         if prod_name not in product_summary:
                             product_summary[prod_name] = {"active_credit": 0.0, "loan_balance": 0.0, "count": 0}
                         product_summary[prod_name]["active_credit"] += act_cred
@@ -1585,6 +1598,26 @@ class PortfolioService:
         except Exception:
             loan_schedule_rows = []
 
+        credit_history = {}
+        overdue_recovery_history = []
+        try:
+            from services.client_risk_rating_service import ClientRiskRatingService
+            credit_history = ClientRiskRatingService.compute_permanent_credit_history(uow, str(actual_cid))
+        except Exception:
+            credit_history = {}
+        try:
+            overdue_recovery_history = [
+                r for r in fetch_all_paginated(
+                    uow.client.table("loan_overdue_recovery_records")
+                    .select("id, loan_id, repayment_id, recovery_date, recovery_timestamp, recovered_amount, overdue_before, overdue_after, total_repayment_amount, recovery_type, notes")
+                    .eq("client_id", str(actual_cid))
+                    .order("recovery_date", desc=True)
+                )
+                if isinstance(r, dict)
+            ]
+        except Exception:
+            overdue_recovery_history = []
+
         return {
             "customer_info": info,
             "loan_history": pd.DataFrame(loans) if loans else pd.DataFrame(),
@@ -1592,5 +1625,7 @@ class PortfolioService:
             "savings_history": pd.DataFrame(savings) if savings else pd.DataFrame(),
             "collection_history": pd.DataFrame(collections) if collections else pd.DataFrame(),
             "loan_schedule": pd.DataFrame(loan_schedule_rows) if loan_schedule_rows else pd.DataFrame(),
-            "audit_history": pd.DataFrame(audit_records) if audit_records else pd.DataFrame()
+            "audit_history": pd.DataFrame(audit_records) if audit_records else pd.DataFrame(),
+            "credit_history": credit_history,
+            "overdue_recovery_history": overdue_recovery_history,
         }

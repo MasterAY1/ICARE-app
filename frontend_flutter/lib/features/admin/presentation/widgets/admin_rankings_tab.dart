@@ -5,8 +5,10 @@ import '../../../../core/errors/app_error_formatter.dart';
 import '../../../../core/theme/icare_motion.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/utils/par_health_utils.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_skeleton_loader.dart';
+import '../../../../core/widgets/icare_status_badge.dart';
 import '../../data/datasources/admin_api_service.dart';
 import '../../data/models/admin_dashboard_models.dart';
 import '../admin_branch_detail_sheet.dart';
@@ -383,7 +385,7 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
     BranchPerformanceItemModel b,
   ) {
     final score = b.compositeScore.clamp(0.0, 100.0);
-    final isParHigh = b.parPct > 10.0;
+    final parBand = classifyParHealth(b.parPct);
 
     return IcareTactileScale(
       child: InkWell(
@@ -506,7 +508,7 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
                   tokens,
                   'Late %',
                   '${b.parPct.toStringAsFixed(1)}%',
-                  isParHigh ? tokens.dangerText : tokens.successText,
+                  parBand.textColor(tokens),
                 ),
                 _buildMetricInline(
                   tokens,
@@ -514,15 +516,26 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
                   '${b.compliancePct.toStringAsFixed(0)}%',
                   tokens.brandPrimary,
                 ),
+                if (b.overdueAmount > 0)
+                  _buildMetricInline(
+                    tokens,
+                    'Overdue',
+                    CurrencyFormatter.format(b.overdueAmount),
+                    tokens.warningText,
+                  ),
                 if (b.overdueRecovered > 0)
                   _buildMetricInline(
                     tokens,
                     'Recovered',
-                    CurrencyFormatter.format(b.overdueRecovered),
+                    '${CurrencyFormatter.format(b.overdueRecovered)} (${b.recoveryRatePct.toStringAsFixed(0)}%)',
                     tokens.infoText,
                   ),
               ],
             ),
+            if (b.preventionTier.isNotEmpty && b.preventionTier != 'INACTIVE') ...[
+              const SizedBox(height: 6),
+              _buildPreventionTierBadge(b.preventionTier, b.recoveryRatePct),
+            ],
             if (b.topOfficerName.isNotEmpty && b.topOfficerName != 'N/A') ...[
               const SizedBox(height: 6),
               Text(
@@ -635,7 +648,7 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
   Widget _buildOfficerRankCard(
       IcareSurfaceTokens tokens, OfficerPerformanceItemModel o) {
     final score = o.compositeScore.clamp(0.0, 100.0);
-    final isParHigh = o.parPct > 10.0;
+    final parBand = classifyParHealth(o.parPct);
 
     return Container(
       padding: const EdgeInsets.all(12),
@@ -733,7 +746,7 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
                 tokens,
                 'Late %',
                 '${o.parPct.toStringAsFixed(1)}%',
-                isParHigh ? tokens.dangerText : tokens.successText,
+                parBand.textColor(tokens),
               ),
               _buildMetricInline(
                 tokens,
@@ -741,32 +754,73 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
                 '${o.compliancePct.toStringAsFixed(0)}%',
                 tokens.brandPrimary,
               ),
+              if (o.overdueAmount > 0)
+                _buildMetricInline(
+                  tokens,
+                  'Overdue',
+                  CurrencyFormatter.format(o.overdueAmount),
+                  tokens.warningText,
+                ),
+              if (o.overdueRecovered > 0)
+                _buildMetricInline(
+                  tokens,
+                  'Recovered',
+                  '${CurrencyFormatter.format(o.overdueRecovered)} (${o.recoveryRatePct.toStringAsFixed(0)}%)',
+                  tokens.infoText,
+                ),
             ],
           ),
+          if (o.preventionTier.isNotEmpty && o.preventionTier != 'INACTIVE') ...[
+            const SizedBox(height: 6),
+            _buildPreventionTierBadge(o.preventionTier, o.recoveryRatePct),
+          ],
         ],
       ),
     );
   }
 
+  Widget _buildPreventionTierBadge(String tier, double recoveryRatePct) {
+    final upper = tier.toUpperCase();
+    if (upper == 'ZERO_OVERDUE_EXCELLENCE') {
+      return const IcareStatusBadge(
+        label: 'Zero Overdue Excellence (20/20)',
+        variant: IcareBadgeVariant.success,
+        showDot: false,
+      );
+    }
+    if (upper == 'RECOVERING') {
+      return IcareStatusBadge(
+        label: 'Recovering (${recoveryRatePct.toStringAsFixed(0)}% Rate)',
+        variant: IcareBadgeVariant.warning,
+        showDot: false,
+      );
+    }
+    return const IcareStatusBadge(
+      label: 'Unrecovered Overdue',
+      variant: IcareBadgeVariant.danger,
+      showDot: false,
+    );
+  }
+
   Widget _buildMetricInline(
       IcareSurfaceTokens tokens, String label, String value, Color valueColor) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          '$label: ',
-          style: TextStyle(fontSize: 11, color: tokens.textMuted),
-        ),
-        Text(
-          value,
-          style: TextStyle(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w700,
-            color: valueColor,
-            fontFeatures: const [FontFeature.tabularFigures()],
+    return Text.rich(
+      TextSpan(
+        text: '$label: ',
+        style: TextStyle(fontSize: 11, color: tokens.textMuted),
+        children: [
+          TextSpan(
+            text: value,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: valueColor,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
+      softWrap: true,
     );
   }
 }

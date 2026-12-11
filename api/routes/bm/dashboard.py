@@ -211,7 +211,14 @@ def get_bm_dashboard(
             active_loans=int(bs.get("active_loans", 0)),
             active_savings=float(bs.get("active_savings", 0.0)),
             collection_today=float(bs.get("collection_today", 0.0)),
-            par=str(bs.get("par", "0.0%"))
+            par=str(bs.get("par", "0.0%")),
+            par_pct=float(bs.get("par_pct", 0.0)),
+            par_band=bs.get("par_band"),
+            overdue_amount=float(bs.get("overdue_amount", 0.0)),
+            overdue_recovered=float(bs.get("overdue_recovered", 0.0)),
+            recovery_count=int(bs.get("recovery_count", 0)),
+            recovery_rate_pct=float(bs.get("recovery_rate_pct", 0.0)),
+            defaulters_count=int(bs.get("defaulters_count", 0)),
         )
 
         bcp = bm_data.get("branch_cash_position", {})
@@ -246,9 +253,11 @@ def get_bm_dashboard(
                     status=str(r.get("Status") or "Normal")
                 ))
 
-        # Query pending approvals
+        # Query pending approvals (enriched with permanent borrower credit history)
         p_loans = bm_data.get("approval_queue", [])
         pending_loan_items: List[PendingLoanApprovalItem] = []
+        bm_hist_cache: Dict[str, Optional[Dict[str, Any]]] = {}
+        from services.client_risk_rating_service import ClientRiskRatingService
         for pl in p_loans:
             c_dict = pl.get("clients") or {}
             c_name = c_dict.get("name") or pl.get("client_name", "Unknown Client")
@@ -258,15 +267,28 @@ def get_bm_dashboard(
             p_dict = pl.get("loan_products") or {}
             prod = p_dict.get("name") if isinstance(p_dict, dict) else (pl.get("loan_product") or "Standard")
             amt = float(pl.get("loan_amount") or 0.0)
+            cid_raw = str(pl.get("client_id") or "")
+            if cid_raw and cid_raw not in bm_hist_cache:
+                try:
+                    bm_hist_cache[cid_raw] = ClientRiskRatingService.compute_permanent_credit_history(uow, cid_raw)
+                except Exception:
+                    bm_hist_cache[cid_raw] = None
+            c_hist = bm_hist_cache.get(cid_raw)
 
             pending_loan_items.append(PendingLoanApprovalItem(
                 loan_id=str(pl.get("loan_id")),
+                client_id=cid_raw or None,
                 client_name=c_name,
                 client_code=c_code,
                 officer=officer,
                 loan_product=prod,
                 loan_amount=amt,
-                disbursement_date=str(pl.get("date"))[:10] if pl.get("date") else None
+                disbursement_date=str(pl.get("date"))[:10] if pl.get("date") else None,
+                qualification_action=c_hist.get("qualification_action") if c_hist else None,
+                risk_grade=c_hist.get("risk_grade") if c_hist else None,
+                historical_missed_count=int(c_hist.get("historical_missed_count") or 0) if c_hist else 0,
+                past_defaulter_flags=int(c_hist.get("past_defaulter_flags") or 0) if c_hist else 0,
+                credit_history=c_hist,
             ))
 
         def _strip_wr_tags(val: Optional[str]) -> Optional[str]:

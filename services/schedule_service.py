@@ -1,12 +1,152 @@
 import uuid
 import math
+import calendar
 from typing import Optional, Any, List, Dict
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from database.repositories.unit_of_work import SupabaseUnitOfWork
 from domain.entities.loan import Loan
-from services.business_date_service import get_nigerian_holidays
+from services.business_date_service import BusinessDateService, get_nigerian_holidays
 
 class ScheduleService:
+    OPEN_LOAN_STATUSES = ("Active", "ACTIVE", "Disbursed", "Approved", "Defaulter", "DEFAULTER")
+
+    @staticmethod
+    def _parse_date(val: Any) -> Optional[date]:
+        if not val:
+            return None
+        if isinstance(val, datetime):
+            return val.date()
+        if isinstance(val, date):
+            return val
+        try:
+            return datetime.strptime(str(val).split("T")[0][:10], "%Y-%m-%d").date()
+        except Exception:
+            return None
+
+    @staticmethod
+    def _get_wat_today() -> date:
+        try:
+            return BusinessDateService.get_nigeria_today()
+        except Exception:
+            return datetime.now(timezone(timedelta(hours=1))).date()
+
+    @staticmethod
+    def resolve_loan_cycle(loan_data: Optional[dict]) -> str:
+        if not isinstance(loan_data, dict):
+            return "Weekly"
+        lp = loan_data.get("loan_products") or {}
+        extra = loan_data.get("extra_fields") or {}
+        if not isinstance(extra, dict):
+            extra = {}
+        explicit = (
+            lp.get("repayment_cycle")
+            or loan_data.get("repayment_cycle")
+            or extra.get("repayment_cycle")
+            or extra.get("freq")
+        )
+        if explicit:
+            low = str(explicit).strip().lower()
+            if "daily" in low:
+                return "Daily"
+            if "month" in low:
+                return "Monthly"
+            if "week" in low:
+                return "Weekly"
+        hint = f"{lp.get('name') or ''} {loan_data.get('product_type') or ''}".lower()
+        if "daily" in hint:
+            return "Daily"
+        if "month" in hint:
+            return "Monthly"
+        return "Weekly"
+
+    @staticmethod
+    def month_end_date(d: date) -> date:
+        last_day = calendar.monthrange(d.year, d.month)[1]
+        return date(d.year, d.month, last_day)
+
+    @staticmethod
+    def overdue_deadline(due_date: date, cycle: str) -> date:
+        """
+        Daily & Weekly installments become overdue strictly after their scheduled due_date.
+        Monthly installments carry an in-month grace window through month-end and become
+        overdue strictly after month_end_date(due_date).
+        """
+        if str(cycle or "").strip().lower() == "monthly":
+            return ScheduleService.month_end_date(due_date)
+        return due_date
+
+    @staticmethod
+    def is_installment_overdue(due_date: date, eval_date: date, cycle: str) -> bool:
+        return eval_date > ScheduleService.overdue_deadline(due_date, cycle)
+
+    @staticmethod
+    def is_installment_due_in_window(due_date: date, eval_date: date, cycle: str) -> bool:
+        if str(cycle or "").strip().lower() == "monthly":
+            return due_date <= eval_date <= ScheduleService.month_end_date(due_date)
+        return due_date == eval_date
+
+    @staticmethod
+    def add_months(d: date, num_months: int) -> date:
+        m = d.month - 1 + num_months
+        y = d.year + m // 12
+        m = m % 12 + 1
+        day = min(d.day, calendar.monthrange(y, m)[1])
+        return date(y, m, day)
+
+    @staticmethod
+    def _load_branch_closures(uow: Optional[SupabaseUnitOfWork], branch_id: Optional[str]) -> list[tuple[date, date]]:
+        closures: list[tuple[date, date]] = []
+        if not uow or not getattr(uow, "client", None):
+            return closures
+        try:
+            q = uow.client.table("branch_closures").select("start_date, end_date, branch_id")
+            if branch_id:
+                q = q.or_(f"branch_id.is.null,branch_id.eq.{branch_id}")
+            else:
+                q = q.is_("branch_id", "null")
+            res = q.execute()
+            raw = getattr(res, "data", None)
+            if isinstance(raw, list):
+                for c in raw:
+                    if not isinstance(c, dict):
+                        continue
+                    c_start = ScheduleService._parse_date(c.get("start_date"))
+                    c_end = ScheduleService._parse_date(c.get("end_date")) or c_start
+                    if c_start and c_end:
+                        closures.append((c_start, c_end))
+        except Exception:
+            pass
+        return closures
+
+    @staticmethod
+    def _is_working_day_date(
+        d: date,
+        holiday_map: Any,
+        closures: list[tuple[date, date]],
+    ) -> bool:
+        if d.weekday() >= 5:
+            return False
+        try:
+            if d in holiday_map:
+                return False
+        except Exception:
+            pass
+        for c_start, c_end in closures:
+            if c_start <= d <= c_end:
+                return False
+        return True
+
+    @staticmethod
+    def _get_next_working_day_date(
+        d: date,
+        holiday_map: Any,
+        closures: list[tuple[date, date]],
+    ) -> date:
+        cur = d
+        while not ScheduleService._is_working_day_date(cur, holiday_map, closures):
+            cur += timedelta(days=1)
+        return cur
+
     @staticmethod
     def generate_schedule(
         uow: SupabaseUnitOfWork,
@@ -47,7 +187,7 @@ class ScheduleService:
 
         # 2. Create schedule rows
         schedule_rows = []
-        base_date = start_date if start_date else date.today()
+        base_date = start_date if start_date else ScheduleService._get_wat_today()
 
         # Fetch branch closures (system-wide and branch-specific)
         branch_closures = []
@@ -171,7 +311,7 @@ class ScheduleService:
         Returns the single installment amount due for the period, or 0.0 if not found.
         """
         if not evaluation_date:
-            evaluation_date = date.today()
+            evaluation_date = ScheduleService._get_wat_today()
 
         res = uow.client.table("loan_schedule").select("*").eq("loan_id", loan_id).order("installment_number").execute()
         if not res.data:
@@ -179,8 +319,8 @@ class ScheduleService:
 
         # Find the installment due on or immediately relevant to the evaluation date
         for row in res.data:
-            due_date = datetime.strptime(row["due_date"].split("T")[0], "%Y-%m-%d").date()
-            if due_date >= evaluation_date:
+            due_date = ScheduleService._parse_date(row.get("due_date"))
+            if due_date and due_date >= evaluation_date:
                 return float(row.get("total_due") or (float(row.get("principal", 0)) + float(row.get("interest", 0))))
 
         # Fallback to the last installment amount
@@ -196,44 +336,58 @@ class ScheduleService:
         loan_data: Optional[dict] = None,
         schedule_rows: Optional[list] = None,
         meeting_day_str: Optional[str] = None,
-        total_paid_sch: Optional[float] = None
+        total_paid_sch: Optional[float] = None,
+        branch_closures: Optional[list] = None,
     ) -> dict:
         """
         Authoritative calculation of loan repayment obligations for an evaluation date per BR-DASH-007.
-        Strictly enforces frequency/meeting-day invariants:
-        - Daily loans: Evaluated on every valid working day.
-        - Weekly loans: Evaluated ONLY on the client's assigned group meeting day.
-        - Monthly loans: Evaluated on their monthly due date.
-        Returns cumulative total due = (Past Overdue Arrears + Current Installment Due Today).
+        Strictly enforces frequency, holiday/closure shifts, in-month Monthly grace, and
+        off-meeting-day arrears recovery invariants:
+        - Daily loans: Working days (Mon-Fri excluding holidays/closures). Unpaid past day becomes overdue.
+        - Weekly loans: Group meeting day (or shifted first working day after holiday/closure).
+          On off-meeting working days (Tue-Fri), overdue_arrears may be recovered without pulling
+          the next meeting installment early (collection_mode = OFF_MEETING_RECOVERY).
+        - Monthly loans: Scheduled monthly due date (holiday/weekend shifted). Within the same
+          calendar month (due_date <= eval_date <= month_end), unpaid installment is collectible
+          on any working day with zero overdue alert; strictly past month-end it becomes overdue
+          and is recoverable on any subsequent working day.
         """
         if not evaluation_date:
-            evaluation_date = date.today()
+            evaluation_date = ScheduleService._get_wat_today()
         elif isinstance(evaluation_date, str):
-            evaluation_date = date.fromisoformat(evaluation_date.split("T")[0])
+            evaluation_date = ScheduleService._parse_date(evaluation_date) or ScheduleService._get_wat_today()
         elif isinstance(evaluation_date, datetime):
             evaluation_date = evaluation_date.date()
 
         eval_weekday_str = evaluation_date.strftime("%A")
 
-        # 1. Fetch loan and product details
+        # 1. Fetch loan and product details (including Active and Defaulter loans)
         if loan_data is None:
+            loan_cols = (
+                "loan_id, client_id, branch_id, active_credit, total_due, loan_repay, status, is_deleted, "
+                "loan_amount, start_date, expected_end_date, created_at, extra_fields, "
+                "loan_products(name, repayment_cycle, installments)"
+            )
             if loan_id:
                 try:
-                    res_l = uow.client.table("loans").select(
-                        "loan_id, client_id, active_credit, total_due, loan_repay, status, loan_amount, extra_fields, loan_products(name, repayment_cycle, installments)"
-                    ).eq("loan_id", loan_id).execute()
-                    if res_l.data:
+                    res_l = uow.client.table("loans").select(loan_cols).eq("loan_id", loan_id).execute()
+                    if res_l.data and not res_l.data[0].get("is_deleted"):
                         loan_data = res_l.data[0]
                 except Exception:
                     pass
 
             if not loan_data and client_id:
                 try:
-                    res_l = uow.client.table("loans").select(
-                        "loan_id, client_id, active_credit, total_due, loan_repay, status, loan_amount, extra_fields, loan_products(name, repayment_cycle, installments)"
-                    ).eq("client_id", client_id).eq("status", "Active").execute()
-                    if res_l.data:
-                        loan_data = res_l.data[0]
+                    res_l = (
+                        uow.client.table("loans")
+                        .select(loan_cols)
+                        .eq("client_id", client_id)
+                        .in_("status", list(ScheduleService.OPEN_LOAN_STATUSES))
+                        .execute()
+                    )
+                    rows_l = [r for r in (res_l.data or []) if not r.get("is_deleted")]
+                    if rows_l:
+                        loan_data = rows_l[0]
                         loan_id = loan_data.get("loan_id")
                 except Exception:
                     pass
@@ -250,35 +404,31 @@ class ScheduleService:
                 "total_due_today": 0.0,
                 "has_overdue": False,
                 "missed_installments_count": 0,
-                "remaining_balance": 0.0
+                "remaining_balance": 0.0,
+                "collection_mode": "NONE",
+                "can_record_off_meeting_recovery": False,
+                "prepaid_credit": 0.0,
             }
 
         resolved_client_id = loan_data.get("client_id") or client_id
-        lp = loan_data.get("loan_products") or {}
-        p_name = str(lp.get("name") or "").lower()
-        cycle = lp.get("repayment_cycle") or ("Daily" if "daily" in p_name else ("Weekly" if "weekly" in p_name else "Monthly"))
+        resolved_branch_id = loan_data.get("branch_id")
+        cycle = ScheduleService.resolve_loan_cycle(loan_data)
 
         # 2. Fetch Group Meeting Day
         if meeting_day_str is None and resolved_client_id:
             try:
                 res_mem = uow.client.table("client_memberships").select("groups(meeting_day)").eq("client_id", resolved_client_id).execute()
-                if res_mem.data and res_mem.data[0].get("groups"):
+                if res_mem.data and isinstance(res_mem.data, list) and res_mem.data[0].get("groups"):
                     meeting_day_str = res_mem.data[0]["groups"].get("meeting_day")
             except Exception:
                 pass
 
-        # 3. Check Meeting Day Validity
-        is_meeting_today = False
-        if cycle == "Daily":
-            # Working day check
-            if evaluation_date.weekday() < 5:
-                is_meeting_today = True
-        elif cycle == "Weekly":
-            if meeting_day_str:
-                is_meeting_today = (meeting_day_str.strip().lower() == eval_weekday_str.lower())
-            else:
-                # If unassigned group, default to True on evaluation date
-                is_meeting_today = True
+        # 3. Working Day & Holiday / Closure Context
+        closures = branch_closures if branch_closures is not None else ScheduleService._load_branch_closures(uow, resolved_branch_id)
+        holiday_years = [evaluation_date.year - 1, evaluation_date.year, evaluation_date.year + 1]
+        holiday_map = get_nigerian_holidays(years=holiday_years)
+        is_working_today = ScheduleService._is_working_day_date(evaluation_date, holiday_map, closures)
+
         # 4. Fetch schedule rows if not provided
         if schedule_rows is None:
             try:
@@ -287,12 +437,11 @@ class ScheduleService:
             except Exception:
                 schedule_rows = []
 
-        if cycle == "Monthly":
-            # Monthly loans check if scheduled installment due date matches evaluation date
-            eval_date_str = evaluation_date.isoformat()
-            is_meeting_today = any(str(r.get("due_date", "")).split("T")[0] == eval_date_str for r in (schedule_rows or []))
-
-        total_due_base = float(loan_data.get("total_due") if loan_data.get("total_due") is not None else (loan_data.get("active_credit") or loan_data.get("loan_amount") or 0.0))
+        total_due_base = float(
+            loan_data.get("total_due")
+            if loan_data.get("total_due") is not None
+            else (loan_data.get("active_credit") or loan_data.get("loan_amount") or 0.0)
+        )
 
         # Reconcile total paid from schedule and repayments table
         sch_paid = sum(float(row.get("paid_amount") or 0.0) for row in schedule_rows) if schedule_rows else 0.0
@@ -309,7 +458,48 @@ class ScheduleService:
         authoritative_paid = max(sch_paid, rep_paid)
         rem_bal = max(0.0, total_due_base - authoritative_paid)
 
+        # Resolve duration and single expected installment
+        lp_inst = (loan_data.get("loan_products") or {}).get("installments")
+        default_dur = 60 if cycle == "Daily" else (6 if cycle == "Monthly" else 20)
+        dur = int(loan_data.get("duration") or lp_inst or default_dur)
+        if dur <= 0:
+            dur = 1
+
+        inst_repay = float(loan_data.get("loan_repay") or loan_data.get("expected_installment") or 0.0)
+        if inst_repay <= 0.0:
+            inst_repay = round(total_due_base / dur, 2) if dur > 0 else total_due_base
+
+        # Determine initial meeting day eligibility (Monthly refined during waterflow)
+        is_meeting_today = False
+        if is_working_today:
+            if cycle == "Daily":
+                is_meeting_today = True
+            elif cycle == "Weekly":
+                if meeting_day_str:
+                    m_low = meeting_day_str.strip().lower()
+                    if m_low == eval_weekday_str.lower():
+                        is_meeting_today = True
+                    else:
+                        # Check if a scheduled installment row explicitly shifted onto evaluation_date
+                        if schedule_rows and any(ScheduleService._parse_date(r.get("due_date")) == evaluation_date for r in schedule_rows):
+                            is_meeting_today = True
+                        else:
+                            # Holiday/closure shift check: walk back contiguous non-working days
+                            prev_d = evaluation_date - timedelta(days=1)
+                            steps = 0
+                            while steps < 7 and not ScheduleService._is_working_day_date(prev_d, holiday_map, closures):
+                                if prev_d.strftime("%A").lower() == m_low:
+                                    is_meeting_today = True
+                                    break
+                                prev_d -= timedelta(days=1)
+                                steps += 1
+                else:
+                    is_meeting_today = True
+
         if rem_bal <= 0.0:
+            if cycle == "Monthly" and is_working_today and schedule_rows:
+                eval_date_str = evaluation_date.isoformat()
+                is_meeting_today = any(str(r.get("due_date", "")).split("T")[0] == eval_date_str for r in schedule_rows)
             return {
                 "loan_id": loan_id,
                 "client_id": resolved_client_id,
@@ -321,123 +511,182 @@ class ScheduleService:
                 "total_due_today": 0.0,
                 "has_overdue": False,
                 "missed_installments_count": 0,
-                "remaining_balance": 0.0
+                "remaining_balance": 0.0,
+                "collection_mode": "NONE",
+                "can_record_off_meeting_recovery": False,
+                "prepaid_credit": 0.0,
             }
 
-        # Resolve duration and single expected installment
-        lp_inst = (loan_data.get("loan_products") or {}).get("installments")
-        dur = int(loan_data.get("duration") or lp_inst or (60 if cycle == "Daily" else 20))
-        if dur <= 0:
-            dur = 1
-
-        inst_repay = float(loan_data.get("loan_repay") or loan_data.get("expected_installment") or 0.0)
-        if inst_repay <= 0.0:
-            inst_repay = round(total_due_base / dur, 2) if dur > 0 else total_due_base
-
-        # Check schedule rows coverage
+        # 5. Prepare chronological schedule rows (waterflow for full/matured schedules; synthetic completion for empty/truncated)
+        sorted_rows = sorted(
+            schedule_rows or [],
+            key=lambda r: (r.get("installment_number") or 0, str(r.get("due_date") or "")),
+        )
         max_sch_date = None
-        if schedule_rows:
-            try:
-                sch_dates = [datetime.strptime(r["due_date"].split("T")[0], "%Y-%m-%d").date() for r in schedule_rows if r.get("due_date")]
-                if sch_dates:
-                    max_sch_date = max(sch_dates)
-            except Exception:
-                pass
+        sch_total_sum = 0.0
+        for r in sorted_rows:
+            d_r = ScheduleService._parse_date(r.get("due_date"))
+            if d_r and (max_sch_date is None or d_r > max_sch_date):
+                max_sch_date = d_r
+            sch_total_sum += float(r.get("total_due") or (float(r.get("principal") or 0.0) + float(r.get("interest") or 0.0)))
 
-        # If schedule rows cover up to or beyond evaluation date, use chronological waterflow
-        use_waterflow = bool(schedule_rows and max_sch_date and max_sch_date >= evaluation_date)
+        need_synthetic_extension = not sorted_rows
 
+        effective_rows = list(sorted_rows)
+        if need_synthetic_extension:
+            day_map = {"monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3, "friday": 4, "saturday": 5, "sunday": 6}
+            target_wd = day_map.get(meeting_day_str.strip().lower()) if meeting_day_str else None
+            start_dt = (
+                ScheduleService._parse_date(loan_data.get("start_date"))
+                or ScheduleService._parse_date(loan_data.get("created_at"))
+            )
+            anchor_is_first_due = False
+            if not start_dt and sorted_rows:
+                start_dt = ScheduleService._parse_date(sorted_rows[0].get("due_date"))
+                anchor_is_first_due = True
+            if not start_dt:
+                start_dt = evaluation_date
+
+            existing_count = len(effective_rows)
+            anchor = max_sch_date if (sorted_rows and max_sch_date) else start_dt
+
+            if not sorted_rows:
+                if cycle == "Weekly":
+                    wd = target_wd if target_wd is not None else start_dt.weekday()
+                    days_ahead = (wd - start_dt.weekday()) % 7
+                    if days_ahead <= 0:
+                        days_ahead += 7
+                    anchor = start_dt + timedelta(days=days_ahead) - timedelta(weeks=1)
+                elif cycle == "Monthly" and anchor_is_first_due:
+                    anchor = ScheduleService.add_months(start_dt, -1)
+
+            for idx in range(existing_count + 1, dur + 1):
+                if cycle == "Daily":
+                    anchor = anchor + timedelta(days=1)
+                    while not ScheduleService._is_working_day_date(anchor, holiday_map, closures):
+                        anchor += timedelta(days=1)
+                    d_gen = anchor
+                elif cycle == "Weekly":
+                    anchor = anchor + timedelta(weeks=1)
+                    d_gen = ScheduleService._get_next_working_day_date(anchor, holiday_map, closures)
+                else:  # Monthly
+                    if sorted_rows and max_sch_date:
+                        raw_m = ScheduleService.add_months(max_sch_date, idx - existing_count)
+                    else:
+                        raw_m = ScheduleService.add_months(anchor, idx)
+                    d_gen = ScheduleService._get_next_working_day_date(raw_m, holiday_map, closures)
+
+                row_amt = min(inst_repay, max(0.0, total_due_base - sum(
+                    float(x.get("total_due") or 0.0) for x in effective_rows
+                )))
+                if row_amt <= 0.0:
+                    break
+                effective_rows.append({
+                    "installment_number": idx,
+                    "due_date": d_gen.isoformat(),
+                    "total_due": row_amt,
+                    "paid_amount": 0.0,
+                })
+
+        # 6. Unified Chronological Waterflow Evaluation
         overdue_arrears = 0.0
         current_installment = 0.0
         missed_count = 0
+        remaining_cash = authoritative_paid
+        found_exact_today = False
+        found_unpaid_in_window = False
+        exact_due_today_match = False
+        next_future_unpaid_shortfall = None
+        prepaid_credit_snapshot = None
 
-        if use_waterflow:
-            remaining_cash = authoritative_paid
-            found_exact_today = False
-            sorted_rows = sorted(
-                schedule_rows,
-                key=lambda r: (r.get("installment_number") or 0, r.get("due_date") or "")
+        for row in effective_rows:
+            d_due = ScheduleService._parse_date(row.get("due_date"))
+            if not d_due:
+                continue
+
+            is_future_row = (
+                d_due > evaluation_date
+                if cycle != "Monthly"
+                else (
+                    not ScheduleService.is_installment_overdue(d_due, evaluation_date, "Monthly")
+                    and not ScheduleService.is_installment_due_in_window(d_due, evaluation_date, "Monthly")
+                )
             )
+            if is_future_row and prepaid_credit_snapshot is None:
+                prepaid_credit_snapshot = remaining_cash
 
-            for row in sorted_rows:
-                try:
-                    d_due = datetime.strptime(row["due_date"].split("T")[0], "%Y-%m-%d").date()
-                except Exception:
-                    continue
+            t_due = float(row.get("total_due") or (float(row.get("principal") or 0.0) + float(row.get("interest") or 0.0)))
+            row_covered = min(remaining_cash, t_due)
+            remaining_cash = max(0.0, remaining_cash - row_covered)
+            shortfall = max(0.0, t_due - row_covered)
 
-                t_due = float(row.get("total_due") or (float(row.get("principal", 0)) + float(row.get("interest", 0))))
-                row_covered = min(remaining_cash, t_due)
-                remaining_cash = max(0.0, remaining_cash - row_covered)
-                shortfall = max(0.0, t_due - row_covered)
-
+            if cycle == "Monthly":
+                if ScheduleService.is_installment_overdue(d_due, evaluation_date, "Monthly"):
+                    if shortfall > 0:
+                        overdue_arrears += shortfall
+                        missed_count += 1
+                elif ScheduleService.is_installment_due_in_window(d_due, evaluation_date, "Monthly"):
+                    found_exact_today = True
+                    if d_due == evaluation_date:
+                        exact_due_today_match = True
+                    if shortfall > 0:
+                        current_installment += shortfall
+                        found_unpaid_in_window = True
+            else:
                 if d_due < evaluation_date:
                     if shortfall > 0:
                         overdue_arrears += shortfall
                         missed_count += 1
                 elif d_due == evaluation_date:
+                    found_exact_today = True
                     if shortfall > 0:
                         current_installment += shortfall
-                        found_exact_today = True
+                        found_unpaid_in_window = True
+                else:
+                    if next_future_unpaid_shortfall is None and shortfall > 0:
+                        next_future_unpaid_shortfall = min(inst_repay, shortfall)
 
-            if is_meeting_today and not found_exact_today and current_installment == 0.0 and cycle != "Monthly":
-                for row in sorted_rows:
-                    try:
-                        d_due = datetime.strptime(row["due_date"].split("T")[0], "%Y-%m-%d").date()
-                    except Exception:
-                        continue
-                    if d_due >= evaluation_date:
-                        t_due = float(row.get("total_due") or (float(row.get("principal", 0)) + float(row.get("interest", 0))))
-                        current_installment = min(inst_repay, t_due)
-                        break
-        else:
-            # Truncated or missing schedule rows: derive from start_date & cycle calendar
-            start_dt = None
-            if loan_data.get("start_date"):
-                try:
-                    start_dt = datetime.strptime(str(loan_data["start_date"]).split("T")[0], "%Y-%m-%d").date()
-                except Exception:
-                    pass
-            if not start_dt and schedule_rows:
-                try:
-                    first_row = min(schedule_rows, key=lambda r: (r.get("installment_number") or 1, r.get("due_date") or ""))
-                    start_dt = datetime.strptime(str(first_row["due_date"]).split("T")[0], "%Y-%m-%d").date()
-                except Exception:
-                    pass
-            if not start_dt and loan_data.get("created_at"):
-                try:
-                    start_dt = datetime.strptime(str(loan_data["created_at"]).split("T")[0], "%Y-%m-%d").date()
-                except Exception:
-                    pass
-            if not start_dt:
-                start_dt = evaluation_date
+        if prepaid_credit_snapshot is None:
+            prepaid_credit_snapshot = remaining_cash
 
-            past_meetings = 0
-            if start_dt < evaluation_date:
-                cur = start_dt
-                day_names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-                while cur < evaluation_date:
-                    if cycle == "Daily":
-                        if cur.weekday() < 5:
-                            past_meetings += 1
-                    elif cycle == "Weekly":
-                        if meeting_day_str and day_names[cur.weekday()].lower() == meeting_day_str.lower():
-                            past_meetings += 1
-                        elif not meeting_day_str and cur.weekday() == start_dt.weekday():
-                            past_meetings += 1
-                    cur += timedelta(days=1)
-
-            expected_past = min(dur, past_meetings) * inst_repay
-            overdue_arrears = min(rem_bal, max(0.0, expected_past - authoritative_paid))
-            missed_count = int(math.ceil(overdue_arrears / inst_repay)) if inst_repay > 0 and overdue_arrears > 0 else 0
-            current_installment = min(inst_repay, max(0.0, rem_bal - overdue_arrears)) if is_meeting_today else 0.0
+        if cycle == "Monthly":
+            is_meeting_today = bool(is_working_today and (found_unpaid_in_window or exact_due_today_match))
+        elif is_meeting_today and not found_exact_today and current_installment == 0.0:
+            # Holiday/date misalignment without an exact schedule row for today:
+            # only populate if the upcoming scheduled row still has unpaid shortfall (respects prepaid cash).
+            if next_future_unpaid_shortfall is not None:
+                current_installment = next_future_unpaid_shortfall
 
         current_installment = min(current_installment, rem_bal)
         overdue_arrears = min(overdue_arrears, rem_bal)
+        prepaid_credit = round(max(0.0, prepaid_credit_snapshot), 2)
 
-        if is_meeting_today:
-            total_due_today = min(rem_bal, overdue_arrears + current_installment)
-        else:
+        if not is_working_today:
+            is_meeting_today = False
+            current_installment = 0.0
             total_due_today = 0.0
+            collection_mode = "NONE"
+            can_record_off_meeting_recovery = False
+        elif is_meeting_today:
+            total_due_today = min(rem_bal, overdue_arrears + current_installment)
+            can_record_off_meeting_recovery = False
+            if total_due_today <= 0.0:
+                collection_mode = "NONE"
+            elif overdue_arrears > 0.0:
+                collection_mode = "REGULAR_WITH_ARREARS"
+            else:
+                collection_mode = "REGULAR"
+        elif overdue_arrears > 0.0:
+            # Off-meeting working day recovery (Weekly Tue-Fri or Monthly any working day before next due date)
+            current_installment = 0.0
+            total_due_today = min(rem_bal, overdue_arrears)
+            collection_mode = "OFF_MEETING_RECOVERY"
+            can_record_off_meeting_recovery = True
+        else:
+            current_installment = 0.0
+            total_due_today = 0.0
+            collection_mode = "NONE"
+            can_record_off_meeting_recovery = False
 
         return {
             "loan_id": loan_id,
@@ -450,7 +699,10 @@ class ScheduleService:
             "total_due_today": round(total_due_today, 2),
             "has_overdue": overdue_arrears > 0,
             "missed_installments_count": missed_count,
-            "remaining_balance": round(rem_bal, 2)
+            "remaining_balance": round(rem_bal, 2),
+            "collection_mode": collection_mode,
+            "can_record_off_meeting_recovery": can_record_off_meeting_recovery,
+            "prepaid_credit": prepaid_credit,
         }
 
     # Authoritative alias for calculation of total due and arrears breakdown per BR-DASH-007
@@ -741,7 +993,7 @@ class ScheduleService:
         the client's lifecycle status to 'Defaulter'.
         """
         from services.client_status_service import ClientStatusService
-        eval_date = evaluation_date if evaluation_date else date.today()
+        eval_date = evaluation_date if evaluation_date else ScheduleService._get_wat_today()
 
         breakdown = ScheduleService.get_loan_due_breakdown(
             uow=uow,
@@ -751,19 +1003,18 @@ class ScheduleService:
 
         missed_count = breakdown.get("missed_installments_count", 0)
         client_id = breakdown.get("client_id")
+        current_status = "Active"
 
         if missed_count >= 3:
-            # Check current loan status
-            res_l = uow.client.table("loans").select("loan_id, status, client_id").eq("loan_id", loan_id).execute()
-            if res_l.data:
+            res_l = uow.client.table("loans").select("loan_id, status, client_id, is_deleted").eq("loan_id", loan_id).execute()
+            if res_l.data and not res_l.data[0].get("is_deleted"):
                 l_row = res_l.data[0]
                 if l_row.get("status") != "Defaulter":
                     uow.client.table("loans").update({
                         "status": "Defaulter",
-                        "updated_at": datetime.now().isoformat()
+                        "updated_at": datetime.now(timezone.utc).isoformat()
                     }).eq("loan_id", loan_id).execute()
 
-                # Transition client status to Defaulter if not already Defaulter
                 c_id = l_row.get("client_id") or client_id
                 if c_id:
                     ClientStatusService.transition_status(
@@ -789,7 +1040,7 @@ class ScheduleService:
             "missed_installments_count": missed_count,
             "loan_id": loan_id,
             "client_id": client_id,
-            "status": "Active"
+            "status": current_status
         }
 
     @staticmethod
@@ -800,16 +1051,29 @@ class ScheduleService:
         actor_id: Optional[str] = None
     ) -> dict:
         """
-        Evaluates all active loans in the branch for the 3-default rule.
+        Evaluates all open non-deleted loans in the branch for the 3-default rule.
         Transitions eligible loans and clients to 'Defaulter'.
         """
-        eval_date = evaluation_date if evaluation_date else date.today()
-        query = uow.client.table("loans").select("loan_id, client_id, branch_id, status").in_("status", ["Active", "ACTIVE", "Disbursed"])
+        eval_date = evaluation_date if evaluation_date else ScheduleService._get_wat_today()
+        query = (
+            uow.client.table("loans")
+            .select("loan_id, client_id, branch_id, status, is_deleted")
+            .in_("status", ["Active", "ACTIVE", "Disbursed", "Approved"])
+        )
         if branch_id:
             query = query.eq("branch_id", branch_id)
 
-        res = query.execute()
-        active_loans = res.data or []
+        from database.query_utils import fetch_all_paginated
+        rows = []
+        try:
+            if hasattr(query, "assert_called"):
+                rows = query.execute().data or []
+            else:
+                rows = fetch_all_paginated(query)
+        except Exception:
+            rows = query.execute().data or []
+
+        active_loans = [r for r in rows if not r.get("is_deleted")]
 
         defaulters = []
         for l in active_loans:

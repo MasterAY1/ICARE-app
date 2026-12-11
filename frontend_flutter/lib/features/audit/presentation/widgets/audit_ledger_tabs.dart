@@ -1380,3 +1380,216 @@ class _AuditCollectionsTabState extends ConsumerState<AuditCollectionsTab> {
     );
   }
 }
+
+class AuditOverdueRecoveriesTab extends ConsumerStatefulWidget {
+  final AuditLedgerTabContext ctx;
+  const AuditOverdueRecoveriesTab({super.key, required this.ctx});
+
+  @override
+  ConsumerState<AuditOverdueRecoveriesTab> createState() =>
+      _AuditOverdueRecoveriesTabState();
+}
+
+class _AuditOverdueRecoveriesTabState
+    extends ConsumerState<AuditOverdueRecoveriesTab> {
+  DateTime _from = DateTime.now().subtract(const Duration(days: 30));
+  DateTime _to = DateTime.now();
+  String _recoveryType = 'ALL';
+  String _branch = '';
+  String _officer = 'All Officers';
+  final _searchCtrl = TextEditingController();
+  bool _forceCards = false;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = IcareSurfaceTokens.of(context);
+    if (widget.ctx.branchOptions.isNotEmpty &&
+        !widget.ctx.branchOptions.contains(_branch)) {
+      _branch = widget.ctx.branchOptions.first;
+    }
+
+    final query = AuditLedgerFilterQuery(
+      dateFrom: formatAuditDate(_from),
+      dateTo: formatAuditDate(_to),
+      filterType: _recoveryType,
+      branchId: widget.ctx.resolveBranchId(_branch) ??
+          (widget.ctx.canSwitchBranch ? null : widget.ctx.defaultBranchId),
+      officerId: widget.ctx.resolveOfficerId(_officer),
+      search: _searchCtrl.text.trim(),
+    );
+    final asyncData = ref.watch(overdueRecoveriesAuditProvider(query));
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const IcareSectionHeader(
+          title: 'Overdue Recoveries Audit Ledger',
+          subtitle:
+              'Permanent audit log of overdue arrears cleared via regular, off-meeting, and catch-up repayments.',
+        ),
+        const SizedBox(height: 12),
+        buildAuditFilterCard(
+          context,
+          onDateQuickSelect: (f, t) => setState(() {
+            _from = f;
+            _to = t;
+          }),
+          showCardView: _forceCards,
+          onToggleView: (v) => setState(() => _forceCards = v),
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              SizedBox(
+                width: 150,
+                child: buildAuditDatePicker(
+                  context,
+                  label: 'Date From',
+                  value: _from,
+                  onChanged: (d) => setState(() => _from = d),
+                ),
+              ),
+              SizedBox(
+                width: 150,
+                child: buildAuditDatePicker(
+                  context,
+                  label: 'Date To',
+                  value: _to,
+                  onChanged: (d) => setState(() => _to = d),
+                ),
+              ),
+              SizedBox(
+                width: 185,
+                child: buildAuditDropdown(
+                  context,
+                  label: 'Recovery Type',
+                  value: _recoveryType,
+                  items: const ['ALL', 'FULL_RECOVERY', 'PARTIAL_RECOVERY'],
+                  onChanged: (v) => setState(() => _recoveryType = v),
+                ),
+              ),
+              if (widget.ctx.branchOptions.isNotEmpty)
+                SizedBox(
+                  width: 185,
+                  child: buildAuditDropdown(
+                    context,
+                    label: 'Branch',
+                    value: _branch,
+                    items: widget.ctx.branchOptions,
+                    enabled: widget.ctx.canSwitchBranch,
+                    onChanged: (v) => setState(() => _branch = v),
+                  ),
+                ),
+              SizedBox(
+                width: 185,
+                child: buildAuditDropdown(
+                  context,
+                  label: 'Officer',
+                  value: _officer,
+                  items: widget.ctx.officerOptions,
+                  enabled: !widget.ctx.isOfficer,
+                  onChanged: (v) => setState(() => _officer = v),
+                ),
+              ),
+              SizedBox(
+                width: 220,
+                child: buildAuditSearchField(
+                  context,
+                  hint: 'Client, code, officer...',
+                  controller: _searchCtrl,
+                  onChangedOrSubmitted: () => setState(() {}),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        asyncData.when(
+          loading: () =>
+              const IcareTableSkeleton(rowCount: 7, hasFilterBar: false),
+          error: (err, _) => buildAuditErrorCard(
+            context,
+            err,
+            onRetry: () => ref.invalidate(overdueRecoveriesAuditProvider(query)),
+          ),
+          data: (data) {
+            final s = data.summary;
+            const cols = [
+              'Recovery Date',
+              'Client Code',
+              'Client Name',
+              'Loan Product',
+              'Branch',
+              'Officer',
+              'Recovery Type',
+              'Overdue Before',
+              'Recovered Amount',
+              'Overdue After',
+              'Total Repayment',
+              'Notes',
+            ];
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                buildAuditKpiGrid([
+                  AuditKpiItem(
+                    'Total Recovered',
+                    formatAuditNaira(s.totalRecovered),
+                    highlightEmerald: true,
+                  ),
+                  AuditKpiItem(
+                    'Recovery Events',
+                    '${s.recoveryCount}',
+                    delta: '${s.fullCount} Full • ${s.partialCount} Partial',
+                  ),
+                  AuditKpiItem(
+                    'Current Overdue',
+                    formatAuditNaira(s.currentOverdue),
+                    topBorderColor: s.currentOverdue > 0
+                        ? tokens.warningDot
+                        : tokens.successDot,
+                    isInverseDelta: s.currentOverdue > 0,
+                  ),
+                  AuditKpiItem(
+                    'Recovery Rate',
+                    '${s.recoveryRatePct.toStringAsFixed(1)}%',
+                    topBorderColor: tokens.brandPrimary,
+                  ),
+                ]),
+                const SizedBox(height: 14),
+                buildAuditDataDisplay(
+                  context,
+                  records: data.records,
+                  columns: cols,
+                  forceCardView: _forceCards,
+                  emptyMessage:
+                      'No overdue recovery events match the selected filters.',
+                ),
+                if (data.records.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: OutlinedButton.icon(
+                      onPressed: () => exportAuditCsv(
+                        data.records,
+                        'overdue_recoveries',
+                      ),
+                      icon: const Icon(Icons.download_outlined, size: 16),
+                      label: const Text('Export Overdue Recoveries CSV'),
+                    ),
+                  ),
+                ],
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+}

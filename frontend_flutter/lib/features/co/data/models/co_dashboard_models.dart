@@ -8,6 +8,7 @@ class CoDashboardData {
   final Map<String, dynamic> cashPosition;
   final List<Map<String, dynamic>> attentionList;
   final Map<String, dynamic> overduePortfolio;
+  final Map<String, dynamic> overdueRecovery;
 
   CoDashboardData({
     required this.welcome,
@@ -19,6 +20,7 @@ class CoDashboardData {
     required this.cashPosition,
     required this.attentionList,
     this.overduePortfolio = const {},
+    this.overdueRecovery = const {},
   });
 
   factory CoDashboardData.fromJson(Map<String, dynamic> json) {
@@ -40,6 +42,9 @@ class CoDashboardData {
       overduePortfolio: json['overdue_portfolio'] is Map
           ? Map<String, dynamic>.from(json['overdue_portfolio'])
           : {},
+      overdueRecovery: json['overdue_recovery'] is Map
+          ? Map<String, dynamic>.from(json['overdue_recovery'])
+          : {},
     );
   }
 
@@ -54,6 +59,7 @@ class CoDashboardData {
       'cash_position': cashPosition,
       'attention_list': attentionList,
       'overdue_portfolio': overduePortfolio,
+      'overdue_recovery': overdueRecovery,
     };
   }
 }

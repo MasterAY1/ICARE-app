@@ -24,11 +24,41 @@ class InstitutionPerformanceService:
     Uses a 6-Pillar Balanced Composite Scorecard (0–100 Points):
     - Pillar 1: Capital Deployment / Disbursement (20%)
     - Pillar 2: Delinquency & PAR Containment (25%)
-    - Pillar 3: Overdue Debt Recovery & Rehabilitation (20%)
+    - Pillar 3: Zero-Overdue Prevention & Debt Recovery (20%)
     - Pillar 4: Active Borrower Outreach & Retention (15%)
     - Pillar 5: Repayment Compliance Rate (10%)
     - Pillar 6: Vault & Operational Discipline (10%)
     """
+
+    @staticmethod
+    def _score_zero_overdue_first(
+        has_portfolio: bool,
+        overdue_amount: float,
+        overdue_recovered: float,
+        defaulters_count: int,
+        recoveries_count: int,
+        full_recoveries_count: int,
+    ) -> tuple[float, str, float]:
+        """
+        Fair Zero-Overdue-First Pillar 3 scoring (max 20.0 pts):
+          - Clean 0% overdue active book all period: full 20.0/20 (ZERO_OVERDUE_EXCELLENCE)
+          - Active book with prior/current overdue & full/partial recoveries: capped at 17.0/20
+            via min(17.0, (rec_rate * 12.0) + (full_ratio * 5.0)) so prevention strictly beats
+            late remediation.
+          - Unrecovered overdue book: 0.0 (UNRECOVERED)
+          - Inactive portfolio (zero active credit & zero disbursements): 0.0 (INACTIVE)
+        """
+        if not has_portfolio:
+            return 0.0, "INACTIVE", 0.0
+        had_any_overdue = (overdue_amount > 0.0) or (overdue_recovered > 0.0) or (defaulters_count > 0)
+        if not had_any_overdue:
+            return 20.0, "ZERO_OVERDUE_EXCELLENCE", 100.0
+        total_overdue_exposure = overdue_amount + overdue_recovered
+        rec_rate = (overdue_recovered / total_overdue_exposure) if total_overdue_exposure > 0 else 0.0
+        full_ratio = (full_recoveries_count / recoveries_count) if recoveries_count > 0 else 0.0
+        score_recovery = round(min(17.0, (rec_rate * 12.0) + (full_ratio * 5.0)), 2)
+        prevention_tier = "RECOVERING" if overdue_recovered > 0 else "UNRECOVERED"
+        return score_recovery, prevention_tier, round(rec_rate * 100.0, 1)
 
     @classmethod
     def _compute_schedule_overdue_by_loan(
@@ -208,35 +238,42 @@ class InstitutionPerformanceService:
             except Exception:
                 pass
 
-        # Bulk query dataset in single requests to avoid N-query latency across 26 branches
+        # Bulk query dataset in paginated single requests to avoid truncation & N-query latency
         all_loans = []
         try:
-            res_l = uow.client.table("loans") \
-                .select("loan_id, branch_id, client_id, officer_id, loan_amount, active_credit, total_due, extra_fields, disbursement_date, start_date, status, expected_end_date") \
-                .execute()
-            all_loans = res_l.data or []
+            q_l = uow.client.table("loans").select(
+                "loan_id, branch_id, client_id, officer_id, loan_amount, active_credit, total_due, "
+                "loan_repay, extra_fields, disbursement_date, start_date, created_at, status, "
+                "expected_end_date, is_deleted, loan_products(name, repayment_cycle, installments)"
+            )
+            all_loans = [
+                l for l in fetch_all_paginated(q_l)
+                if isinstance(l, dict) and l.get("loan_id") and not l.get("is_deleted")
+            ]
         except Exception:
             all_loans = []
 
         all_recoveries = []
         try:
-            res_rec = uow.client.table("loan_overdue_recovery_records") \
-                .select("branch_id, officer_id, recovered_amount, recovery_type, recovery_date") \
-                .gte("recovery_date", s_date) \
-                .lte("recovery_date", e_date) \
-                .execute()
-            all_recoveries = res_rec.data or []
+            q_rec = (
+                uow.client.table("loan_overdue_recovery_records")
+                .select("branch_id, officer_id, recovered_amount, recovery_type, recovery_date")
+                .gte("recovery_date", s_date)
+                .lte("recovery_date", e_date)
+            )
+            all_recoveries = [r for r in fetch_all_paginated(q_rec) if isinstance(r, dict)]
         except Exception:
             all_recoveries = []
 
         all_repayments = []
         try:
-            res_rep = uow.client.table("repayments") \
-                .select("branch_id, officer_id, amount_paid, transaction_type, note, date") \
-                .gte("date", s_date) \
-                .lte("date", e_date) \
-                .execute()
-            all_repayments = res_rep.data or []
+            q_rep = (
+                uow.client.table("repayments")
+                .select("branch_id, officer_id, amount_paid, transaction_type, note, date")
+                .gte("date", s_date)
+                .lte("date", e_date)
+            )
+            all_repayments = [r for r in fetch_all_paginated(q_rep) if isinstance(r, dict)]
         except Exception:
             all_repayments = []
 
@@ -328,16 +365,21 @@ class InstitutionPerformanceService:
         except Exception:
             pass
 
-        today_str = date.today().isoformat()
-        ov_cutoff_str = min(e_date, today_str)
-        active_or_def_lids = [
-            str(l.get("loan_id"))
-            for l in all_loans
-            if isinstance(l, dict)
-            and l.get("loan_id")
-            and str(l.get("status") or "").upper() in ["ACTIVE", "APPROVED", "DEFAULTER"]
-        ]
-        sched_overdue_by_loan = cls._compute_schedule_overdue_by_loan(uow, active_or_def_lids, ov_cutoff_str)
+        ov_cutoff_str = min(e_date, date.today().isoformat())
+        from services.overdue_metrics_service import OverdueMetricsService
+        ov_snap_branches: Dict[str, Dict[str, Any]] = {}
+        try:
+            ov_res = OverdueMetricsService.compute_overdue_and_par_snapshot(
+                uow,
+                evaluation_date=ov_cutoff_str,
+                recovery_start_date=s_date,
+                recovery_end_date=e_date,
+                preloaded_loans=all_loans,
+                preloaded_recoveries=all_recoveries,
+            )
+            ov_snap_branches = ov_res.get("by_branch") or {}
+        except Exception:
+            ov_snap_branches = {}
         branch_stats = []
 
         for b in branches_data:
@@ -357,7 +399,7 @@ class InstitutionPerformanceService:
             disb_count = 0
             for l in b_loans:
                 st = str(l.get("status") or "").upper()
-                if st in ["ACTIVE", "APPROVED", "COMPLETED", "CLOSED"]:
+                if st in ["ACTIVE", "APPROVED", "DISBURSED", "DEFAULTER", "COMPLETED", "CLOSED"]:
                     ef = l.get("extra_fields")
                     if isinstance(ef, dict) and ef.get("is_legacy") is True:
                         continue
@@ -366,50 +408,36 @@ class InstitutionPerformanceService:
                         disb_count += 1
                         disb_principal += float(l.get("loan_amount") or 0.0)
 
-            # B. Active Borrowers & Active Credit Book
+            # B. Active & Defaulter Open Borrowers / Active Credit Book (Option A Denominator)
             active_cids = set()
             active_credit_book = 0.0
             for l in b_loans:
                 st = str(l.get("status") or "").upper()
-                if st in ["ACTIVE", "APPROVED"]:
+                if st in ["ACTIVE", "APPROVED", "DISBURSED", "DEFAULTER"]:
                     cid = str(l.get("client_id") or "")
                     if cid:
                         active_cids.add(cid)
                     active_credit_book += float(l.get("active_credit") or l.get("loan_amount") or 0.0)
             active_members = len(active_cids)
 
-            # C. Overdue, PAR% & Defaulters
-            overdue_amount = 0.0
-            defaulters_set = set()
-            for l in b_loans:
-                lid = str(l.get("loan_id") or "")
-                st = str(l.get("status") or "").upper()
-                tot_due_base = float(l.get("total_due") if l.get("total_due") is not None else (l.get("active_credit") or l.get("loan_amount") or 0.0))
-                ed_str = str(l.get("expected_end_date") or "")[:10]
-                sched_ov = min(tot_due_base, sched_overdue_by_loan.get(lid, 0.0))
-                if st in ["DEFAULTER"]:
-                    overdue_amount += sched_ov if sched_ov > 0 else tot_due_base
-                    if l.get("client_id"):
-                        defaulters_set.add(str(l.get("client_id")))
-                elif st in ["ACTIVE", "APPROVED"]:
-                    if sched_ov > 0:
-                        overdue_amount += sched_ov
-                    if ed_str and ed_str < today_str and sched_ov > 0 and l.get("client_id"):
-                        defaulters_set.add(str(l.get("client_id")))
-
-            defaulters_count = len(defaulters_set)
-            par_pct = round((overdue_amount / active_credit_book * 100.0), 2) if active_credit_book > 0 else 0.0
-
-            # D. Overdue Recoveries
-            overdue_recovered = 0.0
-            full_recoveries_count = 0
-            for r in b_recs:
-                overdue_recovered += float(r.get("recovered_amount") or 0.0)
-                if str(r.get("recovery_type") or "").upper() == "FULL_RECOVERY":
-                    full_recoveries_count += 1
-            recoveries_count = len(b_recs)
-            total_overdue_pool = overdue_recovered + overdue_amount
-            recovery_rate_pct = round((overdue_recovered / total_overdue_pool * 100.0), 1) if total_overdue_pool > 0 else 0.0
+            # C & D. Canonical Option A Overdue, PAR%, Defaulters & Recoveries
+            b_ov = ov_snap_branches.get(bid, {})
+            if b_ov:
+                overdue_amount = float(b_ov.get("overdue_amount") or 0.0)
+                defaulters_count = int(b_ov.get("defaulters_count") or 0)
+                par_pct = float(b_ov.get("par_pct") or 0.0)
+                par_band = b_ov.get("par_band") or OverdueMetricsService.classify_par_band(par_pct)
+                overdue_recovered = float(b_ov.get("overdue_recovered") or 0.0)
+                recoveries_count = int(b_ov.get("recovery_events_count") or 0)
+                full_recoveries_count = int(b_ov.get("full_recoveries_count") or 0)
+            else:
+                overdue_amount = 0.0
+                defaulters_count = sum(1 for l in b_loans if str(l.get("status") or "").upper() == "DEFAULTER")
+                par_pct = 0.0
+                par_band = OverdueMetricsService.classify_par_band(0.0)
+                overdue_recovered = sum(float(r.get("recovered_amount") or 0.0) for r in b_recs)
+                recoveries_count = len(b_recs)
+                full_recoveries_count = sum(1 for r in b_recs if str(r.get("recovery_type") or "").upper() == "FULL_RECOVERY")
 
             # E. Collections & Live Schedule Compliance
             collected_amount = 0.0
@@ -461,7 +489,7 @@ class InstitutionPerformanceService:
             # I. Top Performing Officer
             co_counts = {}
             for l in b_loans:
-                if str(l.get("status") or "").upper() in ["ACTIVE", "APPROVED"]:
+                if str(l.get("status") or "").upper() in ["ACTIVE", "APPROVED", "DISBURSED", "DEFAULTER"]:
                     oid = str(l.get("officer_id") or "")
                     if oid:
                         co_counts[oid] = co_counts.get(oid, 0) + 1
@@ -469,6 +497,16 @@ class InstitutionPerformanceService:
             if co_counts:
                 top_oid = max(co_counts, key=co_counts.get)
                 top_officer = user_name_map.get(top_oid, "Lead Officer")
+
+            has_portfolio = active_credit_book > 0 or disb_principal > 0
+            score_rec_val, prev_tier, calc_rec_rate = cls._score_zero_overdue_first(
+                has_portfolio=has_portfolio,
+                overdue_amount=overdue_amount,
+                overdue_recovered=overdue_recovered,
+                defaulters_count=defaulters_count,
+                recoveries_count=recoveries_count,
+                full_recoveries_count=full_recoveries_count,
+            )
 
             branch_stats.append({
                 "branch_id": bid,
@@ -480,12 +518,14 @@ class InstitutionPerformanceService:
                 "active_members": active_members,
                 "active_credit_book": active_credit_book,
                 "par_pct": par_pct,
+                "par_band": par_band,
                 "overdue_amount": overdue_amount,
                 "defaulters_count": defaulters_count,
                 "overdue_recovered": overdue_recovered,
                 "recoveries_count": recoveries_count,
                 "full_recoveries_count": full_recoveries_count,
-                "recovery_rate_pct": recovery_rate_pct,
+                "recovery_rate_pct": calc_rec_rate,
+                "prevention_tier": prev_tier,
                 "collected_amount": collected_amount,
                 "compliance_pct": comp_pct,
                 "vault_cash": vault_cash,
@@ -494,27 +534,23 @@ class InstitutionPerformanceService:
                 "full_payoffs_count": full_payoff_count,
                 "full_payoffs_amount": full_payoff_amount,
                 "top_officer_name": top_officer,
+                "_score_recovery_pre": score_rec_val,
             })
 
-        # 3. Calculate Normalized 6-Pillar Composite Scores (zero points when denominators are zero)
+        # 3. Calculate Normalized 6-Pillar Composite Scores (Fair Zero-Overdue-First)
         max_disb = max([b["disb_principal"] for b in branch_stats] or [0.0])
         max_active = max([b["active_members"] for b in branch_stats] or [0.0])
-        max_rec = max([b["overdue_recovered"] for b in branch_stats] or [0.0])
 
         for b in branch_stats:
             # Pillar 1: Capital Deployment (Weight: 20 pts)
             score_disb = min(20.0, (b["disb_principal"] / max_disb * 20.0)) if max_disb > 0 else 0.0
 
             # Pillar 2: Delinquency & PAR Containment (Weight: 25 pts)
-            # Only award delinquency containment points when the branch holds an active book or recoveries
             has_portfolio = b["active_credit_book"] > 0 or b["disb_principal"] > 0
             score_quality = max(0.0, 25.0 - (b["par_pct"] * 2.5) - (b["defaulters_count"] * 0.5)) if has_portfolio else 0.0
 
-            # Pillar 3: Overdue Debt Recovery & Rehabilitation (Weight: 20 pts)
-            score_rec_vol = min(10.0, (b["overdue_recovered"] / max_rec * 10.0)) if max_rec > 0 else 0.0
-            score_rec_rate = (b["recovery_rate_pct"] / 100.0) * 6.0 if (b["overdue_recovered"] > 0 or b["overdue_amount"] > 0) else 0.0
-            score_rec_full = min(4.0, b["full_recoveries_count"] * 0.8)
-            score_recovery = min(20.0, score_rec_vol + score_rec_rate + score_rec_full)
+            # Pillar 3: Fair Zero-Overdue Prevention & Debt Recovery (Weight: 20 pts)
+            score_recovery = float(b.pop("_score_recovery_pre", 0.0))
 
             # Pillar 4: Active Borrower Outreach & Retention (Weight: 15 pts)
             score_outreach = min(15.0, (b["active_members"] / max_active * 15.0)) if max_active > 0 else 0.0
@@ -557,7 +593,7 @@ class InstitutionPerformanceService:
         total_full_payoffs_count = sum(b["full_payoffs_count"] for b in branch_stats)
         total_full_payoffs_amount = sum(b["full_payoffs_amount"] for b in branch_stats)
         total_overdue = sum(b["overdue_amount"] for b in branch_stats)
-        avg_par = round(sum(b["par_pct"] for b in branch_stats) / len(branch_stats), 2) if branch_stats else 0.0
+        avg_par = round((total_overdue / total_active_credit * 100.0), 2) if total_active_credit > 0 else 0.0
 
         return {
             "year": year,
@@ -626,13 +662,18 @@ class InstitutionPerformanceService:
         except Exception:
             pass
 
-        # Bulk load loans, recoveries, and repayments for officer aggregation
+        # Bulk load loans, recoveries, and repayments for officer aggregation (paginated, non-deleted)
         all_loans = []
         try:
-            res_act = uow.client.table("loans") \
-                .select("loan_id, client_id, officer_id, branch_id, active_credit, loan_amount, total_due, disbursement_date, start_date, status, expected_end_date") \
-                .execute()
-            all_loans = res_act.data or []
+            q_act = uow.client.table("loans").select(
+                "loan_id, client_id, officer_id, branch_id, active_credit, loan_amount, total_due, "
+                "loan_repay, extra_fields, disbursement_date, start_date, created_at, status, "
+                "expected_end_date, is_deleted, loan_products(name, repayment_cycle, installments)"
+            )
+            all_loans = [
+                l for l in fetch_all_paginated(q_act)
+                if isinstance(l, dict) and l.get("loan_id") and not l.get("is_deleted")
+            ]
         except Exception:
             all_loans = []
 
@@ -652,23 +693,25 @@ class InstitutionPerformanceService:
 
         all_recs = []
         try:
-            q_rec = uow.client.table("loan_overdue_recovery_records") \
-                .select("officer_id, recovered_amount, recovery_type") \
-                .gte("recovery_date", s_date) \
-                .lte("recovery_date", e_date) \
-                .execute()
-            all_recs = q_rec.data or []
+            q_rec = (
+                uow.client.table("loan_overdue_recovery_records")
+                .select("officer_id, branch_id, recovered_amount, recovery_type, recovery_date")
+                .gte("recovery_date", s_date)
+                .lte("recovery_date", e_date)
+            )
+            all_recs = [r for r in fetch_all_paginated(q_rec) if isinstance(r, dict)]
         except Exception:
             all_recs = []
 
         all_reps = []
         try:
-            res_rep = uow.client.table("repayments") \
-                .select("officer_id, amount_paid, transaction_type, note") \
-                .gte("date", s_date) \
-                .lte("date", e_date) \
-                .execute()
-            all_reps = res_rep.data or []
+            q_rep = (
+                uow.client.table("repayments")
+                .select("officer_id, amount_paid, transaction_type, note")
+                .gte("date", s_date)
+                .lte("date", e_date)
+            )
+            all_reps = [r for r in fetch_all_paginated(q_rep) if isinstance(r, dict)]
         except Exception:
             all_reps = []
 
@@ -699,17 +742,21 @@ class InstitutionPerformanceService:
                     sched_due_by_officer[oid] += due_v
                     sched_paid_by_officer[oid] += paid_v
 
-        sched_overdue_by_loan = cls._compute_schedule_overdue_by_loan(
-            uow,
-            [
-                str(l.get("loan_id"))
-                for l in all_loans
-                if isinstance(l, dict)
-                and l.get("loan_id")
-                and str(l.get("status") or "").upper() in ["ACTIVE", "APPROVED", "DEFAULTER"]
-            ],
-            min(e_date, date.today().isoformat()),
-        )
+        from services.overdue_metrics_service import OverdueMetricsService
+        ov_off_snap: Dict[str, Dict[str, Any]] = {}
+        try:
+            ov_off_res = OverdueMetricsService.compute_overdue_and_par_snapshot(
+                uow,
+                branch_id=branch_id if (branch_id and branch_id != "all") else None,
+                evaluation_date=min(e_date, date.today().isoformat()),
+                recovery_start_date=s_date,
+                recovery_end_date=e_date,
+                preloaded_loans=all_loans,
+                preloaded_recoveries=all_recs,
+            )
+            ov_off_snap = ov_off_res.get("by_officer") or {}
+        except Exception:
+            ov_off_snap = {}
 
         officer_stats = []
 
@@ -724,12 +771,12 @@ class InstitutionPerformanceService:
             o_recs = [r for r in all_recs if str(r.get("officer_id") or "") == cid]
             o_reps = [r for r in all_reps if str(r.get("officer_id") or "") == cid]
 
-            # Active Clients & Active Credit
+            # Active Clients & Active Credit (Active + Defaulter open loans for Option A)
             cids = set()
             active_credit = 0.0
             for l in o_loans:
                 st = str(l.get("status") or "").upper()
-                if st in ["ACTIVE", "APPROVED"]:
+                if st in ["ACTIVE", "APPROVED", "DISBURSED", "DEFAULTER"]:
                     clid = str(l.get("client_id") or "")
                     if clid:
                         cids.add(clid)
@@ -741,35 +788,30 @@ class InstitutionPerformanceService:
             disb_count = 0
             for l in o_loans:
                 st = str(l.get("status") or "").upper()
-                if st in ["ACTIVE", "APPROVED", "COMPLETED", "CLOSED"]:
+                if st in ["ACTIVE", "APPROVED", "DISBURSED", "DEFAULTER", "COMPLETED", "CLOSED"]:
                     d_str = str(l.get("disbursement_date") or l.get("start_date") or "")
                     if s_date <= d_str <= e_date:
                         disb_count += 1
                         disb_principal += float(l.get("loan_amount") or 0.0)
 
-            # Overdue & Defaulters
-            overdue_amount = 0.0
-            defaulters_count = 0
-            for l in o_loans:
-                lid = str(l.get("loan_id") or "")
-                st = str(l.get("status") or "").upper()
-                tot_due_base = float(l.get("total_due") if l.get("total_due") is not None else (l.get("active_credit") or l.get("loan_amount") or 0.0))
-                sched_ov = min(tot_due_base, sched_overdue_by_loan.get(lid, 0.0))
-                if st in ["DEFAULTER"]:
-                    defaulters_count += 1
-                    overdue_amount += sched_ov if sched_ov > 0 else tot_due_base
-                elif st in ["ACTIVE", "APPROVED"] and sched_ov > 0:
-                    overdue_amount += sched_ov
-
-            par_pct = round((overdue_amount / active_credit * 100.0), 2) if active_credit > 0 else 0.0
-
-            # Overdue Recovery
-            overdue_recovered = 0.0
-            full_recoveries_count = 0
-            for r in o_recs:
-                overdue_recovered += float(r.get("recovered_amount") or 0.0)
-                if str(r.get("recovery_type") or "").upper() == "FULL_RECOVERY":
-                    full_recoveries_count += 1
+            # Canonical Option A Overdue, Defaulters & Recoveries
+            o_ov = ov_off_snap.get(cid, {})
+            if o_ov:
+                overdue_amount = float(o_ov.get("overdue_amount") or 0.0)
+                defaulters_count = int(o_ov.get("defaulters_count") or 0)
+                par_pct = float(o_ov.get("par_pct") or 0.0)
+                par_band = o_ov.get("par_band") or OverdueMetricsService.classify_par_band(par_pct)
+                overdue_recovered = float(o_ov.get("overdue_recovered") or 0.0)
+                recoveries_count = int(o_ov.get("recovery_events_count") or 0)
+                full_recoveries_count = int(o_ov.get("full_recoveries_count") or 0)
+            else:
+                overdue_amount = 0.0
+                defaulters_count = sum(1 for l in o_loans if str(l.get("status") or "").upper() == "DEFAULTER")
+                par_pct = 0.0
+                par_band = OverdueMetricsService.classify_par_band(0.0)
+                overdue_recovered = sum(float(r.get("recovered_amount") or 0.0) for r in o_recs)
+                recoveries_count = len(o_recs)
+                full_recoveries_count = sum(1 for r in o_recs if str(r.get("recovery_type") or "").upper() == "FULL_RECOVERY")
 
             # Collections & Live Compliance
             collected_amount = 0.0
@@ -781,6 +823,16 @@ class InstitutionPerformanceService:
             o_sched_due = sched_due_by_officer.get(cid, 0.0)
             o_sched_paid = sched_paid_by_officer.get(cid, 0.0)
             compliance_pct = round((o_sched_paid / o_sched_due * 100.0), 1) if o_sched_due > 0 else 0.0
+
+            has_portfolio = active_credit > 0 or disb_principal > 0
+            score_rec_o, prev_tier_o, rec_rate_o = cls._score_zero_overdue_first(
+                has_portfolio=has_portfolio,
+                overdue_amount=overdue_amount,
+                overdue_recovered=overdue_recovered,
+                defaulters_count=defaulters_count,
+                recoveries_count=recoveries_count,
+                full_recoveries_count=full_recoveries_count,
+            )
 
             officer_stats.append({
                 "officer_id": cid,
@@ -794,22 +846,26 @@ class InstitutionPerformanceService:
                 "disb_count": disb_count,
                 "overdue_amount": overdue_amount,
                 "par_pct": par_pct,
+                "par_band": par_band,
                 "defaulters_count": defaulters_count,
                 "overdue_recovered": overdue_recovered,
+                "recoveries_count": recoveries_count,
                 "full_recoveries_count": full_recoveries_count,
+                "recovery_rate_pct": rec_rate_o,
+                "prevention_tier": prev_tier_o,
                 "collected_amount": collected_amount,
                 "compliance_pct": compliance_pct,
+                "_score_recovery_pre": score_rec_o,
             })
 
         max_co_disb = max([o["disb_principal"] for o in officer_stats] or [0.0])
-        max_co_rec = max([o["overdue_recovered"] for o in officer_stats] or [0.0])
         max_co_clients = max([o["active_clients"] for o in officer_stats] or [0.0])
 
         for o in officer_stats:
             has_portfolio = o["active_credit"] > 0 or o["disb_principal"] > 0
             score_disb = (o["disb_principal"] / max_co_disb * 25.0) if max_co_disb > 0 else 0.0
             score_quality = max(0.0, 30.0 - (o["par_pct"] * 3.0) - (o["defaulters_count"] * 1.0)) if has_portfolio else 0.0
-            score_rec = (o["overdue_recovered"] / max_co_rec * 20.0) if max_co_rec > 0 else 0.0
+            score_rec = float(o.pop("_score_recovery_pre", 0.0))
             score_outreach = (o["active_clients"] / max_co_clients * 15.0) if max_co_clients > 0 else 0.0
             score_comp = (min(100.0, o["compliance_pct"]) / 100.0) * 10.0
 
@@ -940,58 +996,69 @@ class InstitutionPerformanceService:
         except Exception:
             pass
 
-        # 3. Active Loans, Credit Book & Overdue
+        # 3 & 5. Active Loans, Credit Book, Option A Overdue & Recoveries
+        from services.overdue_metrics_service import OverdueMetricsService
         active_credit_book = 0.0
         active_borrowers_set = set()
         overdue_amount = 0.0
-        defaulters_set = set()
+        defaulters_count = 0
+        par_pct = 0.0
+        par_band = OverdueMetricsService.classify_par_band(0.0)
+        overdue_recovered = 0.0
+        recoveries_count = 0
+        full_recoveries_count = 0
+        recovery_rate_pct = 0.0
         total_disbursed_ytd = 0.0
         disb_count_ytd = 0
         try:
-            res_loans = uow.client.table("loans") \
-                .select("loan_id, client_id, loan_amount, active_credit, total_due, status, expected_end_date") \
-                .eq("branch_id", branch_id) \
-                .execute()
-            branch_loans = res_loans.data or []
-            active_or_def_lids = [
-                str(l.get("loan_id"))
-                for l in branch_loans
-                if isinstance(l, dict)
-                and l.get("loan_id")
-                and str(l.get("status") or "").upper() in ["ACTIVE", "APPROVED", "DEFAULTER"]
-            ]
-            sched_ov_map = cls._compute_schedule_overdue_by_loan(uow, active_or_def_lids, p_date_str)
+            res_loans = fetch_all_paginated(
+                uow.client.table("loans")
+                .select(
+                    "loan_id, client_id, branch_id, officer_id, loan_amount, active_credit, total_due, "
+                    "loan_repay, start_date, created_at, status, expected_end_date, is_deleted, extra_fields, "
+                    "loan_products(name, repayment_cycle, installments)"
+                )
+                .eq("branch_id", branch_id)
+            )
+            branch_loans = [l for l in res_loans if isinstance(l, dict) and l.get("loan_id") and not l.get("is_deleted")]
             for l in branch_loans:
-                lid = str(l.get("loan_id") or "")
                 st = str(l.get("status") or "").upper()
                 l_amt = float(l.get("loan_amount") or 0.0)
                 ac_amt = float(l.get("active_credit") or l_amt)
-                tot_due_base = float(l.get("total_due") if l.get("total_due") is not None else ac_amt)
-                sched_ov = min(tot_due_base, sched_ov_map.get(lid, 0.0))
-
-                if st in ["ACTIVE", "APPROVED", "COMPLETED"]:
+                if st in ["ACTIVE", "APPROVED", "DISBURSED", "DEFAULTER", "COMPLETED", "CLOSED"]:
                     total_disbursed_ytd += l_amt
                     disb_count_ytd += 1
+                if st in ["ACTIVE", "APPROVED", "DISBURSED", "DEFAULTER"] and l.get("client_id"):
+                    active_borrowers_set.add(str(l.get("client_id")))
 
-                if st in ["ACTIVE", "APPROVED"]:
-                    active_credit_book += ac_amt
-                    if l.get("client_id"):
-                        active_borrowers_set.add(str(l.get("client_id")))
-
-                    if sched_ov > 0:
-                        overdue_amount += sched_ov
-
-                    ed_str = str(l.get("expected_end_date") or "")[:10]
-                    if ed_str and ed_str < p_date_str and sched_ov > 0 and l.get("client_id"):
-                        defaulters_set.add(str(l.get("client_id")))
-                elif st in ["DEFAULTER"]:
-                    overdue_amount += sched_ov if sched_ov > 0 else tot_due_base
-                    if l.get("client_id"):
-                        defaulters_set.add(str(l.get("client_id")))
+            b_det_snap = OverdueMetricsService.compute_overdue_and_par_snapshot(
+                uow,
+                branch_id=branch_id,
+                evaluation_date=p_date,
+                recovery_start_date=date(p_date.year, 1, 1),
+                recovery_end_date=p_date,
+                preloaded_loans=branch_loans,
+            )
+            active_credit_book = float(b_det_snap.get("total_active_credit") or 0.0)
+            overdue_amount = float(b_det_snap.get("total_overdue_amount") or 0.0)
+            par_pct = float(b_det_snap.get("par_pct") or 0.0)
+            par_band = b_det_snap.get("par_band") or par_band
+            defaulters_count = int(b_det_snap.get("defaulters_count") or 0)
+            overdue_recovered = float(b_det_snap.get("total_overdue_recovered") or 0.0)
+            recoveries_count = int(b_det_snap.get("recovery_events_count") or 0)
+            full_recoveries_count = int(b_det_snap.get("full_recoveries_count") or 0)
+            recovery_rate_pct = float(b_det_snap.get("recovery_rate_pct") or 0.0)
         except Exception:
             pass
 
-        par_pct = round((overdue_amount / active_credit_book * 100.0), 2) if active_credit_book > 0 else 0.0
+        _, prev_tier_det, _ = cls._score_zero_overdue_first(
+            has_portfolio=(active_credit_book > 0 or total_disbursed_ytd > 0),
+            overdue_amount=overdue_amount,
+            overdue_recovered=overdue_recovered,
+            defaulters_count=defaulters_count,
+            recoveries_count=recoveries_count,
+            full_recoveries_count=full_recoveries_count,
+        )
 
         # 4. Collections Today (Excluding legacy onboarding per BR-DASH-006)
         today_collections = 0.0
@@ -1005,21 +1072,6 @@ class InstitutionPerformanceService:
                 if str(r.get("transaction_type", "")).upper() == "ONBOARDING_LEGACY" or str(r.get("note", "")).strip() == "Legacy Repayments Onboarded":
                     continue
                 today_collections += float(r.get("amount_paid") or 0.0)
-        except Exception:
-            pass
-
-        # 5. Overdue Recoveries & Settlements (Dedicated Tables)
-        overdue_recovered = 0.0
-        full_recoveries_count = 0
-        try:
-            res_rec = uow.client.table("loan_overdue_recovery_records") \
-                .select("recovered_amount, recovery_type") \
-                .eq("branch_id", branch_id) \
-                .execute()
-            for rec in (res_rec.data or []):
-                overdue_recovered += float(rec.get("recovered_amount") or 0.0)
-                if str(rec.get("recovery_type") or "").upper() == "FULL_RECOVERY":
-                    full_recoveries_count += 1
         except Exception:
             pass
 
@@ -1060,9 +1112,13 @@ class InstitutionPerformanceService:
             "today_collections": today_collections,
             "overdue_amount": overdue_amount,
             "par_pct": par_pct,
-            "defaulters_count": len(defaulters_set),
+            "par_band": par_band,
+            "defaulters_count": defaulters_count,
             "overdue_recovered": overdue_recovered,
+            "recoveries_count": recoveries_count,
             "full_recoveries_count": full_recoveries_count,
+            "recovery_rate_pct": recovery_rate_pct,
+            "prevention_tier": prev_tier_det,
             "total_disbursed_ytd": total_disbursed_ytd,
             "total_disbursed_count": disb_count_ytd,
             "officers_count": len(officers_list),

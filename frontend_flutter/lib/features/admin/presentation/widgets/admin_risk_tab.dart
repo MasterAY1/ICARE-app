@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/errors/app_error_formatter.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/utils/par_health_utils.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../../core/widgets/icare_status_badge.dart';
@@ -113,11 +114,9 @@ class AdminRiskTab extends ConsumerWidget {
   }
 
   Widget _buildHeroRiskCard(IcareSurfaceTokens tokens, AdminRiskHealthModel risk, AdminSize size) {
-    final isElevated = risk.parPct > 10.0;
-    final accentColor = isElevated ? tokens.dangerDot : tokens.successDot;
-    final statusLabel = isElevated
-        ? 'Needs Attention • Above 10% Limit'
-        : 'Healthy • Within 10% Limit';
+    final parBand = classifyParHealth(risk.parPct);
+    final accentColor = parBand.dotColor(tokens);
+    final statusLabel = '${parBand.label} • ${parBand.rangeHint}';
 
     return IcareCard(
       padding: EdgeInsets.all(size.isCompact ? 14 : 18),
@@ -151,9 +150,11 @@ class AdminRiskTab extends ConsumerWidget {
               ),
               IcareStatusBadge(
                 label: statusLabel,
-                variant: isElevated
-                    ? IcareBadgeVariant.danger
-                    : IcareBadgeVariant.success,
+                variant: parBand.isHealthy
+                    ? IcareBadgeVariant.success
+                    : (parBand.isWatch
+                        ? IcareBadgeVariant.warning
+                        : IcareBadgeVariant.danger),
               ),
             ],
           ),
@@ -166,7 +167,7 @@ class AdminRiskTab extends ConsumerWidget {
                 style: TextStyle(
                   fontSize: 28,
                   fontWeight: FontWeight.w900,
-                  color: accentColor,
+                  color: parBand.textColor(tokens),
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
@@ -175,7 +176,9 @@ class AdminRiskTab extends ConsumerWidget {
                 child: Padding(
                   padding: const EdgeInsets.only(bottom: 4),
                   child: Text(
-                    'At-Risk Loans (Late Payments) • Active Loan Book: ${CurrencyFormatter.format(risk.totalActiveCredit)}',
+                    (risk.totalOverdueAmount > 0 || risk.totalOverdueRecovered > 0)
+                        ? 'At-Risk Loans • Book: ${CurrencyFormatter.format(risk.totalActiveCredit)} • Overdue Exposure: ${CurrencyFormatter.format(risk.totalOverdueAmount)} • Recovery Rate: ${risk.recoveryRatePct.toStringAsFixed(1)}%'
+                        : 'At-Risk Loans (Late Payments) • Active Loan Book: ${CurrencyFormatter.format(risk.totalActiveCredit)}',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -374,9 +377,9 @@ class AdminRiskTab extends ConsumerWidget {
     IcareSurfaceTokens tokens,
     BranchPerformanceItemModel b,
   ) {
-    final isHighRisk = b.parPct > 10.0;
-    final statusColor = isHighRisk ? tokens.dangerText : tokens.successText;
-    final statusDot = isHighRisk ? tokens.dangerDot : tokens.successDot;
+    final parBand = classifyParHealth(b.parPct);
+    final statusColor = parBand.textColor(tokens);
+    final statusDot = parBand.dotColor(tokens);
 
     return InkWell(
       onTap: () => AdminBranchDetailSheet.show(
@@ -391,7 +394,7 @@ class AdminRiskTab extends ConsumerWidget {
           color: tokens.surfaceSubtle,
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
-            color: isHighRisk ? tokens.dangerBorder : tokens.borderSubtle,
+            color: parBand.isHealthy ? tokens.borderSubtle : parBand.borderColor(tokens),
           ),
         ),
         child: Column(
@@ -430,7 +433,7 @@ class AdminRiskTab extends ConsumerWidget {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
-                    color: isHighRisk ? tokens.dangerBg : tokens.successBg,
+                    color: parBand.backgroundColor(tokens),
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(

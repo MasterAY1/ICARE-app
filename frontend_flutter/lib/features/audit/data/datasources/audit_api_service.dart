@@ -240,4 +240,29 @@ class AuditApiService {
     );
     return WithdrawalAuditResponseModel.fromJson(response.data as Map<String, dynamic>);
   }
+
+  /// Permanent Overdue Recoveries Audit Ledger
+  Future<OverdueRecoveriesAuditResponseModel> getOverdueRecoveries({
+    String? dateFrom,
+    String? dateTo,
+    String? branchId,
+    String? officerId,
+    String recoveryType = 'ALL',
+    String? search,
+  }) async {
+    final params = <String, dynamic>{'recovery_type': recoveryType};
+    if (dateFrom != null) params['date_from'] = dateFrom;
+    if (dateTo != null) params['date_to'] = dateTo;
+    if (branchId != null && branchId.isNotEmpty) params['branch_id'] = branchId;
+    if (officerId != null && officerId.isNotEmpty) params['officer_id'] = officerId;
+    if (search != null && search.isNotEmpty) params['search'] = search;
+
+    final response = await _apiClient.get(
+      '/api/v1/audit/overdue-recoveries',
+      queryParameters: params,
+    );
+    return OverdueRecoveriesAuditResponseModel.fromJson(
+      response.data as Map<String, dynamic>,
+    );
+  }
 }

@@ -426,10 +426,46 @@ class ReportService:
                 excess_payment_amount += float(r.get("excess_amount") or 0.0)
                 excess_payment_count += 1
 
+        # 3b. Query permanent overdue recovery records (loan_overdue_recovery_records)
+        total_overdue_recovered = 0.0
+        recovery_events_count = 0
+        try:
+            q_rec = uow.client.table("loan_overdue_recovery_records").select(
+                "recovered_amount, officer_id, recovery_date, loans(loan_products(name))"
+            )
+            if branch_id and branch_id != "ALL":
+                if isinstance(branch_id, list):
+                    q_rec = q_rec.in_("branch_id", branch_id)
+                else:
+                    q_rec = q_rec.eq("branch_id", branch_id)
+            if start_date and end_date:
+                q_rec = q_rec.gte("recovery_date", start_date.isoformat()).lte("recovery_date", end_date.isoformat())
+            elif as_of_date:
+                q_rec = q_rec.lte("recovery_date", as_of_date.isoformat())
+            rec_rows = fetch_all_paginated(q_rec)
+            for rr in rec_rows:
+                if not isinstance(rr, dict):
+                    continue
+                if product_name and product_name not in ["All", "All Products"]:
+                    rr_lp = (rr.get("loans") or {}).get("loan_products", {}) if isinstance(rr.get("loans"), dict) else {}
+                    if isinstance(rr_lp, dict) and rr_lp.get("name") != product_name:
+                        continue
+                if officer_id and officer_id not in ["All", "All Officers"]:
+                    if rr.get("officer_id") != officer_id:
+                        continue
+                if officer_name and officer_name not in ["All", "All Officers"] and matched_officer_ids:
+                    if rr.get("officer_id") not in matched_officer_ids:
+                        continue
+                total_overdue_recovered += float(rr.get("recovered_amount") or 0.0)
+                recovery_events_count += 1
+        except Exception:
+            total_overdue_recovered = 0.0
+            recovery_events_count = 0
+
         # 4. Aggregate Repayment metrics
         total_collected = 0.0
         total_expected = 0.0
-        total_overdue_collected = 0.0
+        total_overdue_shortfall = 0.0
         product_breakdown = {}
         status_counts = {"PAID": 0, "PARTIAL": 0, "NOT_PAID": 0, "OVERDUE": 0}
 
@@ -466,7 +502,8 @@ class ReportService:
 
             total_collected += amt_paid
             total_expected += exp_amt
-            total_overdue_collected += overdue_amt
+            if pay_status != "REVERSED":
+                total_overdue_shortfall += max(0.0, overdue_amt)
 
             if pay_status in status_counts:
                 status_counts[pay_status] += 1
@@ -524,7 +561,10 @@ class ReportService:
             "total_expected": round(total_expected, 2),
             "base_collections": round(base_collections, 2),
             "collection_efficiency": collection_efficiency,
-            "total_overdue_collected": round(total_overdue_collected, 2),
+            "total_overdue_collected": round(total_overdue_recovered, 2),
+            "total_overdue_recovered": round(total_overdue_recovered, 2),
+            "total_overdue_shortfall": round(total_overdue_shortfall, 2),
+            "recovery_events_count": recovery_events_count,
             "full_payoff_amount": round(full_payoff_amount, 2),
             "full_payoff_count": full_payoff_count,
             "excess_payment_amount": round(excess_payment_amount, 2),
@@ -569,12 +609,14 @@ class ReportService:
         res_b = uow.client.table("branches").select("branch_id, name").in_("branch_id", assigned_branch_ids).execute()
         branch_map = {b["branch_id"]: b["name"] for b in (res_b.data or [])}
 
-        # 2. Fetch all active loans across assigned branches
-        q_loans = uow.client.table("loans") \
-            .select("loan_id, client_id, branch_id, status, active_credit, total_due, product_id, loan_products(name)") \
-            .in_("branch_id", assigned_branch_ids) \
-            .in_("status", ["Active", "Disbursed"])
-        all_loans = fetch_all_paginated(q_loans)
+        # 2. Fetch all open loans across assigned branches (Active, Disbursed, Approved, Defaulter, non-deleted)
+        q_loans = (
+            uow.client.table("loans")
+            .select("loan_id, client_id, branch_id, officer_id, status, is_deleted, active_credit, total_due, loan_repay, loan_amount, start_date, expected_end_date, created_at, product_id, extra_fields, loan_products(name, repayment_cycle, installments)")
+            .in_("branch_id", assigned_branch_ids)
+            .in_("status", ["Active", "ACTIVE", "Disbursed", "Approved", "Defaulter", "DEFAULTER"])
+        )
+        all_loans = [l for l in fetch_all_paginated(q_loans) if isinstance(l, dict) and not l.get("is_deleted")]
 
         # 3. Fetch all savings across assigned branches
         q_sav = uow.client.table("individual_savings") \
@@ -622,7 +664,19 @@ class ReportService:
                     filtered_reps.append(r)
             all_reps = filtered_reps
 
-        # 5. Build branch-by-branch metrics
+        # 5. Build branch-by-branch Option A metrics via OverdueMetricsService
+        from services.overdue_metrics_service import OverdueMetricsService
+        eval_ref = as_of_date or end_date
+        area_snap = OverdueMetricsService.compute_overdue_and_par_snapshot(
+            uow,
+            branch_ids=assigned_branch_ids,
+            evaluation_date=eval_ref,
+            recovery_start_date=start_date,
+            recovery_end_date=end_date,
+            preloaded_loans=all_loans,
+        )
+        area_by_branch = area_snap.get("by_branch") or {}
+
         comparison_rows = []
         tot_area_people_loan = set()
         tot_area_loans_count = 0
@@ -633,6 +687,7 @@ class ReportService:
         tot_area_portfolio = 0.0
         tot_area_overdue = 0.0
         tot_area_credit = 0.0
+        tot_area_recovered = 0.0
 
         for bid in assigned_branch_ids:
             b_name = branch_map.get(bid, "Branch")
@@ -646,7 +701,8 @@ class ReportService:
             tot_area_loans_count += b_loans_count
 
             b_portfolio = sum(float(l.get("total_due") or 0.0) for l in b_loans)
-            b_active_credit = sum(float(l.get("active_credit") or 0.0) for l in b_loans)
+            b_ov_bk = area_by_branch.get(bid, {})
+            b_active_credit = float(b_ov_bk.get("active_credit") or sum(float(l.get("active_credit") or 0.0) for l in b_loans))
             tot_area_portfolio += b_portfolio
             tot_area_credit += b_active_credit
 
@@ -665,29 +721,30 @@ class ReportService:
             b_savings_total = sum(client_sav_balances.values())
             tot_area_savings_amt += b_savings_total
 
-            # Repayments for this branch
+            # Repayments & Option A Schedule Overdue/Recovery for this branch
             b_reps = [r for r in all_reps if r.get("branch_id") == bid]
             b_coll = sum(float(r.get("amount_paid") or 0.0) for r in b_reps)
             b_exp = sum(float(r.get("expected_amount") or 0.0) for r in b_reps)
-            b_overdue = sum(float(r.get("overdue_amount") or 0.0) for r in b_reps)
+            b_overdue = float(b_ov_bk.get("overdue_amount") or 0.0)
+            b_recovered = float(b_ov_bk.get("overdue_recovered") or 0.0)
+            b_rec_rate = float(b_ov_bk.get("recovery_rate_pct") or 0.0)
             tot_area_coll += b_coll
             tot_area_exp += b_exp
             tot_area_overdue += b_overdue
+            tot_area_recovered += b_recovered
 
             b_eff = round((b_coll / b_exp * 100), 2) if b_exp > 0 else 0.0
-            b_par = round((b_overdue / b_active_credit * 100), 2) if b_active_credit > 0 else 0.0
+            b_par = float(b_ov_bk.get("par_pct") or (round((b_overdue / b_active_credit * 100), 2) if b_active_credit > 0 else 0.0))
 
-            # Status Badge
-            if b_exp <= 0 and b_coll <= 0:
-                status_badge = "[INACTIVE]"
-            elif b_eff >= 95.0 and b_par <= 5.0:
-                status_badge = "[EXCELLENT]"
-            elif b_eff >= 85.0 and b_par <= 10.0:
-                status_badge = "[GOOD]"
-            elif b_eff >= 70.0:
-                status_badge = "[FAIR]"
+            # Unified Status Badge aligned with Option A 3-tier PAR thresholds & collections
+            if b_exp <= 0 and b_coll <= 0 and b_active_credit <= 0:
+                status_badge = "INACTIVE"
+            elif b_par <= 5.0 and (b_eff >= 85.0 or b_exp <= 0):
+                status_badge = "HEALTHY"
+            elif b_par <= 10.0:
+                status_badge = "WATCH"
             else:
-                status_badge = "[CRITICAL]"
+                status_badge = "CRITICAL"
 
             comparison_rows.append({
                 "Branch": b_name,
@@ -699,10 +756,13 @@ class ReportService:
                 "Expected Collections": round(b_exp, 2),
                 "Collection Efficiency": f"{b_eff:.1f}%",
                 "Outstanding Portfolio": round(b_portfolio, 2),
-                "PAR %": f"{b_par:.1f}%",
+                "PAR %": f"{b_par:.2f}%",
                 "Status": status_badge,
                 "_raw_eff": b_eff,
-                "_raw_par": b_par
+                "_raw_par": b_par,
+                "_raw_overdue": round(b_overdue, 2),
+                "_raw_recovered": round(b_recovered, 2),
+                "_raw_recovery_rate": round(b_rec_rate, 1),
             })
 
         df_comparison = pd.DataFrame(comparison_rows)
@@ -711,6 +771,12 @@ class ReportService:
 
         overall_eff = round((tot_area_coll / tot_area_exp * 100), 2) if tot_area_exp > 0 else 0.0
         overall_par = round((tot_area_overdue / tot_area_credit * 100), 2) if tot_area_credit > 0 else 0.0
+        area_exp_pool = tot_area_recovered + tot_area_overdue
+        overall_rec_rate = (
+            round((tot_area_recovered / area_exp_pool) * 100.0, 1)
+            if area_exp_pool > 0
+            else (100.0 if tot_area_credit > 0 and tot_area_overdue == 0 else 0.0)
+        )
 
         return {
             "rows": comparison_rows,
@@ -724,7 +790,10 @@ class ReportService:
             "total_area_expected": round(tot_area_exp, 2),
             "overall_efficiency": overall_eff,
             "total_area_portfolio": round(tot_area_portfolio, 2),
-            "overall_par": overall_par
+            "overall_par": overall_par,
+            "total_area_overdue": round(tot_area_overdue, 2),
+            "total_area_recovered": round(tot_area_recovered, 2),
+            "overall_recovery_rate_pct": overall_rec_rate,
         }
 
     @staticmethod

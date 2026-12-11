@@ -8,6 +8,7 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/auth_state.dart';
 import '../../../core/errors/app_error_formatter.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
+import '../../../core/utils/par_health_utils.dart';
 import '../data/datasources/reports_api_service.dart';
 import '../data/models/report_models.dart';
 import '../../shared/utils/file_download_helper.dart';
@@ -4944,7 +4945,26 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
                                               fontWeight: FontWeight.bold))),
                                 ],
                                 rows: data.rows.map((r) {
-                                  final isHealthy = r.status == 'HEALTHY';
+                                  final stUpper = r.status.toUpperCase();
+                                  final isHealthy = stUpper == 'HEALTHY' || stUpper == 'EXCELLENT';
+                                  final isWatch = stUpper == 'WATCH';
+                                  final isInactive = stUpper == 'INACTIVE';
+                                  final badgeBg = isHealthy
+                                      ? tokens.successBg
+                                      : (isWatch
+                                          ? tokens.warningBg
+                                          : (isInactive ? tokens.neutralBg : tokens.dangerBg));
+                                  final badgeBorder = isHealthy
+                                      ? tokens.successBorder
+                                      : (isWatch
+                                          ? tokens.warningBorder
+                                          : (isInactive ? tokens.neutralBorder : tokens.dangerBorder));
+                                  final badgeText = isHealthy
+                                      ? tokens.successText
+                                      : (isWatch
+                                          ? tokens.warningText
+                                          : (isInactive ? tokens.neutralText : tokens.dangerText));
+                                  final parBand = classifyParHealth(r.parPercentage);
                                   return DataRow(cells: [
                                     DataCell(Text(r.branch,
                                         style: TextStyle(
@@ -4966,28 +4986,25 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
                                     DataCell(Text(
                                         _formatNgn(r.outstandingPortfolio))),
                                     DataCell(Text(
-                                        '${r.parPercentage.toStringAsFixed(1)}%')),
+                                        '${r.parPercentage.toStringAsFixed(1)}%',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: parBand.textColor(tokens),
+                                        ))),
                                     DataCell(Container(
                                       padding: const EdgeInsets.symmetric(
                                           horizontal: 8, vertical: 3),
                                       decoration: BoxDecoration(
-                                        color: isHealthy
-                                            ? tokens.successBg
-                                            : tokens.dangerBg,
+                                        color: badgeBg,
                                         borderRadius: BorderRadius.circular(4),
-                                        border: Border.all(
-                                            color: isHealthy
-                                                ? tokens.successBorder
-                                                : tokens.dangerBorder),
+                                        border: Border.all(color: badgeBorder),
                                       ),
                                       child: Text(
                                         r.status,
                                         style: TextStyle(
                                           fontSize: 11,
                                           fontWeight: FontWeight.bold,
-                                          color: isHealthy
-                                              ? tokens.successText
-                                              : tokens.dangerText,
+                                          color: badgeText,
                                         ),
                                       ),
                                     )),
@@ -5082,7 +5099,31 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
 
   Widget _buildMobileBranchHealthCard(AreaBranchRow r, bool isAm) {
     final tokens = IcareSurfaceTokens.of(context);
-    final isHealthy = r.status == 'HEALTHY';
+    final stUpper = r.status.toUpperCase();
+    final isHealthy = stUpper == 'HEALTHY' || stUpper == 'EXCELLENT';
+    final isWatch = stUpper == 'WATCH';
+    final isInactive = stUpper == 'INACTIVE';
+    final badgeBg = isHealthy
+        ? tokens.successBg
+        : (isWatch
+            ? tokens.warningBg
+            : (isInactive ? tokens.neutralBg : tokens.dangerBg));
+    final badgeBorder = isHealthy
+        ? tokens.successBorder
+        : (isWatch
+            ? tokens.warningBorder
+            : (isInactive ? tokens.neutralBorder : tokens.dangerBorder));
+    final badgeDot = isHealthy
+        ? tokens.successDot
+        : (isWatch
+            ? tokens.warningDot
+            : (isInactive ? tokens.neutralDot : tokens.dangerDot));
+    final badgeText = isHealthy
+        ? tokens.successText
+        : (isWatch
+            ? tokens.warningText
+            : (isInactive ? tokens.neutralText : tokens.dangerText));
+    final parBand = classifyParHealth(r.parPercentage);
     final progress = (r.collectionEfficiency / 100.0).clamp(0.0, 1.0);
 
     return Container(
@@ -5109,12 +5150,9 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: isHealthy ? tokens.successBg : tokens.dangerBg,
+                  color: badgeBg,
                   borderRadius: BorderRadius.circular(4),
-                  border: Border.all(
-                      color: isHealthy
-                          ? tokens.successBorder
-                          : tokens.dangerBorder),
+                  border: Border.all(color: badgeBorder),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -5123,7 +5161,7 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
                       width: 6,
                       height: 6,
                       decoration: BoxDecoration(
-                        color: isHealthy ? tokens.successDot : tokens.dangerDot,
+                        color: badgeDot,
                         shape: BoxShape.circle,
                       ),
                     ),
@@ -5133,8 +5171,7 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
                       style: TextStyle(
                         fontSize: 10.5,
                         fontWeight: FontWeight.w800,
-                        color:
-                            isHealthy ? tokens.successText : tokens.dangerText,
+                        color: badgeText,
                       ),
                     ),
                   ],
@@ -5158,8 +5195,7 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w800,
-                      color:
-                          isHealthy ? tokens.successText : tokens.warningText,
+                      color: isHealthy ? tokens.successText : tokens.warningText,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
@@ -5226,9 +5262,7 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
                         style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
-                            color: r.parPercentage > 5.0
-                                ? tokens.dangerText
-                                : tokens.successText)),
+                            color: parBand.textColor(tokens))),
                   ],
                 ),
                 const SizedBox(height: 6),

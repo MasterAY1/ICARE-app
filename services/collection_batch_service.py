@@ -190,6 +190,70 @@ def _strip_client_suffix(raw_cid: Any) -> str:
     return s.strip()
 
 
+def _is_valid_group_uuid(val: Any) -> bool:
+    if not val or str(val) == "00000000-0000-0000-0000-000000000000":
+        return False
+    try:
+        u = uuid.UUID(str(val))
+        return u.int != 0
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+def _resolve_group_uuid(
+    uow: SupabaseUnitOfWork,
+    group_name: str,
+    branch: str,
+    candidate_group_id: Any = None,
+) -> Optional[str]:
+    """Resolve canonical groups.group_id UUID from an explicit ID or disambiguated group name."""
+    if _is_valid_group_uuid(candidate_group_id):
+        return str(candidate_group_id)
+    g_id_val: Optional[str] = None
+    if not group_name:
+        return None
+    try:
+        grp_branch_uuid = None
+        try:
+            grp_branch_uuid = FinancialPostingEngine._resolve_branch_id(uow, branch)
+        except Exception:
+            grp_branch_uuid = None
+        m = re.match(r"^(.+?)\s*\(\s*#(\d+)(?:\s*-\s*[^)]+)?\s*\)$", group_name)
+        if m:
+            base_gname = m.group(1).strip()
+            g_num = m.group(2).strip()
+            q_g = uow.client.table("groups").select("group_id").eq("group_number", g_num).ilike("name", base_gname)
+            if grp_branch_uuid:
+                q_g = q_g.eq("branch_id", grp_branch_uuid)
+            res_g = q_g.execute()
+            if res_g.data:
+                g_id_val = res_g.data[0]["group_id"]
+            if not g_id_val:
+                q_num = uow.client.table("groups").select("group_id").eq("group_number", g_num)
+                if grp_branch_uuid:
+                    q_num = q_num.eq("branch_id", grp_branch_uuid)
+                res_num = q_num.execute()
+                if res_num.data:
+                    g_id_val = res_num.data[0]["group_id"]
+        if not _is_valid_group_uuid(g_id_val):
+            q_name = uow.client.table("groups").select("group_id").eq("name", group_name)
+            if grp_branch_uuid:
+                q_name = q_name.eq("branch_id", grp_branch_uuid)
+            res_name = q_name.execute()
+            if res_name.data:
+                g_id_val = res_name.data[0]["group_id"]
+            else:
+                q_ci = uow.client.table("groups").select("group_id").ilike("name", group_name)
+                if grp_branch_uuid:
+                    q_ci = q_ci.eq("branch_id", grp_branch_uuid)
+                res_ci = q_ci.execute()
+                if res_ci.data:
+                    g_id_val = res_ci.data[0]["group_id"]
+    except Exception as ex_resolve:
+        logger.warning(f"[GROUP RESOLVE WARNING] Failed resolving group_id for '{group_name}': {ex_resolve}")
+    return g_id_val if _is_valid_group_uuid(g_id_val) else None
+
+
 def save_repayment(
     data: Dict[str, Any],
     override_uow: Optional[SupabaseUnitOfWork] = None,
@@ -197,6 +261,7 @@ def save_repayment(
     loan_cache: Optional[Dict[Any, str]] = None,
     skip_repayment: bool = False,
     skip_savings: bool = False,
+    skip_group_savings: bool = False,
     skip_misc: bool = False,
     skip_fees: bool = False,
     known_exists: Optional[bool] = None,
@@ -296,57 +361,12 @@ def save_repayment(
             # 1. Route Group Savings
             if not skip_savings and str(client_id).startswith('GROUP-'):
                 group_name = str(client_id).replace('GROUP-', '').strip()
-                g_id_val = data.get('group_id') or data.get('Group ID') or db_data.get('group_id')
-
-                def is_valid_group_uuid(val):
-                    if not val or str(val) == "00000000-0000-0000-0000-000000000000":
-                        return False
-                    try:
-                        u = uuid.UUID(str(val))
-                        return u.int != 0
-                    except (ValueError, TypeError, AttributeError):
-                        return False
-
-                if not is_valid_group_uuid(g_id_val):
-                    try:
-                        grp_branch_uuid = None
-                        try:
-                            grp_branch_uuid = FinancialPostingEngine._resolve_branch_id(uow, branch)
-                        except Exception:
-                            grp_branch_uuid = None
-                        m = re.match(r"^(.+?)\s*\(\s*#(\d+)(?:\s*-\s*[^)]+)?\s*\)$", group_name)
-                        if m:
-                            base_gname = m.group(1).strip()
-                            g_num = m.group(2).strip()
-                            q_g = uow.client.table("groups").select("group_id").eq("group_number", g_num).ilike("name", base_gname)
-                            if grp_branch_uuid:
-                                q_g = q_g.eq("branch_id", grp_branch_uuid)
-                            res_g = q_g.execute()
-                            if res_g.data:
-                                g_id_val = res_g.data[0]["group_id"]
-                            if not g_id_val:
-                                q_num = uow.client.table("groups").select("group_id").eq("group_number", g_num)
-                                if grp_branch_uuid:
-                                    q_num = q_num.eq("branch_id", grp_branch_uuid)
-                                res_num = q_num.execute()
-                                if res_num.data:
-                                    g_id_val = res_num.data[0]["group_id"]
-                        if not is_valid_group_uuid(g_id_val):
-                            q_name = uow.client.table("groups").select("group_id").eq("name", group_name)
-                            if grp_branch_uuid:
-                                q_name = q_name.eq("branch_id", grp_branch_uuid)
-                            res_name = q_name.execute()
-                            if res_name.data:
-                                g_id_val = res_name.data[0]["group_id"]
-                            else:
-                                q_ci = uow.client.table("groups").select("group_id").ilike("name", group_name)
-                                if grp_branch_uuid:
-                                    q_ci = q_ci.eq("branch_id", grp_branch_uuid)
-                                res_ci = q_ci.execute()
-                                if res_ci.data:
-                                    g_id_val = res_ci.data[0]["group_id"]
-                    except Exception as ex_resolve:
-                        logger.warning(f"[GROUP RESOLVE WARNING] Failed resolving group_id for '{group_name}': {ex_resolve}")
+                g_id_val = _resolve_group_uuid(
+                    uow,
+                    group_name,
+                    branch,
+                    data.get('group_id') or data.get('Group ID') or db_data.get('group_id'),
+                )
 
                 sav_id_val = data.get('savings_tx_id') or data.get('tx_id')
                 sav_idem_key = data.get('savings_idempotency_key') or data.get('idempotency_key') or sav_id_val
@@ -380,7 +400,7 @@ def save_repayment(
                 )
                 return
 
-            # Accumulate all member-level operations (savings, repayment, schedule, status, payoff/overdue, misc, fees, assets, bank, expenses)
+            # Accumulate all member-level operations (savings, inline group savings, repayment, schedule, status, payoff/overdue, misc, fees, assets, bank, expenses)
             # into a SINGLE atomic_execute_operations RPC call.
             member_ops: List[Dict[str, Any]] = []
             cp_record_args: Optional[Dict[str, Any]] = None
@@ -389,6 +409,7 @@ def save_repayment(
             if not skip_savings and (savings_dep > 0 or savings_wd > 0):
                 sav_id_val = data.get('savings_tx_id') or data.get('tx_id')
                 sav_idem_key = data.get('savings_idempotency_key') or data.get('idempotency_key') or sav_id_val
+                sav_remarks_val = data.get('savings_remarks') or db_data.get('note')
                 SavingsService.post_individual_savings(
                     uow,
                     client_id,
@@ -397,13 +418,47 @@ def save_repayment(
                     officer,
                     savings_dep,
                     savings_wd,
-                    remarks=db_data.get('note'),
+                    remarks=sav_remarks_val,
                     posting_date=p_date,
                     savings_id=sav_id_val,
                     idempotency_key=sav_idem_key,
                     defer_operations=member_ops,
                     allow_closed_date=allow_closed_date
                 )
+
+            # 3b. Route Inline Group Savings in the SAME atomic transaction (Single Client Quick Entry)
+            inline_group_dep = float(data.get('inline_group_savings_deposit') or 0.0)
+            if inline_group_dep <= 0.0 and not str(client_id).startswith('GROUP-') and not str(client_id).startswith('GLOBAL-'):
+                inline_group_dep = group_dep
+            if not skip_group_savings and inline_group_dep > 0 and not str(client_id).startswith('GROUP-') and not str(client_id).startswith('GLOBAL-'):
+                grp_name_val = str(data.get('Group Name') or data.get('group_name') or '').strip()
+                if grp_name_val and grp_name_val != "Ungrouped":
+                    g_id_val = _resolve_group_uuid(
+                        uow,
+                        grp_name_val,
+                        branch,
+                        data.get('group_id') or data.get('Group ID') or db_data.get('group_id'),
+                    )
+                    gsav_id_val = data.get('group_savings_tx_id')
+                    gsav_idem_key = data.get('group_savings_idempotency_key') or gsav_id_val
+                    gsav_remarks = data.get('group_savings_remarks') or f"Group Savings Deposit from {client_name}"
+                    SavingsService.post_group_savings(
+                        uow,
+                        grp_name_val,
+                        branch,
+                        officer,
+                        inline_group_dep,
+                        0.0,
+                        remarks=gsav_remarks,
+                        posting_date=p_date,
+                        group_id=g_id_val,
+                        group_savings_id=gsav_id_val,
+                        idempotency_key=gsav_idem_key,
+                        actor_username=data.get('actor_username'),
+                        actor_role=data.get('actor_role'),
+                        defer_operations=member_ops,
+                        allow_closed_date=allow_closed_date,
+                    )
 
             # 4. Route Loan Repayment (including explicit NOT_PAID / 0 collection records)
             raw_p_status = str(data.get('Payment Status') or data.get('payment_status') or db_data.get('payment_status') or "PAID").upper()
@@ -422,15 +477,22 @@ def save_repayment(
                         else:
                             active_loan_id = loan_cache.get(client_id)
                     if not active_loan_id:
-                        res_l = uow.client.table("loans").select("loan_id, product_category, active_credit, extra_fields").eq("client_id", client_id).eq("status", "Active").execute()
-                        if res_l.data:
+                        res_l = (
+                            uow.client.table("loans")
+                            .select("loan_id, product_category, active_credit, extra_fields, status, is_deleted")
+                            .eq("client_id", client_id)
+                            .in_("status", ["Active", "ACTIVE", "Disbursed", "Approved", "Defaulter", "DEFAULTER"])
+                            .execute()
+                        )
+                        open_rows_l = [l for l in (res_l.data or []) if not l.get("is_deleted")]
+                        if open_rows_l:
                             matching = [
-                                l for l in res_l.data if (
+                                l for l in open_rows_l if (
                                     (is_asset_target and (l.get('product_category') == 'Asset' or 'asset' in str(l.get('product_category') or '').lower() or (l.get('extra_fields') or {}).get('is_asset'))) or
                                     (not is_asset_target and not (l.get('product_category') == 'Asset' or 'asset' in str(l.get('product_category') or '').lower() or (l.get('extra_fields') or {}).get('is_asset')))
                                 )
                             ]
-                            active_loan_id = matching[0]["loan_id"] if matching else res_l.data[0]["loan_id"]
+                            active_loan_id = matching[0]["loan_id"] if matching else open_rows_l[0]["loan_id"]
                             if loan_cache is not None:
                                 loan_cache[(client_id, "Asset" if is_asset_target else "Finance")] = active_loan_id
                                 if not is_asset_target:
@@ -878,6 +940,13 @@ def save_repayments(
             d['savings_idempotency_key'] = d['savings_tx_id']
         if not d.get('misc_idempotency_key'):
             d['misc_idempotency_key'] = d['misc_tx_id']
+        is_grp_item = str(cid).startswith('GROUP-')
+        inline_gsav_val = 0.0 if is_grp_item else float(d.get('inline_group_savings_deposit') or d.get('Group Savings Deposit') or 0.0)
+        if inline_gsav_val > 0:
+            if not d.get('group_savings_tx_id'):
+                d['group_savings_tx_id'] = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{batch_id}_{cid}_{idx}_gsav"))
+            if not d.get('group_savings_idempotency_key'):
+                d['group_savings_idempotency_key'] = d['group_savings_tx_id']
 
     report = {
         "batch_id": batch_id,
@@ -934,9 +1003,11 @@ def save_repayments(
             if all_resolved_cids:
                 try:
                     res_l = uow.client.table("loans").select(
-                        "loan_id, client_id, product_category, active_credit, total_due, loan_amount, loan_repay, branch_id, officer_id, status, start_date, extra_fields, loan_products(name, repayment_cycle, installments)"
-                    ).in_("client_id", list(set(all_resolved_cids))).eq("status", "Active").execute()
+                        "loan_id, client_id, product_category, active_credit, total_due, loan_amount, loan_repay, branch_id, officer_id, status, start_date, is_deleted, extra_fields, loan_products(name, repayment_cycle, installments)"
+                    ).in_("client_id", list(set(all_resolved_cids))).in_("status", ["Active", "ACTIVE", "Disbursed", "Approved", "Defaulter", "DEFAULTER"]).execute()
                     for row in (res_l.data or []):
+                        if row.get("is_deleted"):
+                            continue
                         is_asset_l = bool(row.get('product_category') == 'Asset' or 'asset' in str(row.get('product_category') or '').lower() or (row.get('extra_fields') or {}).get('is_asset'))
                         cat_key = "Asset" if is_asset_l else "Finance"
                         loan_cache[(row["client_id"], cat_key)] = row["loan_id"]
@@ -968,9 +1039,13 @@ def save_repayments(
                 except Exception as ex_pr:
                     logger.debug(f"Pre-flight repayments lookup notice: {ex_pr}")
 
-            # 2. Idempotency Check: Pre-fetch existing records across repayments, savings, misc, and fees
+            # 2. Idempotency Check: Pre-fetch existing records across repayments, savings, inline group savings, misc, and fees
             all_tx_ids = [d['tx_id'] for d in data_list if d.get('tx_id') and is_valid_uuid(d['tx_id'])]
             all_sav_ids = [d['savings_tx_id'] for d in data_list if d.get('savings_tx_id') and is_valid_uuid(d['savings_tx_id'])]
+            all_gsav_ids = [
+                d['group_savings_tx_id'] for d in data_list
+                if d.get('group_savings_tx_id') and is_valid_uuid(d['group_savings_tx_id'])
+            ]
             all_misc_ids = [
                 d['misc_tx_id'] for d in data_list
                 if d.get('misc_tx_id') and is_valid_uuid(d['misc_tx_id'])
@@ -1008,6 +1083,14 @@ def save_repayments(
                 except Exception as e:
                     logger.warning(f"[IDEMPOTENCY] Error checking existing group savings: {e}")
 
+            existing_gsav_ids = set()
+            if all_gsav_ids:
+                try:
+                    res_ex_inline_gsav = uow.client.table("group_savings").select("id").in_("id", all_gsav_ids).execute()
+                    existing_gsav_ids.update({s["id"] for s in (res_ex_inline_gsav.data or [])})
+                except Exception as e:
+                    logger.warning(f"[IDEMPOTENCY] Error checking existing inline group savings: {e}")
+
             existing_misc_ids = set()
             if all_misc_ids:
                 try:
@@ -1028,11 +1111,15 @@ def save_repayments(
             for data in data_list:
                 rep_tx_id = data.get('tx_id')
                 sav_tx_id = data.get('savings_tx_id')
+                gsav_tx_id = data.get('group_savings_tx_id')
                 misc_tx_id = data.get('misc_tx_id')
                 fee_ref = data.get('fee_reference')
 
+                is_group_row = str(data.get('Client ID') or data.get('client_id') or '').startswith('GROUP-')
                 l_rep = float(data.get('Loan Repayment Amount') or data.get('amount_paid') or 0.0)
                 s_dep = float(data.get('Savings Amount') or data.get('savings_amount') or 0.0)
+                inline_gsav = 0.0 if is_group_row else float(data.get('inline_group_savings_deposit') or data.get('Group Savings Deposit') or 0.0)
+                item_savings = s_dep + inline_gsav
                 misc_amt = float(data.get('Misc Fees') or data.get('misc_fees') or 0.0)
                 app_amt = float(data.get('App Fee') or data.get('app_fee') or data.get('processing_fee_paid') or 0.0)
                 pb_amt = float(data.get('Pass Book Bonus') or data.get('passbook_bonus') or data.get('pass_book_paid') or 0.0)
@@ -1047,6 +1134,7 @@ def save_repayments(
 
                 is_rep_done = bool(rep_tx_id and rep_tx_id in existing_rep_ids)
                 is_sav_done = bool(sav_tx_id and sav_tx_id in existing_sav_ids)
+                is_gsav_done = bool(gsav_tx_id and gsav_tx_id in existing_gsav_ids)
                 is_misc_done = bool(misc_tx_id and misc_tx_id in existing_misc_ids)
                 is_fees_done = bool(fee_ref and fee_ref in existing_fee_refs)
 
@@ -1054,6 +1142,7 @@ def save_repayments(
 
                 rep_needed = (l_rep > 0 or is_not_paid_mark)
                 sav_needed = (s_dep > 0)
+                gsav_needed = (inline_gsav > 0)
                 misc_needed = (misc_amt > 0)
                 fees_needed = ((app_amt + pb_amt + cfd_amt + bon_amt + cf_amt) > 0)
                 asset_only_needed = ((cc_amt + acr_amt) > 0)
@@ -1062,9 +1151,10 @@ def save_repayments(
                     not asset_only_needed and
                     (not rep_needed or is_rep_done) and
                     (not sav_needed or is_sav_done) and
+                    (not gsav_needed or is_gsav_done) and
                     (not misc_needed or is_misc_done) and
                     (not fees_needed or is_fees_done) and
-                    (is_rep_done or is_sav_done or is_misc_done or is_fees_done)
+                    (is_rep_done or is_sav_done or is_gsav_done or is_misc_done or is_fees_done)
                 )
 
                 if already_saved_fully:
@@ -1072,7 +1162,7 @@ def save_repayments(
                     report["items"].append({
                         "client": c_name,
                         "repayment": l_rep,
-                        "savings": s_dep,
+                        "savings": item_savings,
                         "fees": item_fees,
                         "status": "Recovered (Already Saved)"
                     })
@@ -1091,6 +1181,7 @@ def save_repayments(
                     )
                     if _save_fn is save_repayment:
                         call_kwargs.update(
+                            skip_group_savings=is_gsav_done,
                             skip_misc=is_misc_done,
                             skip_fees=is_fees_done,
                             allow_closed_date=allow_closed_date,
@@ -1098,32 +1189,45 @@ def save_repayments(
                     _save_fn(data, **call_kwargs)
                     any_new_records = True
                     report["new_processed"] += 1
-                    if repayments_cache is not None and not is_rep_done and l_rep > 0:
+                    if not is_rep_done and l_rep > 0 and not is_not_paid_mark:
                         cid_raw = data.get('Client ID') or data.get('client_id')
                         stripped_cid = _strip_client_suffix(cid_raw)
                         c_uuid = client_cache.get(str(cid_raw).strip(), client_cache.get(stripped_cid, stripped_cid)) if client_cache else stripped_cid
                         a_lid = data.get('loan_id') or (loan_cache.get(c_uuid) if loan_cache else None)
                         if a_lid:
-                            repayments_cache.setdefault(a_lid, []).append({
-                                'id': data.get('tx_id'),
-                                'amount_paid': l_rep,
-                                'loan_id': a_lid
-                            })
+                            if repayments_cache is not None:
+                                repayments_cache.setdefault(a_lid, []).append({
+                                    'id': data.get('tx_id'),
+                                    'amount_paid': l_rep,
+                                    'loan_id': a_lid
+                                })
+                            if schedule_cache is not None and a_lid in schedule_cache:
+                                rem_apply = l_rep
+                                for sch_r in schedule_cache[a_lid]:
+                                    if rem_apply <= 0:
+                                        break
+                                    t_d = float(sch_r.get('total_due') or 0.0)
+                                    p_d = float(sch_r.get('paid_amount') or 0.0)
+                                    gap = max(0.0, t_d - p_d)
+                                    if gap > 0:
+                                        applied = min(rem_apply, gap)
+                                        sch_r['paid_amount'] = round(p_d + applied, 2)
+                                        rem_apply = max(0.0, rem_apply - applied)
                     status_lbl = "Recorded (NOT PAID)" if (is_not_paid_mark and l_rep == 0) else "Processed"
-                    if (is_rep_done or is_sav_done or is_misc_done or is_fees_done) and not (is_not_paid_mark and l_rep == 0):
+                    if (is_rep_done or is_sav_done or is_gsav_done or is_misc_done or is_fees_done) and not (is_not_paid_mark and l_rep == 0):
                         status_lbl = "Completed (Partial Recovery)"
                     report["items"].append({
                         "client": c_name,
                         "repayment": l_rep,
-                        "savings": s_dep,
+                        "savings": item_savings,
                         "fees": item_fees,
                         "status": status_lbl
                     })
 
                 report["total_repayment"] += l_rep
-                report["total_savings"] += s_dep
+                report["total_savings"] += item_savings
                 report["total_fees"] += item_fees
-                report["total_cash"] += (l_rep + s_dep + item_fees)
+                report["total_cash"] += (l_rep + item_savings + item_fees)
 
                 # capture branch, officer and date for final rebuild
                 if not branch_id_to_rebuild and ('Branch' in data or 'branch' in data):

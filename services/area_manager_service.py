@@ -229,26 +229,30 @@ class AreaManagerService:
         open_branch_ids = [bid for bid in branch_ids if bid not in closed_branch_ids]
         open_branches_count = len(open_branch_ids)
 
-        # 2. Consolidated Loans & Portfolio (Active Credit, Active Clients, Defaulters via idx_loans_branch_status)
+        # 2. Consolidated Loans & Portfolio (Active + Defaulter open loans, soft-deletes excluded)
         total_active_clients = 0
         total_active_credit = 0.0
         total_defaulters = 0
         try:
-            ac_res = uow.client.table("loans").select("loan_id, client_id, branch_id, active_credit, status") \
-                .in_("branch_id", branch_ids) \
-                .in_("status", ["ACTIVE", "Active", "Approved", "DEFAULTER", "Defaulter"]) \
+            ac_res = (
+                uow.client.table("loans")
+                .select("loan_id, client_id, branch_id, active_credit, loan_amount, status, is_deleted")
+                .in_("branch_id", branch_ids)
+                .in_("status", ["ACTIVE", "Active", "Approved", "Disbursed", "DEFAULTER", "Defaulter"])
                 .execute()
+            )
 
             branch_active_clients = {bid: set() for bid in branch_ids}
             for l in (ac_res.data or []):
-                st = str(l.get("status") or "").strip()
+                if l.get("is_deleted"):
+                    continue
+                st = str(l.get("status") or "").strip().upper()
                 bid = l.get("branch_id")
-                if st in ("ACTIVE", "Active", "Approved"):
-                    cid = l.get("client_id")
-                    if bid in branch_active_clients and cid:
-                        branch_active_clients[bid].add(cid)
-                    total_active_credit += float(l.get("active_credit") or 0.0)
-                elif st in ("DEFAULTER", "Defaulter"):
+                cid = l.get("client_id")
+                if bid in branch_active_clients and cid:
+                    branch_active_clients[bid].add(cid)
+                total_active_credit += float(l.get("active_credit") or l.get("loan_amount") or 0.0)
+                if st == "DEFAULTER":
                     total_defaulters += 1
             total_active_clients = sum(len(cids) for cids in branch_active_clients.values())
         except Exception:
@@ -302,10 +306,34 @@ class AreaManagerService:
             except Exception:
                 pass
 
-        # Regional weighted PAR%
+        # Regional Option A weighted PAR% & Overdue Recoveries (strictly scoped to AM branch_ids!)
         regional_par = "0.0%"
+        reg_par_pct = 0.0
+        reg_par_band = {"tier": "HEALTHY", "label": "Healthy", "color_key": "green"}
+        reg_overdue_amt = 0.0
+        reg_overdue_recovered = 0.0
+        reg_recovery_events = 0
+        reg_recovery_rate = 0.0
         try:
-            regional_par = DashboardService.calculate_par_pct(uow)
+            from services.overdue_metrics_service import OverdueMetricsService
+            reg_snap = OverdueMetricsService.compute_overdue_and_par_snapshot(
+                uow,
+                branch_ids=branch_ids,
+                evaluation_date=target_date,
+                recovery_start_date=target_date.replace(day=1),
+                recovery_end_date=target_date,
+            )
+            regional_par = str(reg_snap.get("par_str") or "0.0%")
+            reg_par_pct = float(reg_snap.get("par_pct") or 0.0)
+            reg_par_band = reg_snap.get("par_band") or reg_par_band
+            reg_overdue_amt = float(reg_snap.get("total_overdue_amount") or 0.0)
+            reg_overdue_recovered = float(reg_snap.get("total_overdue_recovered") or 0.0)
+            reg_recovery_events = int(reg_snap.get("recovery_events_count") or 0)
+            reg_recovery_rate = float(reg_snap.get("recovery_rate_pct") or 0.0)
+            if total_active_credit <= 0 and float(reg_snap.get("total_active_credit") or 0.0) > 0:
+                total_active_credit = float(reg_snap["total_active_credit"])
+            if total_defaulters == 0 and int(reg_snap.get("defaulters_count") or 0) > 0:
+                total_defaulters = int(reg_snap["defaulters_count"])
         except Exception:
             regional_par = "0.0%"
 
@@ -326,7 +354,13 @@ class AreaManagerService:
             "vault_cash_acct_1000": total_vault_cash,
             "par": regional_par,
             "defaulters_count": total_defaulters,
-            "assigned_branches": branch_names
+            "assigned_branches": branch_names,
+            "overdue_amount": reg_overdue_amt,
+            "overdue_recovered": reg_overdue_recovered,
+            "recovery_events_count": reg_recovery_events,
+            "recovery_rate_pct": reg_recovery_rate,
+            "par_pct": reg_par_pct,
+            "par_band": reg_par_band,
         }
 
     @classmethod
@@ -419,18 +453,39 @@ class AreaManagerService:
         except Exception:
             pass
 
-        # 4. Defaulters count batch query
+        # 4. Defaulters & Option A Overdue/PAR/Recovery Regional Snapshot
         defaulters_by_branch = {}
         try:
-            d_res = uow.client.table("loans").select("branch_id, loan_id") \
-                .in_("branch_id", assigned_bids) \
-                .in_("status", ["DEFAULTER", "Defaulter"]) \
+            d_res = (
+                uow.client.table("loans")
+                .select("branch_id, loan_id, is_deleted")
+                .in_("branch_id", assigned_bids)
+                .in_("status", ["DEFAULTER", "Defaulter"])
                 .execute()
+            )
             for d in (d_res.data or []):
+                if d.get("is_deleted"):
+                    continue
                 bid_k = str(d.get("branch_id"))
                 defaulters_by_branch[bid_k] = defaulters_by_branch.get(bid_k, 0) + 1
         except Exception:
             pass
+
+        matrix_ov_by_branch: Dict[str, Dict[str, Any]] = {}
+        try:
+            from services.overdue_metrics_service import OverdueMetricsService
+            rec_s_dt = start_date or target_date.replace(day=1)
+            rec_e_dt = end_date or target_date
+            m_snap = OverdueMetricsService.compute_overdue_and_par_snapshot(
+                uow,
+                branch_ids=assigned_bids,
+                evaluation_date=target_date,
+                recovery_start_date=rec_s_dt,
+                recovery_end_date=rec_e_dt,
+            )
+            matrix_ov_by_branch = m_snap.get("by_branch") or {}
+        except Exception:
+            matrix_ov_by_branch = {}
 
         # 5. Area EOD confirmations batch query
         eod_by_branch = {}
@@ -545,14 +600,26 @@ class AreaManagerService:
             # 4. Vault Cash (Account 1000)
             vault_cash = max(0.0, vault_cash_by_branch.get(bid_s, 0.0))
 
-            # 5. PAR & Defaulters
-            b_par = "0.0%"
-            try:
-                b_par = DashboardService.calculate_par_pct(uow, bid)
-            except Exception:
-                pass
+            # 5. PAR & Defaulters (from regional Option A snapshot)
+            b_ov = matrix_ov_by_branch.get(bid_s, {})
+            if b_ov:
+                b_par = str(b_ov.get("par_str") or "0.0%")
+                b_par_pct = float(b_ov.get("par_pct") or 0.0)
+                b_par_band = b_ov.get("par_band")
+                b_ov_amt = float(b_ov.get("overdue_amount") or 0.0)
+                b_ov_rec = float(b_ov.get("overdue_recovered") or 0.0)
+                b_rec_cnt = int(b_ov.get("recovery_events_count") or 0)
+                b_rec_rate = float(b_ov.get("recovery_rate_pct") or 0.0)
+            else:
+                b_par = "0.0%"
+                b_par_pct = 0.0
+                b_par_band = {"tier": "HEALTHY", "label": "Healthy", "color_key": "green"}
+                b_ov_amt = 0.0
+                b_ov_rec = 0.0
+                b_rec_cnt = 0
+                b_rec_rate = 0.0
 
-            b_defaulters = defaulters_by_branch.get(bid_s, 0)
+            b_defaulters = defaulters_by_branch.get(bid_s, int(b_ov.get("defaulters_count") or 0) if b_ov else 0)
 
             # 6. EOD & Cashbook Status
             eod_status = "PENDING"
@@ -633,9 +700,15 @@ class AreaManagerService:
                 "active_credit_disbursed_amount": active_credit_disbursed_amount,
                 "full_payments_count": full_payments_count,
                 "full_payments_active_credit": full_payments_active_credit,
+                "net_loan_count": net_loan_count,
                 "net_loan_book_growth": net_loan_book_growth,
                 "net_active_credit_volume": net_loan_book_growth,
-                "net_loan_count": net_loan_count,
+                "overdue_amount": b_ov_amt,
+                "overdue_recovered": b_ov_rec,
+                "recovery_events_count": b_rec_cnt,
+                "recovery_rate_pct": b_rec_rate,
+                "par_pct": b_par_pct,
+                "par_band": b_par_band,
             })
 
         return matrix
@@ -681,23 +754,39 @@ class AreaManagerService:
         except Exception:
             cos = []
 
+        branch_ov_by_officer: Dict[str, Dict[str, Any]] = {}
+        try:
+            from services.overdue_metrics_service import OverdueMetricsService
+            b_snap_off = OverdueMetricsService.compute_overdue_and_par_snapshot(
+                uow,
+                branch_id=branch_id,
+                evaluation_date=e_date,
+                recovery_start_date=s_date,
+                recovery_end_date=e_date,
+            )
+            branch_ov_by_officer = b_snap_off.get("by_officer") or {}
+        except Exception:
+            branch_ov_by_officer = {}
+
         for co in cos:
             co_id = str(co.id)
             co_uname = co.username or "Unknown"
             co_fname = co.full_name or co_uname
 
-            # 1. Active Clients & Active Portfolio
+            # 1. Active & Defaulter Open Loans Portfolio
             active_clients_count = 0
             active_portfolio = 0.0
             total_active_credit = 0.0
 
             try:
-                res_act = uow.client.table("loans") \
-                    .select("loan_id, client_id, active_credit, loan_amount, total_due, status") \
-                    .eq("officer_id", co_id) \
-                    .in_("status", ["ACTIVE", "Active", "Approved"]) \
+                res_act = (
+                    uow.client.table("loans")
+                    .select("loan_id, client_id, active_credit, loan_amount, total_due, status, is_deleted")
+                    .eq("officer_id", co_id)
+                    .in_("status", ["ACTIVE", "Active", "Approved", "Disbursed", "Defaulter", "DEFAULTER"])
                     .execute()
-                act_loans = res_act.data or []
+                )
+                act_loans = [r for r in (res_act.data or []) if not r.get("is_deleted")]
                 cids = set()
                 for l in act_loans:
                     cid = str(l.get("client_id") or "")
@@ -823,15 +912,13 @@ class AreaManagerService:
             except Exception:
                 compliance = 0.0
 
-            par_str = "0.0%"
-            try:
-                q_od = uow.client.table("loans").select("loan_amount").eq("officer_id", co_id).in_("status", ["DEFAULTER", "Defaulter"]).execute()
-                od_sum = sum(float(l.get("loan_amount") or 0.0) for l in (q_od.data or []))
-                if total_active_credit > 0 and od_sum > 0:
-                    par_pct_val = round((od_sum / total_active_credit) * 100.0, 1)
-                    par_str = f"{par_pct_val}%"
-            except Exception:
-                pass
+            o_ov = branch_ov_by_officer.get(co_id, {})
+            par_str = str(o_ov.get("par_str") or "0.0%")
+            ov_amt_o = float(o_ov.get("overdue_amount") or 0.0)
+            ov_rec_o = float(o_ov.get("overdue_recovered") or 0.0)
+            rec_rate_o = float(o_ov.get("recovery_rate_pct") or 0.0)
+            def_cnt_o = int(o_ov.get("defaulters_count") or 0)
+            par_band_o = o_ov.get("par_band") or {"tier": "HEALTHY", "label": "Healthy", "color_key": "green"}
 
             net_cnt = co_disb_cnt - co_fp_cnt
             net_vol = co_act_amt - co_fp_amt
@@ -850,7 +937,12 @@ class AreaManagerService:
                 "net_loan_count": net_cnt,
                 "net_active_credit_volume": net_vol,
                 "compliance_pct": compliance,
-                "par_pct": par_str
+                "par_pct": par_str,
+                "overdue_amount": ov_amt_o,
+                "overdue_recovered": ov_rec_o,
+                "recovery_rate_pct": rec_rate_o,
+                "defaulters_count": def_cnt_o,
+                "par_band": par_band_o,
             })
 
         officers_list.sort(key=lambda x: x["active_portfolio"], reverse=True)
@@ -894,23 +986,37 @@ class AreaManagerService:
                     .gt("loan_amount", 300000) \
                     .order("date", desc=True) \
                     .execute()
+                am_hist_cache: Dict[str, Optional[Dict[str, Any]]] = {}
+                from services.client_risk_rating_service import ClientRiskRatingService
                 for row in (res_l.data or []):
                     c_info = row.get("clients") or {}
                     u_info = row.get("app_users") or {}
                     p_info = row.get("loan_products") or {}
                     b_info = row.get("branches") or {}
+                    cid_str = str(row.get("client_id") or "")
+                    if cid_str and cid_str not in am_hist_cache:
+                        try:
+                            am_hist_cache[cid_str] = ClientRiskRatingService.compute_permanent_credit_history(uow, cid_str)
+                        except Exception:
+                            am_hist_cache[cid_str] = None
+                    c_hist = am_hist_cache.get(cid_str)
                     pending_loans.append({
                         "loan_id": str(row.get("loan_id")),
                         "branch_id": str(row.get("branch_id")),
                         "branch_name": b_info.get("name") or "Unknown Branch",
-                        "client_id": str(row.get("client_id")),
+                        "client_id": cid_str,
                         "client_name": c_info.get("name") or "Unknown Client",
                         "client_code": c_info.get("client_code") or "",
                         "officer": u_info.get("full_name") or u_info.get("username") or "Officer",
                         "loan_product": p_info.get("name") or row.get("product_category") or "Standard Loan",
                         "loan_amount": float(row.get("loan_amount") or 0.0),
                         "application_date": str(row.get("date"))[:10] if row.get("date") else date_str,
-                        "escalation_reason": f"High-Value loan of ₦{float(row.get('loan_amount') or 0.0):,.0f} exceeds BM approval limit of ₦300,000."
+                        "escalation_reason": f"High-Value loan of ₦{float(row.get('loan_amount') or 0.0):,.0f} exceeds BM approval limit of ₦300,000.",
+                        "qualification_action": c_hist.get("qualification_action") if c_hist else None,
+                        "risk_grade": c_hist.get("risk_grade") if c_hist else None,
+                        "historical_missed_count": int(c_hist.get("historical_missed_count") or 0) if c_hist else 0,
+                        "past_defaulter_flags": int(c_hist.get("past_defaulter_flags") or 0) if c_hist else 0,
+                        "credit_history": c_hist,
                     })
             except Exception:
                 pass
@@ -1578,7 +1684,10 @@ class AreaManagerService:
             ("Today's Actual Collections (₦)", f"₦{reg['today_collected']:,.2f}"),
             ("Regional Collection Compliance (%)", f"{reg['compliance_pct']}%"),
             ("Physical Vault Cash Position (₦)", f"₦{reg['vault_cash_acct_1000']:,.2f}"),
-            ("Portfolio at Risk (PAR 30%)", reg["par"]),
+            ("Regional Portfolio at Risk (PAR %)", reg["par"]),
+            ("Overdue Arrears (₦)", f"₦{reg.get('overdue_amount', 0.0):,.2f}"),
+            ("Overdue Recovered MTD (₦)", f"₦{reg.get('overdue_recovered', 0.0):,.2f}"),
+            ("Overdue Recovery Rate (%)", f"{reg.get('recovery_rate_pct', 0.0)}%"),
             ("Clients with Defaulter Status", reg["defaulters_count"]),
         ]
 
@@ -1602,6 +1711,7 @@ class AreaManagerService:
         cols = [
             "Branch Name", "Branch Manager", "Expected Repayment (₦)", "Actual Collection (₦)",
             "Outstanding (₦)", "Compliance %", "Vault Cash Acct 1000 (₦)", "PAR %",
+            "Overdue Arrears (₦)", "Overdue Recovered (₦)", "Recovery Rate (%)",
             "Defaulters", "Cash Variance (₦)", "EOD Status", "Operational Status"
         ]
         for col_idx, col_name in enumerate(cols, start=1):
@@ -1618,10 +1728,13 @@ class AreaManagerService:
             ws2.cell(row=row_idx, column=6, value=f"{b['compliance_pct']}%").font = regular_font
             ws2.cell(row=row_idx, column=7, value=b["vault_cash_acct_1000"]).number_format = '#,##0.00'
             ws2.cell(row=row_idx, column=8, value=b["par"]).font = regular_font
-            ws2.cell(row=row_idx, column=9, value=b["defaulters_count"]).font = regular_font
-            ws2.cell(row=row_idx, column=10, value=b["cash_variance"]).number_format = '#,##0.00'
-            ws2.cell(row=row_idx, column=11, value=b["eod_status"]).font = bold_font
-            ws2.cell(row=row_idx, column=12, value=b["operational_status"]).font = regular_font
+            ws2.cell(row=row_idx, column=9, value=b.get("overdue_amount", 0.0)).number_format = '#,##0.00'
+            ws2.cell(row=row_idx, column=10, value=b.get("overdue_recovered", 0.0)).number_format = '#,##0.00'
+            ws2.cell(row=row_idx, column=11, value=f"{b.get('recovery_rate_pct', 0.0)}%").font = regular_font
+            ws2.cell(row=row_idx, column=12, value=b["defaulters_count"]).font = regular_font
+            ws2.cell(row=row_idx, column=13, value=b["cash_variance"]).number_format = '#,##0.00'
+            ws2.cell(row=row_idx, column=14, value=b["eod_status"]).font = bold_font
+            ws2.cell(row=row_idx, column=15, value=b["operational_status"]).font = regular_font
 
             for c in range(1, 13):
                 ws2.cell(row=row_idx, column=c).border = thin_border

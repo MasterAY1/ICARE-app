@@ -163,6 +163,18 @@ final performanceInsightsProvider = FutureProvider.autoDispose
       );
 });
 
+final overdueRecoveriesAuditProvider = FutureProvider.autoDispose
+    .family<OverdueRecoveriesAuditResponseModel, AuditLedgerFilterQuery>((ref, q) {
+  return ref.watch(auditApiServiceProvider).getOverdueRecoveries(
+        dateFrom: q.dateFrom,
+        dateTo: q.dateTo,
+        branchId: q.branchId,
+        officerId: q.officerId,
+        recoveryType: q.filterType.isEmpty ? 'ALL' : q.filterType,
+        search: q.search.isEmpty ? null : q.search,
+      );
+});
+
 void invalidateAllAuditProviders(WidgetRef ref) {
   ref.invalidate(auditMetaProvider);
   ref.invalidate(integrity6WayProvider);
@@ -172,6 +184,7 @@ void invalidateAllAuditProviders(WidgetRef ref) {
   ref.invalidate(loanLedgerProvider);
   ref.invalidate(collectionPerformanceProvider);
   ref.invalidate(withdrawalAuditProvider);
+  ref.invalidate(overdueRecoveriesAuditProvider);
   ref.invalidate(exceptionReportsProvider);
   ref.invalidate(performanceInsightsProvider);
 }

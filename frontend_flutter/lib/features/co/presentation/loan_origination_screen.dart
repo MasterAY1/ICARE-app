@@ -3219,6 +3219,101 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
                         ),
                       ),
                     ),
+                    if (_eligibilityResult!['credit_history'] is Map ||
+                        _eligibilityResult!['qualification_action'] != null) ...[
+                      const SizedBox(height: 10),
+                      Builder(builder: (_) {
+                        final ch = _eligibilityResult!['credit_history'] is Map
+                            ? Map<String, dynamic>.from(_eligibilityResult!['credit_history'] as Map)
+                            : <String, dynamic>{};
+                        final qAction = (_eligibilityResult!['qualification_action'] ??
+                                ch['qualification_action'] ??
+                                'REPEAT')
+                            .toString()
+                            .toUpperCase();
+                        final grade = (_eligibilityResult!['risk_grade'] ?? ch['risk_grade'] ?? 'A').toString();
+                        final mult = (ch['eligibility_multiplier'] as num?)?.toDouble() ?? 1.0;
+                        final missedCnt = ((_eligibilityResult!['historical_missed_count'] ??
+                                    ch['historical_missed_count']) as num?)
+                                ?.toInt() ??
+                            0;
+                        final defFlags = ((_eligibilityResult!['past_defaulter_flags'] ??
+                                    ch['past_defaulter_flags']) as num?)
+                                ?.toInt() ??
+                            0;
+                        final completedLoans = (ch['loans_completed'] as num?)?.toInt() ?? 0;
+                        final recCount = (ch['historical_recovered_count'] as num?)?.toInt() ?? 0;
+                        final recommendation = ch['recommendation']?.toString() ?? '';
+
+                        final variant = qAction == 'UPGRADE'
+                            ? IcareBadgeVariant.success
+                            : (qAction == 'DOWNGRADE'
+                                ? IcareBadgeVariant.warning
+                                : (qAction == 'NOT_QUALIFIED' ? IcareBadgeVariant.danger : IcareBadgeVariant.info));
+                        final actionLabel = qAction == 'NOT_QUALIFIED'
+                            ? 'Not Qualified'
+                            : '${qAction[0]}${qAction.substring(1).toLowerCase()} (${mult.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}x)';
+
+                        return Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: tokens.surface,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: tokens.borderSubtle),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    'Borrower Credit History',
+                                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: tokens.textPrimary),
+                                  ),
+                                  IcareStatusBadge(label: '$actionLabel • Grade $grade', variant: variant, showDot: false),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 12,
+                                runSpacing: 4,
+                                children: [
+                                  Text('Completed: $completedLoans', style: TextStyle(fontSize: 11, color: tokens.textSecondary)),
+                                  Text(
+                                    'Past Missed: $missedCnt',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: missedCnt > 0 ? FontWeight.w700 : FontWeight.normal,
+                                      color: missedCnt > 0 ? tokens.warningText : tokens.textSecondary,
+                                    ),
+                                  ),
+                                  Text('Recoveries: $recCount', style: TextStyle(fontSize: 11, color: tokens.textSecondary)),
+                                  Text(
+                                    'Past Default Flags: $defFlags',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: defFlags > 0 ? FontWeight.w700 : FontWeight.normal,
+                                      color: defFlags > 0 ? tokens.dangerText : tokens.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (recommendation.isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  recommendation,
+                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: tokens.textMuted),
+                                ),
+                              ],
+                            ],
+                          ),
+                        );
+                      }),
+                    ],
                   ],
                 ),
               ),

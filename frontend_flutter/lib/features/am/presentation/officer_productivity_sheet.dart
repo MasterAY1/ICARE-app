@@ -5,6 +5,7 @@ import '../../../../core/theme/icare_motion.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/errors/app_error_formatter.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../core/utils/par_health_utils.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_skeleton_loader.dart';
 import '../data/datasources/am_api_service.dart';
@@ -479,7 +480,7 @@ class _OfficerProductivityModalSheetState extends ConsumerState<OfficerProductiv
                           fontSize: 10,
                           fontWeight: FontWeight.bold,
                           fontFeatures: const [FontFeature.tabularFigures()],
-                          color: o.parPct == '0.0%' ? tokens.successText : tokens.dangerText,
+                          color: classifyParHealth(parseParPct(o.parPct)).textColor(tokens),
                         ),
                       ),
                     ],

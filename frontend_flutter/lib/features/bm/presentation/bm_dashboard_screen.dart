@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/errors/app_error_formatter.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../core/utils/par_health_utils.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
 import '../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../core/offline/connectivity_service.dart';
@@ -1484,6 +1485,10 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
                               children: [
                                 Text(pl.clientName, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: tokens.textPrimary), overflow: TextOverflow.ellipsis),
                                 Text('${pl.clientCode} • ${pl.loanProduct}', style: TextStyle(fontSize: 10.5, color: tokens.textMuted)),
+                                if (pl.qualificationAction != null || pl.historicalMissedCount > 0 || pl.pastDefaulterFlags > 0) ...[
+                                  const SizedBox(height: 4),
+                                  _buildBmCreditHistoryWrap(tokens, pl),
+                                ],
                               ],
                             ),
                           ),
@@ -1615,6 +1620,10 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text('Product: ${pl.loanProduct} | Officer: ${pl.officer}', style: TextStyle(fontSize: 12, color: tokens.textMuted)),
+                          if (pl.qualificationAction != null || pl.historicalMissedCount > 0 || pl.pastDefaulterFlags > 0) ...[
+                            const SizedBox(height: 6),
+                            _buildBmCreditHistoryWrap(tokens, pl),
+                          ],
                         ],
                       ),
                     ),
@@ -1680,6 +1689,34 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
           pageSize: pSize,
           onPageChanged: (newPage) => setState(() => _loanPage = newPage),
         ),
+      ],
+    );
+  }
+
+  Widget _buildBmCreditHistoryWrap(IcareSurfaceTokens tokens, PendingLoanApprovalModel pl) {
+    final action = (pl.qualificationAction ?? 'REPEAT').toUpperCase();
+    final variant = action == 'UPGRADE'
+        ? IcareBadgeVariant.success
+        : (action == 'DOWNGRADE'
+            ? IcareBadgeVariant.warning
+            : (action == 'NOT_QUALIFIED' ? IcareBadgeVariant.danger : IcareBadgeVariant.info));
+    final actionLabel = action == 'NOT_QUALIFIED' ? 'Not Qualified' : '${action[0]}${action.substring(1).toLowerCase()}';
+    final grade = (pl.riskGrade ?? 'A').isEmpty ? 'A' : (pl.riskGrade ?? 'A');
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        IcareStatusBadge(label: '$actionLabel • Grade $grade', variant: variant, showDot: false),
+        if (pl.historicalMissedCount > 0 || pl.pastDefaulterFlags > 0)
+          Text(
+            '${pl.historicalMissedCount} past missed${pl.pastDefaulterFlags > 0 ? ' • Past Default Flag' : ''}',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: pl.pastDefaulterFlags > 0 ? tokens.dangerText : tokens.warningText,
+            ),
+          ),
       ],
     );
   }
@@ -2701,15 +2738,17 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
       isGrand: true,
       subtitle: 'Daily Cash Inflow',
     );
-    final parVal = double.tryParse(bs.par.replaceAll('%', '').trim()) ?? 0.0;
-    final isParHealthy = parVal <= 5.0;
+    final parVal = bs.parPct > 0 ? bs.parPct : parseParPct(bs.par);
+    final parBand = classifyParHealth(parVal);
     final c4 = _buildMetricCard(
       'Portfolio at Risk (PAR)',
       bs.par,
-      icon: isParHealthy ? Icons.verified_user_outlined : Icons.warning_amber_rounded,
-      accentColor: isParHealthy ? tokens.successDot : tokens.dangerDot,
-      deltaColor: isParHealthy ? tokens.successText : tokens.dangerText,
-      subtitle: isParHealthy ? 'Within 5% Target' : 'Exceeds 5% Target',
+      icon: parBand.isHealthy ? Icons.verified_user_outlined : Icons.warning_amber_rounded,
+      accentColor: parBand.dotColor(tokens),
+      deltaColor: parBand.textColor(tokens),
+      subtitle: bs.overdueRecovered > 0
+          ? '${parBand.label} • Rec ${CurrencyFormatter.format(bs.overdueRecovered)}'
+          : '${parBand.label} • ${parBand.rangeHint}',
     );
 
     return LayoutBuilder(

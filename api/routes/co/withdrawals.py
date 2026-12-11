@@ -321,20 +321,24 @@ def get_individual_options(
             raw_loans = []
             for chunk in _chunked(client_ids):
                 res_l = uow.client.table("loans").select(
-                    "loan_id, client_id, loan_amount, active_credit, total_due, product_category, extra_fields, loan_products(name)"
-                ).in_("client_id", chunk).in_("status", ["Active", "Approved", "ACTIVE"]).execute()
+                    "loan_id, client_id, loan_amount, active_credit, total_due, product_category, status, is_deleted, extra_fields, loan_products(name)"
+                ).in_("client_id", chunk).in_("status", ["Active", "Approved", "ACTIVE", "Disbursed", "Defaulter", "DEFAULTER"]).execute()
                 raw_loans.extend(res_l.data or [])
 
-            loan_ids = [l["loan_id"] for l in raw_loans if l.get("loan_id")]
+            loan_ids = [l["loan_id"] for l in raw_loans if l.get("loan_id") and not l.get("is_deleted")]
             repaid_by_loan = _fetch_repaid_totals_by_loan(uow, loan_ids)
 
             for l in raw_loans:
+                if l.get("is_deleted"):
+                    continue
                 cid = l["client_id"]
                 lid = l["loan_id"]
                 lp = l.get("loan_products") or {}
                 l_prod_name = str(lp.get("name") or "")
                 is_asset_l = "asset" in str(l.get("product_category") or "").lower() or "asset" in l_prod_name.lower()
                 prefix = "Asset " if is_asset_l else ""
+                l_status = str(l.get("status") or "Active")
+                status_tag = "[Defaulter] " if l_status.strip().lower() == "defaulter" else ""
 
                 extra = l.get("extra_fields") or {}
                 act_cred = float(l.get("active_credit") or l.get("loan_amount") or 0.0)
@@ -343,7 +347,7 @@ def get_individual_options(
                 paid_amt = repaid_by_loan.get(lid, 0.0)
                 bal = max(0.0, td_base - paid_amt)
 
-                lbl = f"{prefix}Loan {lid[:8]} — Balance: ₦{bal:,.2f} (Active Credit: ₦{act_cred:,.0f})"
+                lbl = f"{status_tag}{prefix}Loan {lid[:8]} — Balance: ₦{bal:,.2f} (Active Credit: ₦{act_cred:,.0f})"
 
                 if cid not in loans_by_client:
                     loans_by_client[cid] = []
@@ -357,7 +361,8 @@ def get_individual_options(
                     balance=bal,
                     is_asset=is_asset_l,
                     label=lbl,
-                    product_name=l_prod_name or ("Asset Loan" if is_asset_l else "Standard Loan")
+                    product_name=l_prod_name or ("Asset Loan" if is_asset_l else "Standard Loan"),
+                    loan_status=l_status
                 ))
         except Exception as e:
             logger.warning(f"Batch fetch loans failed: {e}")
@@ -481,20 +486,24 @@ def get_group_options(
             raw_m_loans = []
             for chunk in _chunked(list(all_member_client_ids)):
                 res_l = uow.client.table("loans").select(
-                    "loan_id, client_id, loan_amount, active_credit, total_due, product_category, extra_fields, loan_products(name)"
-                ).in_("client_id", chunk).in_("status", ["Active", "Approved", "ACTIVE"]).execute().data or []
+                    "loan_id, client_id, loan_amount, active_credit, total_due, product_category, status, is_deleted, extra_fields, loan_products(name)"
+                ).in_("client_id", chunk).in_("status", ["Active", "Approved", "ACTIVE", "Disbursed", "Defaulter", "DEFAULTER"]).execute().data or []
                 raw_m_loans.extend(res_l)
 
-            m_loan_ids = [l["loan_id"] for l in raw_m_loans if l.get("loan_id")]
+            m_loan_ids = [l["loan_id"] for l in raw_m_loans if l.get("loan_id") and not l.get("is_deleted")]
             repaid_by_m_loan = _fetch_repaid_totals_by_loan(uow, m_loan_ids)
 
             for l in raw_m_loans:
+                if l.get("is_deleted"):
+                    continue
                 cid = l["client_id"]
                 lid = l["loan_id"]
                 lp = l.get("loan_products") or {}
                 l_prod_name = str(lp.get("name") or "")
                 is_asset_l = "asset" in str(l.get("product_category") or "").lower() or "asset" in l_prod_name.lower()
                 prefix = "Asset " if is_asset_l else ""
+                l_status = str(l.get("status") or "Active")
+                status_tag = "[Defaulter] " if l_status.strip().lower() == "defaulter" else ""
 
                 extra = l.get("extra_fields") or {}
                 act_cred = float(l.get("active_credit") or l.get("loan_amount") or 0.0)
@@ -502,7 +511,7 @@ def get_group_options(
 
                 paid_amt = repaid_by_m_loan.get(lid, 0.0)
                 bal = max(0.0, td_base - paid_amt)
-                lbl_loan = f"{prefix}Loan {lid[:8]} — Balance: ₦{bal:,.2f} (Active Credit: ₦{act_cred:,.0f})"
+                lbl_loan = f"{status_tag}{prefix}Loan {lid[:8]} — Balance: ₦{bal:,.2f} (Active Credit: ₦{act_cred:,.0f})"
 
                 if cid not in loans_by_member:
                     loans_by_member[cid] = []
@@ -516,7 +525,8 @@ def get_group_options(
                     balance=bal,
                     is_asset=is_asset_l,
                     label=lbl_loan,
-                    product_name=l_prod_name or ("Asset Loan" if is_asset_l else "Standard Loan")
+                    product_name=l_prod_name or ("Asset Loan" if is_asset_l else "Standard Loan"),
+                    loan_status=l_status
                 ))
         except Exception as e:
             logger.warning(f"Batch fetch member loans failed: {e}")
@@ -755,19 +765,21 @@ def _validate_offset_loan(
     expected_client_id: Optional[str] = None,
     expected_group_id: Optional[str] = None,
 ) -> None:
-    """Validate that a target loan exists, is Active/Approved, belongs to expected client/group, and covers offset."""
+    """Validate that a target loan exists, is Active/Approved/Disbursed/Defaulter, belongs to expected client/group, and covers offset."""
     l_res = uow.client.table("loans").select(
-        "loan_id, client_id, status, active_credit, total_due, loan_amount, extra_fields"
+        "loan_id, client_id, status, is_deleted, active_credit, total_due, loan_amount, extra_fields"
     ).eq("loan_id", loan_id).limit(1).execute()
     l_rows = getattr(l_res, "data", None) or []
     if not l_rows or not isinstance(l_rows[0], dict):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target loan not found.")
     l_row = l_rows[0]
+    if l_row.get("is_deleted"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Deleted loans cannot be offset from savings.")
     l_status = str(l_row.get("status") or "").strip().lower()
-    if l_status not in {"active", "approved"}:
+    if l_status not in {"active", "approved", "disbursed", "defaulter"}:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Only Active or Approved loans can be offset from savings (current status: {l_row.get('status')}).",
+            detail=f"Only Active, Approved, Disbursed, or Defaulter loans can be offset from savings (current status: {l_row.get('status')}).",
         )
     loan_cid = str(l_row.get("client_id") or "")
     if expected_client_id and loan_cid and loan_cid != str(expected_client_id):

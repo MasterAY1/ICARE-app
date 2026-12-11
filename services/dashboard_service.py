@@ -146,7 +146,7 @@ class DashboardService:
         q = (
             uow.client.table("loans")
             .select("*, clients(name, client_code), loan_products(name, repayment_cycle, installments)")
-            .in_("status", ["ACTIVE", "Approved", "Active", "Completed"])
+            .in_("status", ["ACTIVE", "Approved", "Active", "Disbursed", "Defaulter", "DEFAULTER", "Completed"])
         )
         if branch_id and branch_id != "All":
             q = q.eq("branch_id", branch_id)
@@ -155,7 +155,7 @@ class DashboardService:
 
         try:
             loans_res = q.execute()
-            all_loans = loans_res.data or []
+            all_loans = [l for l in (loans_res.data or []) if isinstance(l, dict) and not l.get("is_deleted")]
         except Exception:
             all_loans = []
 
@@ -641,9 +641,11 @@ class DashboardService:
                 loans_res = uow.client.table("loans").select("*, clients(name, client_code), loan_products(name, repayment_cycle, installments)").eq("branch_id", branch_id).eq("officer_id", officer_id).execute()
                 l_data = loans_res.data or []
                 active_loans = [
-                    l for l in l_data 
-                    if l.get("status") in ["ACTIVE", "Approved", "Active"] 
-                    or (l.get("status") in ["Completed", "Closed"] and any(str(r.get("loan_id")) == str(l.get("loan_id")) for r in reps))
+                    l for l in l_data
+                    if not l.get("is_deleted") and (
+                        l.get("status") in ["ACTIVE", "Approved", "Active", "Disbursed", "Defaulter", "DEFAULTER"]
+                        or (l.get("status") in ["Completed", "Closed"] and any(str(r.get("loan_id")) == str(l.get("loan_id")) for r in reps))
+                    )
                 ]
         except Exception:
             active_loans = []
@@ -875,6 +877,39 @@ class DashboardService:
             uow, target_date, branch_id, officer_id, schedules_by_loan=schedules_by_loan
         )
 
+        co_ovd_summary = {
+            "recovered_amount": 0.0,
+            "recovery_count": 0,
+            "full_recovery_count": 0,
+            "partial_recovery_count": 0,
+            "recovery_rate_pct": 0.0,
+            "par_pct": 0.0,
+            "par_band": {"tier": "HEALTHY", "label": "Healthy", "color_key": "green"},
+            "total_overdue_amount": payment_breakdown.get("overdue_arrears", {}).get("amount", 0.0),
+        }
+        try:
+            from services.overdue_metrics_service import OverdueMetricsService
+            co_snap = OverdueMetricsService.compute_overdue_and_par_snapshot(
+                uow,
+                branch_id=branch_id if (branch_id and branch_id != "All") else None,
+                officer_id=officer_id,
+                evaluation_date=target_date,
+                recovery_start_date=target_date.replace(day=1),
+                recovery_end_date=target_date,
+            )
+            co_ovd_summary = {
+                "recovered_amount": co_snap["total_overdue_recovered"],
+                "recovery_count": co_snap["recovery_events_count"],
+                "full_recovery_count": co_snap["full_recoveries_count"],
+                "partial_recovery_count": co_snap["partial_recoveries_count"],
+                "recovery_rate_pct": co_snap["recovery_rate_pct"],
+                "par_pct": co_snap["par_pct"],
+                "par_band": co_snap["par_band"],
+                "total_overdue_amount": co_snap["total_overdue_amount"],
+            }
+        except Exception:
+            pass
+
         return {
             "welcome": {
                 "officer_name": officer_name,
@@ -923,7 +958,8 @@ class DashboardService:
                 "total_overdue_amt": payment_breakdown.get("overdue_arrears", {}).get("amount", 0.0),
                 "overdue_clients_count": payment_breakdown.get("overdue_arrears", {}).get("count", 0),
                 "overdue_groups_count": len(set(r["Group"] for r in attention_rows if "Overdue" in str(r.get("Issue Type", ""))))
-            }
+            },
+            "overdue_recovery": co_ovd_summary,
         }
 
     @staticmethod
@@ -1055,7 +1091,7 @@ class DashboardService:
                     return uow.client.table("groups").select("group_id, name, group_number, meeting_day, officer_id").eq("branch_id", branch_id).execute()
 
                 def _q_loans():
-                    return uow.client.table("loans").select("loan_id, officer_id").eq("branch_id", branch_id).in_("status", ["Active", "Approved", "ACTIVE"]).execute()
+                    return uow.client.table("loans").select("loan_id, officer_id, is_deleted").eq("branch_id", branch_id).in_("status", ["Active", "Approved", "ACTIVE", "Disbursed", "Defaulter", "DEFAULTER"]).execute()
 
                 def _q_cb():
                     return uow.client.table("co_cashbooks").select("officer_id, closing_balance").eq("branch_id", branch_id).eq("date", date_str).execute()
@@ -1092,7 +1128,7 @@ class DashboardService:
                             g_lbl = f"{g_lbl} (#{g.get('group_number')})"
                         grp_names_by_off.setdefault(oid_s, []).append(g_lbl)
 
-                loan_to_off = {str(l["loan_id"]): str(l.get("officer_id") or "") for l in (loans_res.data or []) if l.get("loan_id")}
+                loan_to_off = {str(l["loan_id"]): str(l.get("officer_id") or "") for l in (loans_res.data or []) if l.get("loan_id") and not l.get("is_deleted")}
                 loan_ids = list(loan_to_off.keys())
 
                 exp_by_off = {}
@@ -1161,14 +1197,33 @@ class DashboardService:
         def _get_active_clients_count():
             if branch_id:
                 try:
-                    ac_res = uow.client.table("loans").select("client_id").eq("branch_id", branch_id).in_("status", ["ACTIVE", "Active", "Approved"]).execute()
-                    return len(ac_res.data or [])
+                    ac_res = uow.client.table("loans").select("client_id, is_deleted").eq("branch_id", branch_id).in_("status", ["ACTIVE", "Active", "Approved", "Disbursed", "Defaulter", "DEFAULTER"]).execute()
+                    return len([r for r in (ac_res.data or []) if not r.get("is_deleted")])
                 except Exception:
                     pass
             return 0
 
-        def _get_par():
-            return DashboardService.calculate_par_pct(uow, branch_id)
+        def _get_par_and_recovery_snapshot():
+            try:
+                from services.overdue_metrics_service import OverdueMetricsService
+                return OverdueMetricsService.compute_overdue_and_par_snapshot(
+                    uow,
+                    branch_id=branch_id if (branch_id and branch_id != "All") else None,
+                    evaluation_date=target_date,
+                    recovery_start_date=target_date.replace(day=1),
+                    recovery_end_date=target_date,
+                )
+            except Exception:
+                return {
+                    "par_str": DashboardService.calculate_par_pct(uow, branch_id),
+                    "par_pct": 0.0,
+                    "par_band": {"tier": "HEALTHY", "label": "Healthy", "color_key": "green"},
+                    "total_overdue_amount": 0.0,
+                    "total_overdue_recovered": 0.0,
+                    "recovery_events_count": 0,
+                    "recovery_rate_pct": 0.0,
+                    "defaulters_count": 0,
+                }
 
         def _get_payment_breakdown():
             return DashboardService._calculate_payment_breakdown(uow, target_date, branch_id)
@@ -1197,7 +1252,7 @@ class DashboardService:
             fut_off = executor.submit(_get_officer_stats)
             fut_pend = executor.submit(_get_pending_approvals)
             fut_ac = executor.submit(_get_active_clients_count)
-            fut_par = executor.submit(_get_par)
+            fut_par = executor.submit(_get_par_and_recovery_snapshot)
             fut_pb = executor.submit(_get_payment_breakdown)
             fut_coll = executor.submit(_get_branch_coll)
 
@@ -1207,7 +1262,8 @@ class DashboardService:
             officer_df = fut_off.result()
             pending_approvals = fut_pend.result()
             total_active_clients = fut_ac.result()
-            par_val = fut_par.result()
+            ov_snap = fut_par.result()
+            par_val = str(ov_snap.get("par_str") or "0.0%")
             payment_breakdown = fut_pb.result()
             branch_coll_today = fut_coll.result()
             if branch_coll_today == 0.0 and summary.get("total_collected"):
@@ -1237,7 +1293,14 @@ class DashboardService:
                 "active_loans": total_active_clients,
                 "active_savings": active_savings,
                 "collection_today": branch_coll_today if not is_branch_closed else 0.0,
-                "par": par_val
+                "par": par_val,
+                "par_pct": float(ov_snap.get("par_pct") or 0.0),
+                "par_band": ov_snap.get("par_band"),
+                "overdue_amount": float(ov_snap.get("total_overdue_amount") or 0.0),
+                "overdue_recovered": float(ov_snap.get("total_overdue_recovered") or 0.0),
+                "recovery_count": int(ov_snap.get("recovery_events_count") or 0),
+                "recovery_rate_pct": float(ov_snap.get("recovery_rate_pct") or 0.0),
+                "defaulters_count": int(ov_snap.get("defaulters_count") or 0),
             },
             "branch_closure": {
                 "is_closed": is_branch_closed,
@@ -1256,53 +1319,32 @@ class DashboardService:
         }
 
     @classmethod
-    def calculate_par_pct(cls, uow: UnitOfWork, branch_id: Optional[str] = None) -> str:
+    def calculate_par_pct(
+        cls,
+        uow: UnitOfWork,
+        branch_id: Optional[str] = None,
+        branch_ids: Optional[List[str]] = None,
+        officer_id: Optional[str] = None,
+    ) -> str:
         """
-        Calculates dynamic Portfolio at Risk (PAR%) per BR-DASH-004:
-        PAR% = (Total Overdue / Total Active Credit) * 100
+        Canonical Option A Portfolio at Risk (PAR%) per BR-DASH-004:
+        PAR% = (Total Unpaid Overdue Installments / Total Open Active Credit) * 100
+        Includes both Active and Defaulter open loans (excluding soft-deleted rows)
+        via paginated OverdueMetricsService.
         """
         try:
-            q = (
-                uow.client.table("loans")
-                .select("loan_id, active_credit")
-                .in_("status", ["Active", "ACTIVE", "Approved"])
+            from services.overdue_metrics_service import OverdueMetricsService
+            b_single = branch_id if (branch_id and branch_id != "All") else None
+            b_scope = branch_id if (branch_id and branch_id != "All") else (branch_ids[0] if branch_ids else None)
+            eval_d = BusinessDateService.get_business_date(uow, b_scope) if b_scope else None
+            snap = OverdueMetricsService.compute_overdue_and_par_snapshot(
+                uow,
+                branch_id=b_single,
+                branch_ids=branch_ids,
+                officer_id=officer_id,
+                evaluation_date=eval_d,
             )
-            if branch_id and branch_id != "All":
-                q = q.eq("branch_id", branch_id)
-            res = q.execute()
-            loans_data = res.data or []
-            if not loans_data:
-                return "0.0%"
-
-            total_active_credit = sum(float(l.get("active_credit") or 0.0) for l in loans_data)
-            if total_active_credit <= 0:
-                return "0.0%"
-
-            active_loan_ids = [l["loan_id"] for l in loans_data if l.get("loan_id")]
-            if not active_loan_ids:
-                return "0.0%"
-            b_scope = branch_id if branch_id and branch_id != "All" else None
-            today_str = BusinessDateService.get_business_date(uow, b_scope).isoformat()
-            total_overdue = 0.0
-
-            # Bulk query overdue schedule items in batches so large portfolios never hit URL/row limits
-            for i in range(0, len(active_loan_ids), 50):
-                chunk = active_loan_ids[i:i + 50]
-                overdue_res = (
-                    uow.client.table("loan_schedule")
-                    .select("total_due, paid_amount")
-                    .in_("loan_id", chunk)
-                    .lt("due_date", today_str)
-                    .execute()
-                )
-                for item in (overdue_res.data or []):
-                    d_amt = float(item.get("total_due") or 0.0)
-                    p_amt = float(item.get("paid_amount") or 0.0)
-                    if d_amt > p_amt:
-                        total_overdue += (d_amt - p_amt)
-
-            par_val = round((total_overdue / total_active_credit) * 100.0, 1)
-            return f"{par_val}%"
+            return str(snap.get("par_str") or "0.0%")
         except Exception:
             return "0.0%"
 
@@ -1327,12 +1369,14 @@ class DashboardService:
         total_sav = 0.0
         total_clients = 0
         total_outstanding_portfolio = 0.0
+        resolved_branch_ids = []
 
         for b_name in (assigned_branches or []):
             try:
                 b_id = getattr(uow, 'loans')._resolve_branch_id(b_name) if hasattr(uow, 'loans') else None
                 if not b_id:
                     continue
+                resolved_branch_ids.append(str(b_id))
 
                 # Check closure for this branch
                 is_b_closed = (target_date in ng_holidays)
@@ -1390,8 +1434,14 @@ class DashboardService:
                 total_sav += b_sav
 
                 try:
-                    ac_res = uow.client.table("loans").select("active_credit, client_id").eq("branch_id", b_id).in_("status", ["ACTIVE", "Active", "Approved"]).execute()
-                    l_rows = ac_res.data or []
+                    ac_res = (
+                        uow.client.table("loans")
+                        .select("active_credit, client_id, is_deleted")
+                        .eq("branch_id", b_id)
+                        .in_("status", ["ACTIVE", "Active", "Approved", "Disbursed", "Defaulter", "DEFAULTER"])
+                        .execute()
+                    )
+                    l_rows = [r for r in (ac_res.data or []) if not r.get("is_deleted")]
                     total_clients += len(set(l.get("client_id") for l in l_rows if l.get("client_id")))
                     total_outstanding_portfolio += sum(float(l.get("active_credit") or 0.0) for l in l_rows)
                 except Exception:
@@ -1400,7 +1450,7 @@ class DashboardService:
                 pass
 
         b_df = pd.DataFrame(branch_stats) if branch_stats else pd.DataFrame(columns=["Branch", "Expected Collection", "Collected", "Outstanding", "PAR", "Cash Difference", "Compliance %", "Status"])
-        regional_par = DashboardService.calculate_par_pct(uow)
+        regional_par = DashboardService.calculate_par_pct(uow, branch_ids=resolved_branch_ids)
 
         attention_branches = [b["Branch"] for b in branch_stats if b.get("Status") == "Requires Attention"]
         closed_branches = [b["Branch"] for b in branch_stats if str(b.get("Status") or "").startswith("Closed")]
@@ -1584,10 +1634,23 @@ class DashboardService:
             pass
 
         outstanding_portfolio = 0.0
+        par_val = "0.0%"
+        recovery_rate_str = "0.0%"
+        total_recovered = 0.0
+        total_overdue_amt = 0.0
         try:
-            res_loans = uow.client.table("loans").select("active_credit").eq("status", "Active").execute()
-            total_ac = sum(float(l.get("active_credit") or 0.0) for l in (res_loans.data or []))
-            outstanding_portfolio = max(0.0, total_ac - all_paid)
+            from services.overdue_metrics_service import OverdueMetricsService
+            dir_snap = OverdueMetricsService.compute_overdue_and_par_snapshot(uow)
+            total_ac = float(dir_snap.get("total_active_credit") or 0.0)
+            outstanding_portfolio = max(0.0, total_ac - all_paid) if total_ac > 0 else float(dir_snap.get("total_outstanding_balance") or 0.0)
+            par_val = str(dir_snap.get("par_str") or "0.0%")
+            total_recovered = float(dir_snap.get("total_overdue_recovered") or 0.0)
+            total_overdue_amt = float(dir_snap.get("total_overdue_amount") or 0.0)
+            if (total_recovered + total_overdue_amt) > 0:
+                recovery_rate_str = f"{dir_snap.get('recovery_rate_pct', 0.0)}%"
+            elif all_paid > 0 or outstanding_portfolio > 0:
+                tot_book = all_paid + outstanding_portfolio
+                recovery_rate_str = f"{round((all_paid / tot_book) * 100.0, 1)}%" if tot_book > 0 else "0.0%"
         except Exception:
             pass
 
@@ -1623,26 +1686,6 @@ class DashboardService:
             top_branches = []
             bottom_branches = []
 
-        par_val = DashboardService.calculate_par_pct(uow)
-        # Compute live recovery rate from overdue recovery records vs total overdue exposure
-        recovery_rate_str = "0.0%"
-        try:
-            res_rec = uow.client.table("loan_overdue_recovery_records").select("recovered_amount").execute()
-            total_recovered = sum(float(r.get("recovered_amount") or 0.0) for r in (res_rec.data or []))
-            res_od = uow.client.table("loans").select("loan_amount").in_("status", ["Defaulter", "DEFAULTER"]).execute()
-            total_od = sum(float(r.get("loan_amount") or 0.0) for r in (res_od.data or []))
-            denom = total_recovered + total_od
-            if denom > 0:
-                recovery_rate_str = f"{round((total_recovered / denom) * 100.0, 1)}%"
-            elif all_paid > 0 or outstanding_portfolio > 0:
-                # Non-zero performing book with zero defaulters -> derive from live repayments / total_ac
-                tot_book = all_paid + outstanding_portfolio
-                recovery_rate_str = f"{round((all_paid / tot_book) * 100.0, 1)}%" if tot_book > 0 else "0.0%"
-        except Exception:
-            recovery_rate_str = "0.0%"
-
-        # Live Account 1000 liquidity ratio vs savings
-        liquidity_str = "No active savings liability recorded."
         try:
             res_cash = uow.client.table("financial_ledger_entries").select("amount, side").in_("account_code", ["1000", "1050"]).execute()
             cash_bal = sum(float(r.get("amount") or 0.0) if r.get("side") == "Debit" else -float(r.get("amount") or 0.0) for r in (res_cash.data or []))
@@ -1660,6 +1703,8 @@ class DashboardService:
                 "total_savings": total_sav,
                 "par": par_val,
                 "recovery_rate": recovery_rate_str,
+                "overdue_amount": total_overdue_amt,
+                "overdue_recovered": total_recovered,
             },
             "top_five_branches": top_branches,
             "bottom_five_branches": bottom_branches,

@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import '../../../../core/theme/icare_motion.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/utils/par_health_utils.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../data/models/am_dashboard_models.dart';
 
@@ -595,10 +596,8 @@ class _AmBranchPerformanceChartsState extends State<AmBranchPerformanceCharts> {
           ),
           const SizedBox(height: 6),
           _SplitStatRow(
-            color: reg.defaultersCount > 0
-                ? tokens.dangerDot
-                : tokens.successDot,
-            label: 'Delinquency (PAR > 30d)',
+            color: classifyParHealth(reg.parPct > 0 ? reg.parPct : parseParPct(reg.par)).dotColor(tokens),
+            label: 'Portfolio at Risk (PAR)',
             value: '${reg.par} (${reg.defaultersCount})',
             tokens: tokens,
           ),

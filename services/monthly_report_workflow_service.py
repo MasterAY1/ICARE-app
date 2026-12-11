@@ -71,6 +71,14 @@ class MonthlyReportWorkflowService:
         return AreaManagerService.get_assigned_branches(uow, user_id)
 
     @staticmethod
+    def _month_window(year: int, month: int) -> tuple[date, date, date]:
+        from services.schedule_service import ScheduleService
+        m_start = date(year, month, 1)
+        m_end = ScheduleService.month_end_date(m_start)
+        eval_d = min(m_end, ScheduleService._get_wat_today())
+        return m_start, m_end, eval_d
+
+    @staticmethod
     def get_submission_status(
         uow: UnitOfWork,
         branch_id: str,
@@ -80,7 +88,37 @@ class MonthlyReportWorkflowService:
         """
         Retrieves the month-end submission state and certified snapshot for a branch.
         If no submission has been made, returns DRAFT with live preview metrics.
+        Enriches dynamically with live Option A PAR%, overdue arrears, and monthly overdue recoveries.
         """
+        m_start, m_end, eval_d = MonthlyReportWorkflowService._month_window(year, month)
+        ov_metrics = {
+            "overdue_amount": 0.0,
+            "par_pct": 0.0,
+            "overdue_recovered": 0.0,
+            "recovery_count": 0,
+            "recovery_rate_pct": 0.0,
+            "defaulters_count": 0,
+        }
+        try:
+            from services.overdue_metrics_service import OverdueMetricsService
+            snap = OverdueMetricsService.compute_overdue_and_par_snapshot(
+                uow,
+                branch_id=branch_id,
+                evaluation_date=eval_d,
+                recovery_start_date=m_start,
+                recovery_end_date=m_end,
+            )
+            ov_metrics = {
+                "overdue_amount": float(snap.get("total_overdue_amount") or 0.0),
+                "par_pct": float(snap.get("par_pct") or 0.0),
+                "overdue_recovered": float(snap.get("total_overdue_recovered") or 0.0),
+                "recovery_count": int(snap.get("recovery_events_count") or 0),
+                "recovery_rate_pct": float(snap.get("recovery_rate_pct") or 0.0),
+                "defaulters_count": int(snap.get("defaulters_count") or 0),
+            }
+        except Exception:
+            pass
+
         res = uow.client.table("monthly_report_submissions") \
             .select("*") \
             .eq("branch_id", branch_id) \
@@ -118,6 +156,7 @@ class MonthlyReportWorkflowService:
                 "admin_name": rec.get("admin_name"),
                 "admin_notes": rec.get("admin_notes"),
                 "admin_locked_at": rec.get("admin_locked_at"),
+                **ov_metrics,
             }
 
         # Otherwise compute live preview metrics
@@ -153,6 +192,7 @@ class MonthlyReportWorkflowService:
             "admin_name": None,
             "admin_notes": None,
             "admin_locked_at": None,
+            **ov_metrics,
         }
 
     @staticmethod
@@ -615,13 +655,36 @@ class MonthlyReportWorkflowService:
 
         sub_map = {r["branch_id"]: r for r in (q.data or [])}
 
+        ov_by_branch: Dict[str, Dict[str, Any]] = {}
+        try:
+            from services.overdue_metrics_service import OverdueMetricsService
+            m_start, m_end, eval_d = MonthlyReportWorkflowService._month_window(year, month)
+            snap = OverdueMetricsService.compute_overdue_and_par_snapshot(
+                uow,
+                branch_ids=bids,
+                evaluation_date=eval_d,
+                recovery_start_date=m_start,
+                recovery_end_date=m_end,
+            )
+            ov_by_branch = snap.get("by_branch") or {}
+        except Exception:
+            ov_by_branch = {}
+
         results = []
         for bid, bname in assigned_map.items():
             sub = sub_map.get(bid)
             if only_am_signed:
                 if not sub or sub.get("status") not in MonthlyReportWorkflowService.ADMIN_SIGNED_STATUSES:
                     continue
-            results.append(MonthlyReportWorkflowService._build_submission_item(bid, bname, year, month, sub))
+            item = MonthlyReportWorkflowService._build_submission_item(bid, bname, year, month, sub)
+            b_ov = ov_by_branch.get(bid, {})
+            item["overdue_amount"] = float(b_ov.get("overdue_amount") or 0.0)
+            item["par_pct"] = float(b_ov.get("par_pct") or 0.0)
+            item["overdue_recovered"] = float(b_ov.get("overdue_recovered") or 0.0)
+            item["recovery_count"] = int(b_ov.get("recovery_events_count") or 0)
+            item["recovery_rate_pct"] = float(b_ov.get("recovery_rate_pct") or 0.0)
+            item["defaulters_count"] = int(b_ov.get("defaulters_count") or 0)
+            results.append(item)
 
         if only_am_signed:
             priority = {"AM_VERIFIED": 0, "AREA_SEALED": 1, "ADMIN_LOCKED": 2}

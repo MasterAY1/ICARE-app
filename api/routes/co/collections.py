@@ -88,6 +88,93 @@ def _strip_synthetic_client_suffix(cid: Any) -> str:
     return re.sub(r"-L\d+$", "", s).strip()
 
 
+_VALID_WEEKDAYS = {"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"}
+
+
+def _clean_meeting_day(val: Any) -> Optional[str]:
+    if not isinstance(val, str):
+        return None
+    cleaned = val.strip()
+    if cleaned.lower() in _VALID_WEEKDAYS:
+        return cleaned.title()
+    return None
+
+
+def _is_group_meeting_day_today(
+    uow: SupabaseUnitOfWork,
+    branch_id: Optional[str],
+    target_date: date,
+    meeting_day_str: Optional[str],
+    closures: Optional[list] = None,
+    holiday_map: Optional[Any] = None,
+) -> bool:
+    """Return True when target_date is the group's meeting day (or holiday/closure-shifted working day)."""
+    clean_day = _clean_meeting_day(meeting_day_str)
+    if not clean_day:
+        return True
+    from services.business_date_service import get_nigerian_holidays
+    if closures is None:
+        closures = ScheduleService._load_branch_closures(uow, branch_id)
+    if holiday_map is None:
+        holiday_map = get_nigerian_holidays(
+            years=[target_date.year - 1, target_date.year, target_date.year + 1]
+        )
+    if not ScheduleService._is_working_day_date(target_date, holiday_map, closures):
+        return False
+    m_low = clean_day.lower()
+    if target_date.strftime("%A").lower() == m_low:
+        return True
+    prev_d = target_date - timedelta(days=1)
+    steps = 0
+    while steps < 7 and not ScheduleService._is_working_day_date(prev_d, holiday_map, closures):
+        if prev_d.strftime("%A").lower() == m_low:
+            return True
+        prev_d -= timedelta(days=1)
+        steps += 1
+    return False
+
+
+def _compute_off_meeting_lock(
+    cycle: Optional[str],
+    is_meeting_today: bool,
+    overdue_arrears: float,
+    group_meeting_day: Optional[str],
+    is_group_meeting_today: bool,
+    has_loan: bool,
+) -> tuple[bool, Optional[str]]:
+    """
+    Strict zero-loophole off-meeting lock logic:
+    - Weekly loans on an off-meeting day with 0 overdue arrears are locked (including 100% payoff).
+    - Weekly group members with no active loan on an off-meeting day have savings locked.
+    - Daily loans, Weekly meeting days, Weekly off-meeting arrears recovery (> 0), Monthly loans,
+      and Ungrouped savings-only clients remain unlocked.
+    """
+    clean_mtg = _clean_meeting_day(group_meeting_day)
+    mtg_label = clean_mtg or "scheduled meeting day"
+    if has_loan:
+        if str(cycle or "").strip().lower() == "weekly" and not is_meeting_today and float(overdue_arrears or 0.0) <= 0.0:
+            return (
+                True,
+                f"Off-meeting day (Group meets {mtg_label}). Only overdue arrears recovery is permitted on off-meeting days.",
+            )
+        return (False, None)
+    if clean_mtg and not is_group_meeting_today:
+        return (
+            True,
+            f"Off-meeting day (Group meets {mtg_label}). Savings inputs are locked until {mtg_label}.",
+        )
+    return (False, None)
+
+
+def _format_off_meeting_recovery_note(raw_note: Optional[str], default_prefix: str = "Off-Meeting Overdue Recovery") -> str:
+    txt = str(raw_note or "").strip()
+    if not txt or txt in {"Single Client Collection", "Loan", "Meeting collection repayment"}:
+        return default_prefix
+    if "off-meeting overdue recovery" in txt.lower():
+        return txt
+    return f"{default_prefix} — {txt}"
+
+
 def _short_name_mobile(full_name: str, max_chars: int = 14) -> str:
     if not full_name:
         return "Unknown"
@@ -250,43 +337,54 @@ def get_collection_sheet(
         if cid:
             today_sav_by_cid[cid] = today_sav_by_cid.get(cid, 0.0) + float(s.get("deposit_amount") or 0.0)
 
-    # Pre-fetch active loans for these clients
+    # Pre-fetch open (Active, Approved, Disbursed, Defaulter) non-deleted loans for these clients
     client_ids = [c["client_id"] for c in group_clients]
     loans_by_client = {}
     all_grp_loans = []
     if client_ids:
-        res_l = uow.client.table("loans").select(
-            "loan_id, client_id, loan_amount, active_credit, total_due, product_category, start_date, loan_repay, extra_fields, loan_products(name, repayment_cycle, installments)"
-        ).in_("client_id", client_ids).in_("status", ["Active", "Approved", "ACTIVE"]).execute()
-        for l in (res_l.data or []):
+        from database.query_utils import fetch_all_paginated
+        res_l_rows = fetch_all_paginated(
+            uow.client.table("loans").select(
+                "loan_id, client_id, loan_amount, active_credit, total_due, product_category, start_date, loan_repay, status, is_deleted, extra_fields, loan_products(name, repayment_cycle, installments)"
+            ).in_("client_id", client_ids).in_("status", ["Active", "Approved", "ACTIVE", "Disbursed", "Defaulter", "DEFAULTER"])
+        )
+        for l in res_l_rows:
+            if l.get("is_deleted"):
+                continue
             cid = l.get("client_id")
             if cid not in loans_by_client:
                 loans_by_client[cid] = []
             loans_by_client[cid].append(l)
             all_grp_loans.append(l)
 
-    # Bulk pre-fetch loan schedules for all group loans in ONE batched query
+    # Bulk pre-fetch loan schedules for all group loans in paginated chunks of 100
     grp_loan_ids = [l["loan_id"] for l in all_grp_loans if l.get("loan_id")]
     schedules_by_lid = {}
     if grp_loan_ids:
+        from database.query_utils import fetch_all_paginated
         for i in range(0, len(grp_loan_ids), 100):
             chunk = grp_loan_ids[i:i+100]
             try:
-                res_sch = uow.client.table("loan_schedule").select("*").in_("loan_id", chunk).order("installment_number").execute()
-                for row in (res_sch.data or []):
+                sch_rows = fetch_all_paginated(
+                    uow.client.table("loan_schedule").select("*").in_("loan_id", chunk).order("installment_number")
+                )
+                for row in sch_rows:
                     lid = row.get("loan_id")
                     schedules_by_lid.setdefault(lid, []).append(row)
             except Exception:
                 pass
 
-    # Bulk pre-fetch repayments for ALL group loans in batched queries
+    # Bulk pre-fetch repayments for ALL group loans in paginated chunks
     grp_reps_by_lid = {}
     if grp_loan_ids:
+        from database.query_utils import fetch_all_paginated
         for i in range(0, len(grp_loan_ids), 100):
             chunk = grp_loan_ids[i:i+100]
             try:
-                res_r = uow.client.table("repayments").select("loan_id, amount_paid").in_("loan_id", chunk).execute()
-                for r in (res_r.data or []):
+                rep_rows = fetch_all_paginated(
+                    uow.client.table("repayments").select("loan_id, amount_paid").in_("loan_id", chunk)
+                )
+                for r in rep_rows:
                     lid = r.get("loan_id")
                     grp_reps_by_lid[lid] = grp_reps_by_lid.get(lid, 0.0) + float(r.get("amount_paid") or 0.0)
             except Exception:
@@ -305,12 +403,28 @@ def get_collection_sheet(
         except Exception:
             pass
 
-    # Determine group meeting day string once for the group
+    # Determine group meeting day string & working-day eligibility once for the group
+    from services.business_date_service import get_nigerian_holidays
     grp_meeting_day = None
     if group_clients and group_clients[0].get("group_id"):
         g_meta = _groups_by_id.get(group_clients[0]["group_id"])
         if g_meta:
-            grp_meeting_day = g_meta.get("meeting_day")
+            grp_meeting_day = _clean_meeting_day(g_meta.get("meeting_day"))
+    elif selected_group != "Ungrouped":
+        for _gval in _groups_by_id.values():
+            if _make_group_label(_gval.get("group_id") or _gval.get("id")) == selected_group:
+                grp_meeting_day = _clean_meeting_day(_gval.get("meeting_day"))
+                break
+    sheet_closures = ScheduleService._load_branch_closures(uow, current_user.branch_id)
+    sheet_holidays = get_nigerian_holidays(years=[target_date.year - 1, target_date.year, target_date.year + 1])
+    is_grp_meeting_today = _is_group_meeting_day_today(
+        uow,
+        current_user.branch_id,
+        target_date,
+        grp_meeting_day,
+        closures=sheet_closures,
+        holiday_map=sheet_holidays,
+    )
 
     members: List[CollectionSheetMember] = []
     for c in group_clients:
@@ -328,6 +442,15 @@ def get_collection_sheet(
                     t_stat = "PAID"
                 elif today_rep_status_by_cid.get(cid) == "NOT_PAID":
                     t_stat = "NOT_PAID"
+
+            no_loan_locked, no_loan_lock_reason = _compute_off_meeting_lock(
+                cycle=None,
+                is_meeting_today=is_grp_meeting_today,
+                overdue_arrears=0.0,
+                group_meeting_day=grp_meeting_day,
+                is_group_meeting_today=is_grp_meeting_today,
+                has_loan=False,
+            )
 
             members.append(CollectionSheetMember(
                 client_id=cid,
@@ -351,7 +474,11 @@ def get_collection_sheet(
                 today_repayment=actual_t_rep,
                 today_savings=actual_t_sav,
                 today_status=t_stat,
-                today_collected_total=t_tot
+                today_collected_total=t_tot,
+                repayment_cycle="None",
+                is_meeting_today=is_grp_meeting_today,
+                is_off_meeting_locked=no_loan_locked,
+                lock_reason=no_loan_lock_reason,
             ))
         else:
             for l_idx, loan_row in enumerate(c_loans):
@@ -380,12 +507,23 @@ def get_collection_sheet(
                     loan_data=loan_row,
                     schedule_rows=loan_sch_rows,
                     meeting_day_str=grp_meeting_day,
-                    total_paid_sch=paid_amt
+                    total_paid_sch=paid_amt,
+                    branch_closures=sheet_closures,
                 )
                 exp_rep = float(due_info.get("total_due_today") or 0.0)
                 has_ov = bool(due_info.get("has_overdue", False))
                 ov_arrears = float(due_info.get("overdue_arrears") or 0.0)
                 curr_inst = float(due_info.get("current_installment") or 0.0)
+                loan_cycle = str(due_info.get("cycle") or "Weekly")
+                loan_is_mtg_today = bool(due_info.get("is_meeting_today", False))
+                loan_locked, loan_lock_reason = _compute_off_meeting_lock(
+                    cycle=loan_cycle,
+                    is_meeting_today=loan_is_mtg_today,
+                    overdue_arrears=ov_arrears,
+                    group_meeting_day=grp_meeting_day,
+                    is_group_meeting_today=is_grp_meeting_today,
+                    has_loan=True,
+                )
 
                 inst_repay = float(loan_row.get('loan_repay') or loan_row.get('expected_installment') or 0.0)
                 if exp_rep > 0.0:
@@ -439,6 +577,9 @@ def get_collection_sheet(
                     has_overdue=has_ov,
                     overdue_arrears=ov_arrears,
                     current_installment=curr_inst,
+                    collection_mode=str(due_info.get("collection_mode") or "NONE"),
+                    can_record_off_meeting_recovery=bool(due_info.get("can_record_off_meeting_recovery", False)),
+                    loan_status=str(loan_row.get("status") or "Active"),
                     is_future_loan=is_future,
                     start_date=s_date_str[:10] if s_date_str else None,
                     prev_rep=prev_rep_val,
@@ -447,7 +588,11 @@ def get_collection_sheet(
                     today_repayment=actual_t_rep,
                     today_savings=actual_t_sav,
                     today_status=t_stat,
-                    today_collected_total=t_tot
+                    today_collected_total=t_tot,
+                    repayment_cycle=loan_cycle,
+                    is_meeting_today=loan_is_mtg_today,
+                    is_off_meeting_locked=loan_locked,
+                    lock_reason=loan_lock_reason,
                 ))
 
     return CollectionSheetResponse(
@@ -458,7 +603,9 @@ def get_collection_sheet(
         open_reason=open_reason,
         group_savings_balance=group_savings_balance,
         available_groups=available_groups,
-        members=members
+        members=members,
+        group_meeting_day=grp_meeting_day,
+        is_group_meeting_today=is_grp_meeting_today,
     )
 
 
@@ -537,10 +684,15 @@ def get_single_client_options(
     loans_by_cid = {}
     all_active_loans = []
     try:
-        res_l = uow.client.table("loans").select(
-            "loan_id, client_id, loan_amount, active_credit, total_due, loan_repay, start_date, product_category, extra_fields, loan_products(name, repayment_cycle, installments)"
-        ).in_("client_id", client_ids).in_("status", ["Active", "Approved", "ACTIVE"]).execute()
-        for l in (res_l.data or []):
+        from database.query_utils import fetch_all_paginated
+        res_l_rows = fetch_all_paginated(
+            uow.client.table("loans").select(
+                "loan_id, client_id, loan_amount, active_credit, total_due, loan_repay, start_date, product_category, status, is_deleted, extra_fields, loan_products(name, repayment_cycle, installments)"
+            ).in_("client_id", client_ids).in_("status", ["Active", "Approved", "ACTIVE", "Disbursed", "Defaulter", "DEFAULTER"])
+        )
+        for l in res_l_rows:
+            if l.get("is_deleted"):
+                continue
             cid = l.get("client_id")
             if cid not in loans_by_cid:
                 loans_by_cid[cid] = []
@@ -549,32 +701,35 @@ def get_single_client_options(
     except Exception:
         pass
 
-    # Bulk pre-fetch full schedule rows and repayments for all officer's active loans in chunks of 100
+    # Bulk pre-fetch full schedule rows and repayments for ALL officer's open loans in paginated chunks of 100
     all_loan_ids = [l.get("loan_id") for l in all_active_loans if l.get("loan_id")]
     sched_paid_by_lid = {}
     sched_rows_by_lid: Dict[str, List[Dict[str, Any]]] = {}
-    has_sched_set = set()
     if all_loan_ids:
+        from database.query_utils import fetch_all_paginated
         for i in range(0, len(all_loan_ids), 100):
             chunk = all_loan_ids[i:i+100]
             try:
-                res_sch = uow.client.table("loan_schedule").select("*").in_("loan_id", chunk).order("installment_number").execute()
-                for row in (res_sch.data or []):
+                sch_rows = fetch_all_paginated(
+                    uow.client.table("loan_schedule").select("*").in_("loan_id", chunk).order("installment_number")
+                )
+                for row in sch_rows:
                     lid = row.get("loan_id")
-                    has_sched_set.add(lid)
                     sched_rows_by_lid.setdefault(lid, []).append(row)
                     sched_paid_by_lid[lid] = sched_paid_by_lid.get(lid, 0.0) + float(row.get("paid_amount") or 0.0)
             except Exception:
                 pass
 
-    unscheduled_lids = [lid for lid in all_loan_ids if lid not in has_sched_set]
     reps_by_lid = {}
-    if unscheduled_lids:
-        for i in range(0, len(unscheduled_lids), 100):
-            chunk = unscheduled_lids[i:i+100]
+    if all_loan_ids:
+        from database.query_utils import fetch_all_paginated
+        for i in range(0, len(all_loan_ids), 100):
+            chunk = all_loan_ids[i:i+100]
             try:
-                res_r = uow.client.table("repayments").select("loan_id, amount_paid").in_("loan_id", chunk).execute()
-                for r in (res_r.data or []):
+                rep_rows = fetch_all_paginated(
+                    uow.client.table("repayments").select("loan_id, amount_paid").in_("loan_id", chunk)
+                )
+                for r in rep_rows:
                     lid = r.get("loan_id")
                     reps_by_lid[lid] = reps_by_lid.get(lid, 0.0) + float(r.get("amount_paid") or 0.0)
             except Exception:
@@ -601,6 +756,10 @@ def get_single_client_options(
         except Exception:
             pass
 
+    from services.business_date_service import get_nigerian_holidays
+    sc_closures = ScheduleService._load_branch_closures(uow, current_user.branch_id)
+    sc_holidays = get_nigerian_holidays(years=[target_date.year - 1, target_date.year, target_date.year + 1])
+
     for c in all_c:
         cid = c["client_id"]
         c_stat = (c.get("client_statuses") or {}).get("name") if isinstance(c.get("client_statuses"), dict) else c.get("status")
@@ -616,6 +775,15 @@ def get_single_client_options(
                 if not c_group_id: c_group_id = m_list[0].get("group_id")
 
         is_in_grp = bool(g_name and g_name != "Ungrouped")
+        g_mtg_day = _clean_meeting_day(grp_meeting_map.get(c_group_id)) if c_group_id else None
+        is_g_mtg_today = _is_group_meeting_day_today(
+            uow,
+            current_user.branch_id,
+            target_date,
+            g_mtg_day,
+            closures=sc_closures,
+            holiday_map=sc_holidays,
+        )
         p_sav = sav_map.get(cid, 0.0)
         g_sav = grp_sav_map.get(c_group_id, 0.0) if c_group_id else 0.0
 
@@ -624,10 +792,7 @@ def get_single_client_options(
             lid = l.get("id") or l.get("loan_id")
             act_cred = float(l.get("active_credit") or l.get("loan_amount") or 0.0)
             tot_due = float(l.get("total_due") if l.get("total_due") is not None else act_cred)
-            if lid in has_sched_set:
-                paid_amt = sched_paid_by_lid.get(lid, 0.0)
-            else:
-                paid_amt = reps_by_lid.get(lid, 0.0)
+            paid_amt = max(sched_paid_by_lid.get(lid, 0.0), reps_by_lid.get(lid, 0.0))
             rem_bal = max(0.0, tot_due - paid_amt)
             lp = l.get("loan_products") or {}
             p_name = str(lp.get("name") or "Standard Loan")
@@ -642,17 +807,35 @@ def get_single_client_options(
                 client_id=str(cid),
                 loan_data=l,
                 schedule_rows=sched_rows_by_lid.get(lid, []),
-                meeting_day_str=grp_meeting_map.get(c_group_id),
-                total_paid_sch=paid_amt
+                meeting_day_str=g_mtg_day,
+                total_paid_sch=paid_amt,
+                branch_closures=sc_closures,
             )
             ov_arrears = float(due_info.get("overdue_arrears") or 0.0)
             has_ov = bool(due_info.get("has_overdue", False))
-            curr_inst = float(due_info.get("current_installment") or inst or 0.0)
+            curr_inst = float(due_info.get("current_installment") or 0.0)
             due_today = float(due_info.get("total_due_today") or 0.0)
+            col_mode = str(due_info.get("collection_mode") or "NONE")
+            can_off_rec = bool(due_info.get("can_record_off_meeting_recovery", False))
+            l_cycle = str(due_info.get("cycle") or "Weekly")
+            l_is_mtg_today = bool(due_info.get("is_meeting_today", False))
+            l_locked, l_lock_reason = _compute_off_meeting_lock(
+                cycle=l_cycle,
+                is_meeting_today=l_is_mtg_today,
+                overdue_arrears=ov_arrears,
+                group_meeting_day=g_mtg_day,
+                is_group_meeting_today=is_g_mtg_today,
+                has_loan=True,
+            )
+
             if rem_bal <= 0:
                 exp_rep = 0.0
             elif due_today > 0:
                 exp_rep = min(due_today, rem_bal)
+            elif can_off_rec and ov_arrears > 0:
+                exp_rep = min(ov_arrears, rem_bal)
+            elif l_cycle.strip().lower() == "weekly" and not l_is_mtg_today:
+                exp_rep = 0.0
             else:
                 exp_rep = min(inst, rem_bal)
 
@@ -665,8 +848,28 @@ def get_single_client_options(
                 expected_repayment=exp_rep,
                 overdue_arrears=ov_arrears,
                 has_overdue=has_ov,
-                current_installment=curr_inst
+                current_installment=curr_inst,
+                collection_mode=col_mode,
+                can_record_off_meeting_recovery=can_off_rec,
+                loan_status=str(l.get("status") or "Active"),
+                repayment_cycle=l_cycle,
+                is_meeting_today=l_is_mtg_today,
+                is_off_meeting_locked=l_locked,
+                lock_reason=l_lock_reason,
             ))
+
+        c_locked, c_lock_reason = _compute_off_meeting_lock(
+            cycle=None,
+            is_meeting_today=is_g_mtg_today,
+            overdue_arrears=0.0,
+            group_meeting_day=g_mtg_day,
+            is_group_meeting_today=is_g_mtg_today,
+            has_loan=False,
+        )
+        if loan_options:
+            # Expose client-level lock only if all open loans for the client are off-meeting locked
+            c_locked = all(lo.is_off_meeting_locked for lo in loan_options)
+            c_lock_reason = next((lo.lock_reason for lo in loan_options if lo.is_off_meeting_locked and lo.lock_reason), None) if c_locked else None
 
         t_rep = today_sc_reps.get(str(cid), 0.0)
         t_sav = today_sc_sav.get(str(cid), 0.0)
@@ -693,7 +896,11 @@ def get_single_client_options(
             today_savings=t_sav,
             today_collected=(t_stat in ["PAID", "NOT_PAID"]),
             today_status=t_stat,
-            today_collected_total=t_tot
+            today_collected_total=t_tot,
+            group_meeting_day=g_mtg_day,
+            is_group_meeting_today=is_g_mtg_today,
+            is_off_meeting_locked=c_locked,
+            lock_reason=c_lock_reason,
         ))
 
     return SingleClientOptionsResponse(
@@ -738,16 +945,38 @@ def submit_single_client(
     if not is_open and not allow_closed:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Cannot submit new collections today ({open_reason}).")
 
-    # Verify client exists and user is authorized for client's branch
-    res_c = uow.client.table("clients").select("branch_id").eq("client_id", payload.client_id).execute()
+    # Verify client exists, resolve group meeting day, and verify user is authorized for client's branch
+    res_c = uow.client.table("clients").select(
+        "branch_id, group_id, groups!clients_group_id_fkey(group_id, name, meeting_day), client_memberships(group_id, groups(group_id, name, meeting_day))"
+    ).eq("client_id", payload.client_id).execute()
     if not res_c.data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found.")
-    target_branch_id = res_c.data[0].get("branch_id")
+    c_row_meta = res_c.data[0] if isinstance(res_c.data[0], dict) else {}
+    target_branch_id = c_row_meta.get("branch_id")
     check_branch_access(current_user, target_branch_id, "submit collections for this client")
     if target_branch_id and target_branch_id != current_user.branch_id and not allow_closed:
         b_open, b_reason = BusinessDateService.is_operational_open(uow, target_branch_id, target_date)
         if not b_open:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Cannot submit new collections today ({b_reason}).")
+
+    client_group_id = c_row_meta.get("group_id") or payload.group_id
+    client_meeting_day = _clean_meeting_day((c_row_meta.get("groups") or {}).get("meeting_day") if isinstance(c_row_meta.get("groups"), dict) else None)
+    if not client_meeting_day:
+        m_list_sc = c_row_meta.get("client_memberships") or []
+        if isinstance(m_list_sc, list) and m_list_sc and isinstance(m_list_sc[0], dict):
+            grp_nested = m_list_sc[0].get("groups")
+            if isinstance(grp_nested, dict):
+                client_meeting_day = _clean_meeting_day(grp_nested.get("meeting_day"))
+            if not client_group_id:
+                client_group_id = m_list_sc[0].get("group_id")
+    if not client_meeting_day and client_group_id:
+        try:
+            g_res_sc = uow.client.table("groups").select("group_id, meeting_day").eq("group_id", client_group_id).limit(1).execute()
+            g_rows_sc = getattr(g_res_sc, "data", None) or []
+            if g_rows_sc and isinstance(g_rows_sc[0], dict) and g_rows_sc[0].get("group_id"):
+                client_meeting_day = _clean_meeting_day(g_rows_sc[0].get("meeting_day"))
+        except Exception:
+            pass
 
     target_branch_name = current_user.branch
     target_officer_username = current_user.username
@@ -778,11 +1007,128 @@ def submit_single_client(
         sc_batch_id = payload.batch_id or payload.idempotency_key
 
         is_not_paid = bool(payload.mark_not_paid)
-        rep_amt = 0.0 if is_not_paid else payload.loan_repayment
-        expected_amt = payload.expected_amount if payload.expected_amount > 0 else (payload.loan_repayment if payload.loan_repayment > 0 else 0.0)
-        p_status = "NOT_PAID" if is_not_paid else ("PAID" if rep_amt > 0 else "NOT_PAID")
-        overdue_val = expected_amt if is_not_paid else 0.0
-        note_val = payload.note or ("Marked NOT PAID (Single Client Collection)" if is_not_paid else "Single Client Collection")
+        rep_amt = 0.0 if is_not_paid else float(payload.loan_repayment or 0.0)
+        expected_amt = float(payload.expected_amount or 0.0)
+        cur_inst_single = expected_amt
+        has_ovd_single = False
+
+        # Resolve authoritative loan & due breakdown (prevents off-meeting bypass & ensures accurate recovery classification)
+        loan_select_cols = (
+            "loan_id, client_id, branch_id, active_credit, total_due, loan_repay, status, is_deleted, "
+            "loan_amount, start_date, expected_end_date, created_at, extra_fields, "
+            "loan_products(name, repayment_cycle, installments)"
+        )
+        loan_row_sc = None
+        target_lid = payload.loan_id
+        try:
+            if target_lid:
+                lr = uow.client.table("loans").select(loan_select_cols).eq("loan_id", target_lid).limit(1).execute()
+                lrows = [
+                    r for r in (getattr(lr, "data", None) or [])
+                    if isinstance(r, dict) and r.get("loan_id") and not r.get("is_deleted")
+                    and str(r.get("status") or "").strip().lower() in {"active", "approved", "disbursed", "defaulter"}
+                ]
+                if lrows:
+                    loan_row_sc = lrows[0]
+            elif payload.client_id:
+                lr = uow.client.table("loans").select(loan_select_cols).eq("client_id", payload.client_id).in_("status", list(ScheduleService.OPEN_LOAN_STATUSES)).execute()
+                lrows = [
+                    r for r in (getattr(lr, "data", None) or [])
+                    if isinstance(r, dict) and r.get("loan_id") and not r.get("is_deleted")
+                ]
+                if lrows:
+                    loan_row_sc = lrows[0]
+                    target_lid = loan_row_sc.get("loan_id")
+        except Exception:
+            loan_row_sc = None
+
+        bd = None
+        has_real_loan = bool(loan_row_sc is not None and target_lid)
+        if has_real_loan:
+            try:
+                bd = ScheduleService.get_loan_due_breakdown(
+                    uow=uow,
+                    loan_id=str(target_lid),
+                    evaluation_date=target_date,
+                    client_id=payload.client_id,
+                    loan_data=loan_row_sc,
+                    meeting_day_str=client_meeting_day,
+                )
+            except Exception:
+                bd = None
+
+        is_grp_mtg_today_sc = _is_group_meeting_day_today(uow, target_branch_id or current_user.branch_id, target_date, client_meeting_day)
+        sc_cycle = str((bd or {}).get("cycle") or "Weekly") if (has_real_loan and bd) else None
+        sc_is_mtg = bool((bd or {}).get("is_meeting_today", is_grp_mtg_today_sc)) if (has_real_loan and bd) else is_grp_mtg_today_sc
+        sc_ov_arrears = float((bd or {}).get("overdue_arrears") or 0.0) if (has_real_loan and bd) else 0.0
+        sc_eff_mtg_day = _clean_meeting_day((bd or {}).get("meeting_day")) or client_meeting_day
+
+        sc_locked, sc_lock_reason = _compute_off_meeting_lock(
+            cycle=sc_cycle,
+            is_meeting_today=sc_is_mtg,
+            overdue_arrears=sc_ov_arrears,
+            group_meeting_day=sc_eff_mtg_day,
+            is_group_meeting_today=is_grp_mtg_today_sc,
+            has_loan=bool(has_real_loan and bd),
+        )
+        sc_is_off_meeting_recovery = bool(has_real_loan and bd and not sc_is_mtg and sc_ov_arrears > 0.0)
+
+        has_loan_or_sav_activity = (
+            rep_amt > 0.0
+            or is_not_paid
+            or float(payload.savings_deposit or 0.0) > 0.0
+            or float(payload.group_savings_deposit or 0.0) > 0.0
+        )
+        if sc_locked and has_loan_or_sav_activity:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=sc_lock_reason)
+
+        if sc_is_off_meeting_recovery:
+            if is_not_paid:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cannot mark a client as NOT PAID on an off-meeting day.",
+                )
+            if str(sc_cycle or "").strip().lower() == "weekly" and (
+                float(payload.savings_deposit or 0.0) > 0.0 or float(payload.group_savings_deposit or 0.0) > 0.0
+            ) and rep_amt <= 0.0:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="On an off-meeting day, savings may only be recorded alongside an overdue loan arrears recovery payment.",
+                )
+
+        if has_real_loan and bd and str(sc_cycle or "").strip().lower() == "monthly" and not sc_is_mtg and is_not_paid:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot mark a Monthly loan as NOT PAID outside its scheduled due window.",
+            )
+
+        if has_real_loan and bd:
+            bd_due = float(bd.get("total_due_today") or 0.0)
+            if expected_amt <= 0.0 or bd_due > 0.0:
+                expected_amt = bd_due if bd_due > 0.0 else (rep_amt if rep_amt > 0.0 else 0.0)
+            cur_inst_single = float(bd.get("current_installment") or 0.0)
+            has_ovd_single = bool(bd.get("has_overdue"))
+        elif expected_amt <= 0.0 and (rep_amt > 0.0 or is_not_paid):
+            expected_amt = rep_amt if rep_amt > 0 else 0.0
+            cur_inst_single = expected_amt
+
+        if is_not_paid or rep_amt > 0.0:
+            cls_res = RepaymentService.classify_repayment(
+                amount_paid=0.0 if is_not_paid else rep_amt,
+                total_due_today=expected_amt,
+                current_installment=cur_inst_single,
+                has_overdue=has_ovd_single,
+            )
+            p_status = "NOT_PAID" if is_not_paid else cls_res["status"]
+            overdue_val = expected_amt if is_not_paid else cls_res["overdue_shortfall"]
+            if sc_is_off_meeting_recovery and rep_amt > 0.0:
+                note_val = _format_off_meeting_recovery_note(payload.note)
+            else:
+                note_val = payload.note or ("Marked NOT PAID (Single Client Collection)" if is_not_paid else "Single Client Collection")
+        else:
+            p_status = "PAID"
+            overdue_val = 0.0
+            note_val = payload.note or "Single Client Collection"
 
         prod_low = str(payload.loan_product or "60 day").lower()
         rep_12w = rep_24w = rep_60d = rep_120d = rep_mth = 0
@@ -794,9 +1140,30 @@ def submit_single_client(
             elif "month" in prod_low: rep_mth = rep_amt
             else: rep_60d = rep_amt
 
+        has_valid_inline_grp_sav = bool(
+            float(payload.group_savings_deposit or 0.0) > 0.0
+            and payload.group_name
+            and payload.group_name != "Ungrouped"
+        )
+        tx_type_single = (
+            "Loan"
+            if (rep_amt > 0 or is_not_paid)
+            else ("Individual Savings Deposit" if payload.savings_deposit > 0 else ("Group Savings Deposit" if has_valid_inline_grp_sav else "Fee Payment"))
+        )
+        sav_remarks_sc = (
+            "Off-Meeting Overdue Recovery — Personal Savings Deposit"
+            if (sc_is_off_meeting_recovery and rep_amt > 0.0 and payload.savings_deposit > 0.0)
+            else note_val
+        )
+        gsav_remarks_sc = (
+            f"Off-Meeting Overdue Recovery — Group Savings Deposit from {payload.client_name}"
+            if (sc_is_off_meeting_recovery and rep_amt > 0.0 and has_valid_inline_grp_sav)
+            else f"Group Savings Deposit from {payload.client_name}"
+        )
+
         records_to_insert = []
-        if is_not_paid or payload.savings_deposit > 0 or rep_amt > 0 or payload.app_fee > 0 or payload.passbook_fee > 0 or payload.misc_fee > 0 or payload.credit_form_damage > 0 or payload.bonus > 0:
-            records_to_insert.append({
+        if is_not_paid or payload.savings_deposit > 0 or has_valid_inline_grp_sav or rep_amt > 0 or payload.app_fee > 0 or payload.passbook_fee > 0 or payload.misc_fee > 0 or payload.credit_form_damage > 0 or payload.bonus > 0:
+            sc_row = {
                 "batch_id": sc_batch_id,
                 "tx_id": str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{sc_batch_id}_{payload.client_id}_rep")),
                 "savings_tx_id": str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{sc_batch_id}_{payload.client_id}_sav")),
@@ -806,16 +1173,17 @@ def submit_single_client(
                 "Client ID": payload.client_id,
                 "Client Name": payload.client_name,
                 "Group Name": payload.group_name or "Ungrouped",
-                "Group ID": payload.group_id,
-                "group_id": payload.group_id,
+                "Group ID": payload.group_id or client_group_id,
+                "group_id": payload.group_id or client_group_id,
                 "Officer": target_officer_username,
                 "Branch": target_branch_name,
                 "client_id": payload.client_id,
                 "id": payload.client_id,
-                "loan_id": payload.loan_id,
+                "loan_id": payload.loan_id or target_lid,
                 "Amount Paid": rep_amt,
-                "Transaction Type": "Loan" if (rep_amt > 0 or is_not_paid) else "Individual Savings Deposit",
+                "Transaction Type": tx_type_single,
                 "Note": note_val,
+                "savings_remarks": sav_remarks_sc,
                 "Savings Amount": payload.savings_deposit,
                 "Withdrawal Amount": 0.0,
                 "Loan Repayment Amount": rep_amt,
@@ -835,29 +1203,17 @@ def submit_single_client(
                 "mark_not_paid": is_not_paid,
                 "actor_username": current_user.username,
                 "actor_role": current_user.role,
-            })
-
-        if payload.group_savings_deposit > 0 and payload.group_name and payload.group_name != "Ungrouped":
-            records_to_insert.append({
-                "batch_id": sc_batch_id,
-                "tx_id": str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{sc_batch_id}_group_{payload.client_id}_rep")),
-                "savings_tx_id": str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{sc_batch_id}_group_{payload.client_id}_sav")),
-                "Date": date_str,
-                "Client ID": f"GROUP-{payload.group_name}",
-                "Client Name": f"{payload.group_name} (Group Savings from {payload.client_name})",
-                "Officer": target_officer_username,
-                "Branch": target_branch_name,
-                "Amount Paid": 0.0,
-                "Transaction Type": "Group Meeting",
-                "Note": f"Group Savings Deposit from {payload.client_name}",
-                "Savings Amount": payload.group_savings_deposit,
-                "Withdrawal Amount": 0.0,
-                "group_id": payload.group_id,
-                "Group ID": payload.group_id,
-                "Group Savings Deposit": payload.group_savings_deposit,
-                "Group Savings Withdrawal": 0.0,
-                "Payment Status": "PAID"
-            })
+            }
+            if has_valid_inline_grp_sav:
+                gsav_uuid_sc = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{sc_batch_id}_group_{payload.client_id}_sav"))
+                sc_row.update({
+                    "inline_group_savings_deposit": float(payload.group_savings_deposit),
+                    "Group Savings Deposit": float(payload.group_savings_deposit),
+                    "group_savings_tx_id": gsav_uuid_sc,
+                    "group_savings_idempotency_key": gsav_uuid_sc,
+                    "group_savings_remarks": gsav_remarks_sc,
+                })
+            records_to_insert.append(sc_row)
 
         if not records_to_insert:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="No collection amounts provided to submit.")
@@ -1045,12 +1401,61 @@ def submit_batch_collections(
         date_str = target_date.isoformat()
         batch_id = payload.batch_id or payload.idempotency_key
 
+        # Resolve group ID & scheduled meeting day for strict off-meeting validation and tagging
+        resolved_batch_grp_id = None
+        grp_meeting_day_batch = None
+        if payload.group_name and payload.group_name != "Ungrouped":
+            try:
+                m_grp_b = re.match(r"^(.+?)\s*\(\s*#(\d+)(?:\s*-\s*[^)]+)?\s*\)$", payload.group_name)
+                if m_grp_b:
+                    qg_b = uow.client.table("groups").select("group_id, meeting_day").eq("group_number", m_grp_b.group(2).strip()).ilike("name", m_grp_b.group(1).strip())
+                    if target_branch_id:
+                        qg_b = qg_b.eq("branch_id", target_branch_id)
+                    g_rows_b = [r for r in (qg_b.limit(1).execute().data or []) if isinstance(r, dict) and r.get("group_id")]
+                    if g_rows_b:
+                        resolved_batch_grp_id = g_rows_b[0].get("group_id")
+                        grp_meeting_day_batch = _clean_meeting_day(g_rows_b[0].get("meeting_day"))
+                if not resolved_batch_grp_id:
+                    qg2_b = uow.client.table("groups").select("group_id, meeting_day").eq("name", payload.group_name)
+                    if target_branch_id:
+                        qg2_b = qg2_b.eq("branch_id", target_branch_id)
+                    g_rows2_b = [r for r in (qg2_b.limit(1).execute().data or []) if isinstance(r, dict) and r.get("group_id")]
+                    if g_rows2_b:
+                        resolved_batch_grp_id = g_rows2_b[0].get("group_id")
+                        grp_meeting_day_batch = _clean_meeting_day(g_rows2_b[0].get("meeting_day"))
+            except Exception:
+                pass
+
+        is_grp_meeting_today_batch = _is_group_meeting_day_today(
+            uow, target_branch_id or current_user.branch_id, target_date, grp_meeting_day_batch
+        )
+
+        # Pre-fetch loans for items that provide a loan_id for authoritative off-meeting & arrears enforcement
+        batch_loan_ids = [str(it.loan_id) for it in payload.collections if it.loan_id]
+        batch_loans_by_id: Dict[str, dict] = {}
+        if batch_loan_ids:
+            try:
+                lr_b = uow.client.table("loans").select(
+                    "loan_id, client_id, branch_id, active_credit, total_due, loan_repay, status, is_deleted, "
+                    "loan_amount, start_date, expected_end_date, created_at, extra_fields, "
+                    "loan_products(name, repayment_cycle, installments)"
+                ).in_("loan_id", list(dict.fromkeys(batch_loan_ids))).execute()
+                for row in (getattr(lr_b, "data", None) or []):
+                    if isinstance(row, dict) and row.get("loan_id") and not row.get("is_deleted"):
+                        if str(row.get("status") or "").strip().lower() in {"active", "approved", "disbursed", "defaulter"}:
+                            batch_loans_by_id[str(row["loan_id"])] = row
+            except Exception:
+                pass
+
+        any_valid_off_meeting_recovery = False
+        any_due_today_member = False
         to_insert = []
 
         for item in payload.collections:
             sav = float(item.savings_deposit_amount or 0)
             sav_wd = float(item.savings_withdrawal_amount or 0)
-            rep = float(item.loan_repayment_amount or 0)
+            is_marked_not_paid = bool(item.mark_not_paid)
+            rep = 0.0 if is_marked_not_paid else float(item.loan_repayment_amount or 0)
             app = float(item.app_fee or 0)
             pb = float(item.passbook_bonus or 0)
             misc = float(item.misc_fees or 0)
@@ -1059,7 +1464,6 @@ def submit_batch_collections(
             cfd = float(item.credit_form_damage or 0)
             bon = float(item.bonus or 0)
             exp_amt = float(item.expected_amount or 0)
-            is_marked_not_paid = bool(item.mark_not_paid)
 
             if asset_cr > 0 or cc > 0:
                 raise HTTPException(
@@ -1071,17 +1475,83 @@ def submit_batch_collections(
                 if not is_marked_not_paid:
                     continue
 
+            l_row_b = batch_loans_by_id.get(str(item.loan_id)) if item.loan_id else None
+            due_b = None
+            if l_row_b is not None:
+                try:
+                    due_b = ScheduleService.get_loan_due_breakdown(
+                        uow=uow,
+                        loan_id=str(item.loan_id),
+                        evaluation_date=target_date,
+                        client_id=item.client_id,
+                        loan_data=l_row_b,
+                        meeting_day_str=grp_meeting_day_batch,
+                    )
+                except Exception:
+                    due_b = None
+
+            b_cycle = str((due_b or {}).get("cycle") or "Weekly") if (l_row_b and due_b) else None
+            b_is_mtg = bool((due_b or {}).get("is_meeting_today", is_grp_meeting_today_batch)) if (l_row_b and due_b) else is_grp_meeting_today_batch
+            b_ov_arrears = float((due_b or {}).get("overdue_arrears") or 0.0) if (l_row_b and due_b) else 0.0
+            b_eff_mtg_day = _clean_meeting_day((due_b or {}).get("meeting_day")) or grp_meeting_day_batch
+
+            b_locked, b_lock_reason = _compute_off_meeting_lock(
+                cycle=b_cycle,
+                is_meeting_today=b_is_mtg,
+                overdue_arrears=b_ov_arrears,
+                group_meeting_day=b_eff_mtg_day,
+                is_group_meeting_today=is_grp_meeting_today_batch,
+                has_loan=bool(l_row_b and due_b),
+            )
+            b_is_off_meeting_rec = bool(l_row_b and due_b and not b_is_mtg and b_ov_arrears > 0.0)
+
+            if b_locked and (rep > 0 or is_marked_not_paid or sav > 0 or sav_wd > 0):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"{item.client_name}: {b_lock_reason}",
+                )
+            if b_is_off_meeting_rec:
+                if is_marked_not_paid:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"{item.client_name}: Cannot mark NOT PAID on an off-meeting day.",
+                    )
+                if str(b_cycle or "").strip().lower() == "weekly" and (sav > 0 or sav_wd > 0) and rep <= 0:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"{item.client_name}: On an off-meeting day, savings may only be recorded alongside an overdue loan arrears recovery payment.",
+                    )
+                if rep > 0:
+                    any_valid_off_meeting_recovery = True
+            if l_row_b and due_b and str(b_cycle or "").strip().lower() == "monthly" and not b_is_mtg and is_marked_not_paid:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"{item.client_name}: Cannot mark a Monthly loan NOT PAID outside its scheduled due window.",
+                )
+            if b_is_mtg:
+                any_due_today_member = True
+
+            cls_cur_inst = float((due_b or {}).get("current_installment") or exp_amt) if (l_row_b and due_b) else exp_amt
+            cls_has_ov = bool((due_b or {}).get("has_overdue", False)) if (l_row_b and due_b) else False
+            if l_row_b and due_b:
+                bd_due_b = float(due_b.get("total_due_today") or 0.0)
+                if bd_due_b > 0.0:
+                    exp_amt = bd_due_b
+
             if is_marked_not_paid or rep > 0:
                 cls_res = RepaymentService.classify_repayment(
                     amount_paid=0.0 if is_marked_not_paid else rep,
                     total_due_today=exp_amt,
-                    current_installment=exp_amt,
-                    has_overdue=False
+                    current_installment=cls_cur_inst,
+                    has_overdue=cls_has_ov,
                 )
                 p_status = "NOT_PAID" if is_marked_not_paid else cls_res["status"]
                 overdue_val = exp_amt if is_marked_not_paid else cls_res["overdue_shortfall"]
                 tx_type = "Loan"
-                row_note = f"Daily Collection - {payload.group_name}" if not is_marked_not_paid else "Marked NOT PAID (₦0 Collection)"
+                if b_is_off_meeting_rec and rep > 0:
+                    row_note = f"Off-Meeting Overdue Recovery - {payload.group_name}"
+                else:
+                    row_note = f"Daily Collection - {payload.group_name}" if not is_marked_not_paid else "Marked NOT PAID (₦0 Collection)"
             else:
                 # Savings-only, Fee-only, or Asset Cash entries do not record an unpaid loan mark
                 p_status = "PAID"
@@ -1089,14 +1559,21 @@ def submit_batch_collections(
                 tx_type = "Individual Savings Deposit"
                 row_note = f"Daily Collection - {payload.group_name}"
 
+            b_sav_remarks = (
+                "Off-Meeting Overdue Recovery — Personal Savings Deposit"
+                if (b_is_off_meeting_rec and rep > 0 and sav > 0)
+                else row_note
+            )
+
             prod_low = str(item.loan_product or "60 day").lower()
             rep_12w = rep_24w = rep_60d = rep_120d = rep_mth = 0
-            if "12 week" in prod_low or "12w" in prod_low: rep_12w = rep
-            elif "24 week" in prod_low or "24w" in prod_low: rep_24w = rep
-            elif "60 day" in prod_low or "60-day" in prod_low: rep_60d = rep
-            elif "120 day" in prod_low or "120-day" in prod_low: rep_120d = rep
-            elif "month" in prod_low: rep_mth = rep
-            else: rep_60d = rep
+            if not is_marked_not_paid:
+                if "12 week" in prod_low or "12w" in prod_low: rep_12w = rep
+                elif "24 week" in prod_low or "24w" in prod_low: rep_24w = rep
+                elif "60 day" in prod_low or "60-day" in prod_low: rep_60d = rep
+                elif "120 day" in prod_low or "120-day" in prod_low: rep_120d = rep
+                elif "month" in prod_low: rep_mth = rep
+                else: rep_60d = rep
 
             to_insert.append({
                 "batch_id": batch_id,
@@ -1109,6 +1586,7 @@ def submit_batch_collections(
                 "Amount Paid": rep,
                 "Transaction Type": tx_type,
                 "Note": row_note,
+                "savings_remarks": b_sav_remarks,
                 "Savings Amount": sav,
                 "Withdrawal Amount": sav_wd,
                 "Loan Repayment Amount": rep,
@@ -1133,25 +1611,16 @@ def submit_batch_collections(
         g_dep = float(payload.group_savings_deposit or 0)
         g_wd = float(payload.group_savings_withdrawal or 0)
         if g_dep > 0 or g_wd > 0:
-            resolved_grp_id = None
-            try:
-                m_grp = re.match(r"^(.+?)\s*\(\s*#(\d+)(?:\s*-\s*[^)]+)?\s*\)$", payload.group_name)
-                if m_grp:
-                    qg = uow.client.table("groups").select("group_id").eq("group_number", m_grp.group(2).strip()).ilike("name", m_grp.group(1).strip())
-                    if target_branch_id:
-                        qg = qg.eq("branch_id", target_branch_id)
-                    g_rows = qg.limit(1).execute().data or []
-                    if g_rows and isinstance(g_rows[0], dict):
-                        resolved_grp_id = g_rows[0].get("group_id")
-                if not resolved_grp_id:
-                    qg2 = uow.client.table("groups").select("group_id").eq("name", payload.group_name)
-                    if target_branch_id:
-                        qg2 = qg2.eq("branch_id", target_branch_id)
-                    g_rows2 = qg2.limit(1).execute().data or []
-                    if g_rows2 and isinstance(g_rows2[0], dict):
-                        resolved_grp_id = g_rows2[0].get("group_id")
-            except Exception:
-                pass
+            if grp_meeting_day_batch and not is_grp_meeting_today_batch and not any_valid_off_meeting_recovery and not any_due_today_member:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Off-meeting day restriction ({payload.group_name} meets {grp_meeting_day_batch}): Group savings can only be recorded on the meeting day or alongside an overdue arrears recovery.",
+                )
+            gsav_note_batch = (
+                f"Off-Meeting Overdue Recovery — Group Savings for {payload.group_name}"
+                if (grp_meeting_day_batch and not is_grp_meeting_today_batch and any_valid_off_meeting_recovery)
+                else f"Group Savings for {payload.group_name}"
+            )
             grp_entry = {
                 "batch_id": batch_id,
                 "Date": date_str,
@@ -1161,15 +1630,15 @@ def submit_batch_collections(
                 "Branch": target_branch_name,
                 "Amount Paid": g_dep,
                 "Transaction Type": "Group Meeting",
-                "Note": f"Group Savings for {payload.group_name}",
+                "Note": gsav_note_batch,
                 "Savings Amount": g_dep,
                 "Withdrawal Amount": g_wd,
                 "Group Savings Deposit": g_dep,
                 "Group Savings Withdrawal": g_wd,
                 "Loan Repayment Amount": 0
             }
-            if resolved_grp_id:
-                grp_entry["group_id"] = resolved_grp_id
+            if resolved_batch_grp_id:
+                grp_entry["group_id"] = resolved_batch_grp_id
             to_insert.append(grp_entry)
 
         if not to_insert:
@@ -1453,10 +1922,13 @@ def get_collections_history(
         else:
             t_str = raw_r_time
 
+        rep_note_val = str(r.get("note") or "")
         item_row = {
             "client_name": c_name, "client_code": c_code, "type": "Loan Repayment", "product": p_name,
             "expected_amount": exp_amt, "amount_paid": amt, "status": p_stat,
             "time": t_str, "officer": off_disp,
+            "note": rep_note_val,
+            "is_off_meeting_recovery": "off-meeting overdue recovery" in rep_note_val.lower(),
             "Client Name": c_name, "Client Code": c_code, "Type": "Loan Repayment", "Product": p_name,
             "Expected (₦)": exp_amt, "Amount Paid (₦)": amt, "Status": p_stat,
             "Time": t_str, "Officer": off_disp
@@ -1480,11 +1952,15 @@ def get_collections_history(
         off_disp = hist_user_cache.get(s.get("officer_id"), current_user.username)
         raw_s_time = str(s.get("created_at") or "")[11:16]
         t_str = raw_s_time if raw_s_time and raw_s_time != "00:00" else "—"
+        sav_rem_val = str(s.get("remarks") or s.get("reference") or "Individual Deposit")
 
         item_row = {
             "client_name": c_name, "client_code": c_code, "type": "Member Savings", "product": "Individual Savings",
             "expected_amount": 0.0, "amount_paid": amt, "status": "SAVINGS DEPOSIT",
             "time": t_str, "officer": off_disp,
+            "remarks": sav_rem_val,
+            "note": sav_rem_val,
+            "is_off_meeting_recovery": "off-meeting overdue recovery" in sav_rem_val.lower(),
             "Client Name": c_name, "Client Code": c_code, "Type": "Member Savings", "Product": "Individual Savings",
             "Expected (₦)": 0.0, "Amount Paid (₦)": amt, "Status": "SAVINGS DEPOSIT",
             "Time": t_str, "Officer": off_disp
@@ -1501,11 +1977,15 @@ def get_collections_history(
         groups_agg[g_name]["grp_sav"] += amt
         off_disp = hist_user_cache.get(g.get("officer_id"), current_user.username)
         t_str = str(g.get("created_at") or g.get("posting_date") or "")[11:16]
+        gsav_rem_val = str(g.get("remarks") or "Group Communal Savings")
 
         item_row = {
             "client_name": f"{g_name} (Communal)", "client_code": "GROUP", "type": "Group Savings", "product": "Group Communal",
             "expected_amount": 0.0, "amount_paid": amt, "status": "GROUP SAVINGS",
             "time": t_str, "officer": off_disp,
+            "remarks": gsav_rem_val,
+            "note": gsav_rem_val,
+            "is_off_meeting_recovery": "off-meeting overdue recovery" in gsav_rem_val.lower(),
             "Client Name": f"{g_name} (Communal)", "Client Code": "GROUP", "Type": "Group Savings", "Product": "Group Communal",
             "Expected (₦)": 0.0, "Amount Paid (₦)": amt, "Status": "GROUP SAVINGS",
             "Time": t_str, "Officer": off_disp
@@ -1857,7 +2337,7 @@ def get_reversal_options(
 
     items = []
     if category == "Loan Repayments":
-        q = uow.client.table("repayments").select("id, client_id, amount_paid, expected_amount, date, note, clients(name, client_code)")
+        q = uow.client.table("repayments").select("id, client_id, amount_paid, expected_amount, date, note, payment_status, clients(name, client_code)")
         if not is_manager:
             q = q.eq("officer_id", officer_id)
         elif current_user.branch_id:
@@ -1873,7 +2353,18 @@ def get_reversal_options(
             tx_id = str(r.get("id") or "")
             amt = float(r.get("amount_paid") or 0.0)
             note = str(r.get("note") or "")
-            if tx_id in blocked_ids or amt <= 0 or "REVERSAL of" in note or "CORRECTION:" in note:
+            p_st = str(r.get("payment_status") or "").upper()
+            note_up = note.upper()
+            if (
+                tx_id in blocked_ids
+                or amt <= 0
+                or "REVERSAL OF" in note_up
+                or "CORRECTION:" in note_up
+                or "LOAN_OFFSET" in note_up
+                or "LOAN_OFFSET" in p_st
+                or "LOAN OFFSET" in note_up
+                or "SAVINGS OFFSET" in note_up
+            ):
                 continue
 
             c_dict = r.get("clients") or {} if isinstance(r.get("clients"), dict) else {}

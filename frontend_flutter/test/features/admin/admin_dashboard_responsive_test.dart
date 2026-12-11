@@ -332,7 +332,7 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(find.text('Loan Health & Risk Indicators'), findsOneWidget);
-          expect(find.text('Healthy • Within 10% Limit'), findsOneWidget);
+          expect(find.text('Healthy • Within 5% Target'), findsOneWidget);
           expect(find.text('Extra Cash Collected'), findsOneWidget);
           expect(find.text('Which Branches Need Attention'), findsOneWidget);
         },

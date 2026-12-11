@@ -12,6 +12,13 @@ class BranchSummary(BaseModel):
     active_savings: float
     collection_today: float
     par: str
+    par_pct: float = 0.0
+    par_band: Optional[Dict[str, Any]] = None
+    overdue_amount: float = 0.0
+    overdue_recovered: float = 0.0
+    recovery_count: int = 0
+    recovery_rate_pct: float = 0.0
+    defaulters_count: int = 0
 
 
 class BranchCashPosition(BaseModel):
@@ -44,12 +51,18 @@ class OfficerCollectionStatusItem(BaseModel):
 
 class PendingLoanApprovalItem(BaseModel):
     loan_id: str
+    client_id: Optional[str] = None
     client_name: str
     client_code: str
     officer: str
     loan_product: str
     loan_amount: float
     disbursement_date: Optional[str] = None
+    qualification_action: Optional[str] = None
+    risk_grade: Optional[str] = None
+    historical_missed_count: int = 0
+    past_defaulter_flags: int = 0
+    credit_history: Optional[Dict[str, Any]] = None
 
 
 class PendingWithdrawalApprovalItem(BaseModel):

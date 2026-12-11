@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 
 import '../../../../core/errors/app_error_formatter.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../core/utils/par_health_utils.dart';
 import '../../../core/theme/icare_motion.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
 import '../../../core/widgets/icare_card.dart';
@@ -1565,15 +1566,20 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: _buildModernMetricCard(
-                      title: 'Regional PAR > 30d',
-                      value: reg.par,
-                      subtitle: '${reg.defaultersCount} Defaulters',
-                      icon: Icons.warning_amber_rounded,
-                      iconColor: tokens.dangerDot,
-                      iconBg: tokens.dangerBg,
-                      isAlert: reg.defaultersCount > 0,
-                    ),
+                    child: Builder(builder: (_) {
+                      final parBand = classifyParHealth(reg.parPct > 0 ? reg.parPct : parseParPct(reg.par));
+                      return _buildModernMetricCard(
+                        title: 'Regional PAR',
+                        value: reg.par,
+                        subtitle: reg.overdueRecovered > 0
+                            ? '${parBand.label} • Rec ${CurrencyFormatter.format(reg.overdueRecovered)}'
+                            : '${reg.defaultersCount} Defaulters • ${parBand.label}',
+                        icon: Icons.warning_amber_rounded,
+                        iconColor: parBand.textColor(tokens),
+                        iconBg: parBand.backgroundColor(tokens),
+                        isAlert: !parBand.isHealthy,
+                      );
+                    }),
                   ),
                 ],
               ),
@@ -1622,14 +1628,17 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
           iconColor: tokens.warningDot,
           iconBg: tokens.warningBg,
         );
+        final regParBand = classifyParHealth(reg.parPct > 0 ? reg.parPct : parseParPct(reg.par));
         final c6 = _buildModernMetricCard(
-          title: 'Regional PAR > 30d',
+          title: 'Regional PAR',
           value: reg.par,
-          subtitle: '${reg.defaultersCount} Defaulters',
+          subtitle: reg.overdueRecovered > 0
+              ? '${regParBand.label} • Rec ${CurrencyFormatter.format(reg.overdueRecovered)} (${reg.recoveryRatePct.toStringAsFixed(0)}%)'
+              : '${reg.defaultersCount} Defaulters • ${regParBand.label}',
           icon: Icons.warning_amber_rounded,
-          iconColor: tokens.dangerDot,
-          iconBg: tokens.dangerBg,
-          isAlert: reg.defaultersCount > 0,
+          iconColor: regParBand.textColor(tokens),
+          iconBg: regParBand.backgroundColor(tokens),
+          isAlert: !regParBand.isHealthy,
         );
 
         if (w < 1500) {
@@ -2949,6 +2958,10 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                   const SizedBox(height: 4),
                   Text(l.escalationReason, style: TextStyle(fontSize: 11, color: tokens.dangerText)),
                 ],
+                if (l.qualificationAction != null || l.historicalMissedCount > 0 || l.pastDefaulterFlags > 0) ...[
+                  const SizedBox(height: 6),
+                  _buildAmCreditHistoryStrip(tokens, l),
+                ],
                 const SizedBox(height: 12),
                 Row(
                   children: [
@@ -3017,6 +3030,10 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                     Text('Amount: ${CurrencyFormatter.format(l.loanAmount)} | Product: ${l.loanProduct}',
                         style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: tokens.infoText)),
                     Text(l.escalationReason, style: TextStyle(fontSize: 11, color: tokens.dangerText)),
+                    if (l.qualificationAction != null || l.historicalMissedCount > 0 || l.pastDefaulterFlags > 0) ...[
+                      const SizedBox(height: 4),
+                      _buildAmCreditHistoryStrip(tokens, l),
+                    ],
                   ],
                 ),
               ),
@@ -3039,6 +3056,34 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
           ),
         );
       }).toList(),
+    );
+  }
+
+  Widget _buildAmCreditHistoryStrip(IcareSurfaceTokens tokens, PendingHighValueLoanItemModel l) {
+    final action = (l.qualificationAction ?? 'REPEAT').toUpperCase();
+    final variant = action == 'UPGRADE'
+        ? IcareBadgeVariant.success
+        : (action == 'DOWNGRADE'
+            ? IcareBadgeVariant.warning
+            : (action == 'NOT_QUALIFIED' ? IcareBadgeVariant.danger : IcareBadgeVariant.info));
+    final actionLabel = action == 'NOT_QUALIFIED' ? 'Not Qualified' : '${action[0]}${action.substring(1).toLowerCase()}';
+    final grade = (l.riskGrade ?? 'A').isEmpty ? 'A' : (l.riskGrade ?? 'A');
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        IcareStatusBadge(label: '$actionLabel • Grade $grade', variant: variant, showDot: false),
+        if (l.historicalMissedCount > 0)
+          Text(
+            '${l.historicalMissedCount} past missed${l.pastDefaulterFlags > 0 ? ' • Past Default Flag' : ''}',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: l.pastDefaulterFlags > 0 ? tokens.dangerText : tokens.warningText,
+            ),
+          ),
+      ],
     );
   }
 
@@ -3878,7 +3923,15 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                         ),
                       ),
                       DataCell(Text(CurrencyFormatter.format(b.vaultCashAcct1000), style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: tokens.infoText, fontFeatures: const [FontFeature.tabularFigures()]))),
-                      DataCell(Text(b.par, style: TextStyle(fontSize: 12, fontFeatures: const [FontFeature.tabularFigures()], color: tokens.textPrimary))),
+                      DataCell(Text(
+                        b.par,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                          color: classifyParHealth(b.parPct > 0 ? b.parPct : parseParPct(b.par)).textColor(tokens),
+                        ),
+                      )),
                       DataCell(IcareStatusBadge.fromStatus(b.operationalStatus)),
                       DataCell(
                         Row(
@@ -4061,14 +4114,14 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('PAR > 30d', style: TextStyle(fontSize: 9.5, color: tokens.textMuted)),
+                      Text('PAR %', style: TextStyle(fontSize: 9.5, color: tokens.textMuted)),
                       const SizedBox(height: 2),
                       Text(
                         b.par,
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.bold,
-                          color: b.par == '0.0%' ? tokens.successText : tokens.dangerText,
+                          color: classifyParHealth(b.parPct > 0 ? b.parPct : parseParPct(b.par)).textColor(tokens),
                           fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),

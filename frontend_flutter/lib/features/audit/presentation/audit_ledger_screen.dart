@@ -39,6 +39,8 @@ class _AuditLedgerScreenState extends ConsumerState<AuditLedgerScreen> {
         return Icons.payments_outlined;
       case 'Collection Performance':
         return Icons.trending_up_outlined;
+      case 'Overdue Recoveries':
+        return Icons.restore_outlined;
       case 'Exception Reports':
         return Icons.warning_amber_rounded;
       case '360° Explorer & Timeline':
@@ -113,6 +115,7 @@ class _AuditLedgerScreenState extends ConsumerState<AuditLedgerScreen> {
         'Savings Ledger',
         'Loan Portfolio',
         'Collection Performance',
+        'Overdue Recoveries',
       ];
     } else if (isAm) {
       pageTitle = 'Area Supervisory Audit Ledger';
@@ -126,6 +129,7 @@ class _AuditLedgerScreenState extends ConsumerState<AuditLedgerScreen> {
         'Withdrawals Audit',
         'Loan Portfolio',
         'Collection Performance',
+        'Overdue Recoveries',
         '360° Explorer & Timeline',
       ];
     } else if (isBm) {
@@ -140,6 +144,7 @@ class _AuditLedgerScreenState extends ConsumerState<AuditLedgerScreen> {
         'Withdrawals Audit',
         'Loan Portfolio',
         'Collection Performance',
+        'Overdue Recoveries',
         '360° Explorer & Timeline',
       ];
     } else if (isDirector) {
@@ -154,6 +159,7 @@ class _AuditLedgerScreenState extends ConsumerState<AuditLedgerScreen> {
         'Withdrawals Audit',
         'Loan Portfolio',
         'Collection Performance',
+        'Overdue Recoveries',
         'Exception Reports',
         '360° Explorer & Timeline',
         'Performance Insights',
@@ -170,6 +176,7 @@ class _AuditLedgerScreenState extends ConsumerState<AuditLedgerScreen> {
         'Withdrawals Audit',
         'Loan Portfolio',
         'Collection Performance',
+        'Overdue Recoveries',
         'Exception Reports',
         '360° Explorer & Timeline',
         'Performance Insights',
@@ -409,6 +416,8 @@ class _AuditLedgerScreenState extends ConsumerState<AuditLedgerScreen> {
         return AuditLoansTab(ctx: tabCtx);
       case 'Collection Performance':
         return AuditCollectionsTab(ctx: tabCtx);
+      case 'Overdue Recoveries':
+        return AuditOverdueRecoveriesTab(ctx: tabCtx);
       case 'Exception Reports':
         return AuditExceptionsTab(branchId: scopedBranchOrNull);
       case '360° Explorer & Timeline':

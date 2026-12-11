@@ -134,9 +134,15 @@ class CollectionPerformanceService:
     ) -> Dict[str, Any]:
         m_date_str = meeting_date.isoformat() if isinstance(meeting_date, date) else meeting_date
         
-        # Fetch all active loan IDs for the branch
-        loans_res = uow.client.table("loans").select("loan_id").eq("branch_id", branch_id).in_("status", ["Active", "Approved"]).execute()
-        loan_ids = [L["loan_id"] for L in (loans_res.data or [])]
+        # Fetch all open (Active, Approved, Disbursed, Defaulter) loan IDs for the branch
+        loans_res = (
+            uow.client.table("loans")
+            .select("loan_id, is_deleted")
+            .eq("branch_id", branch_id)
+            .in_("status", ["Active", "ACTIVE", "Approved", "Disbursed", "Defaulter", "DEFAULTER"])
+            .execute()
+        )
+        loan_ids = [L["loan_id"] for L in (loans_res.data or []) if not L.get("is_deleted")]
         
         records = []
         if loan_ids:

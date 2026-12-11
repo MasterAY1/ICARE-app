@@ -286,6 +286,8 @@ class _DailyCollectionsScreenState extends ConsumerState<DailyCollectionsScreen>
 
   bool _expandAllMembers = false;
 
+  bool _groupOverdueOnlyFilter = false;
+
   final Map<String, bool> _expandedMemberCards = {};
 
   // Single Client Form State (Mode 2)
@@ -299,6 +301,8 @@ class _DailyCollectionsScreenState extends ConsumerState<DailyCollectionsScreen>
   final TextEditingController _scSearchCtrl = TextEditingController();
 
   String _scSearchText = '';
+
+  bool _scOverdueOnlyFilter = false;
 
   final TextEditingController _scPersonalSavCtrl = TextEditingController();
 
@@ -484,13 +488,30 @@ class _DailyCollectionsScreenState extends ConsumerState<DailyCollectionsScreen>
 
     String openReason = 'Open',
 
+    bool isGroupMeetingToday = true,
+
+    String? groupMeetingDay,
+
   ]) {
 
     final toInsert = <Map<String, dynamic>>[];
 
-    final grpSavAmt = double.tryParse(_grpSavingsCtrl.text.replaceAll(',', '').trim()) ?? 0.0;
+    final allMembersLocked = members.isNotEmpty && members.every((m) => m['is_off_meeting_locked'] == true);
+
+    final overdueMembers = members.where((m) =>
+        m['has_overdue'] == true ||
+        ((m['overdue_arrears'] as num?)?.toDouble() ?? 0.0) > 0 ||
+        m['can_record_off_meeting_recovery'] == true).toList();
+
+    final isGroupSavingsLocked = !isGroupMeetingToday && overdueMembers.isEmpty && allMembersLocked;
+
+    final grpSavAmt = isGroupSavingsLocked ? 0.0 : (double.tryParse(_grpSavingsCtrl.text.replaceAll(',', '').trim()) ?? 0.0);
 
     for (var m in members) {
+
+      if (m['is_off_meeting_locked'] == true) {
+        continue;
+      }
 
       final cid = m['client_id']?.toString() ?? '';
 
@@ -502,9 +523,14 @@ class _DailyCollectionsScreenState extends ConsumerState<DailyCollectionsScreen>
 
       final hasActiveLoan = rawLoanId.isNotEmpty && rawLoanId.toLowerCase() != 'null';
 
+      final canOffMeeting = m['can_record_off_meeting_recovery'] == true ||
+          (m['collection_mode']?.toString().toUpperCase() ?? '') == 'OFF_MEETING_RECOVERY';
+
+      final cycle = (m['repayment_cycle']?.toString() ?? 'Weekly').trim().toLowerCase();
+
       final expRep = hasActiveLoan ? ((m['expected_repayment'] as num?)?.toDouble() ?? 0.0) : 0.0;
 
-      final isNotPaid = hasActiveLoan && (_memberNotPaidFlags[cid] == true);
+      final isNotPaid = hasActiveLoan && !canOffMeeting && (_memberNotPaidFlags[cid] == true);
 
       final repStr = _memberRepaymentCtrls[cid]?.text.replaceAll(',', '').trim() ?? '';
 
@@ -522,6 +548,11 @@ class _DailyCollectionsScreenState extends ConsumerState<DailyCollectionsScreen>
 
         return;
 
+      }
+
+      if (canOffMeeting && cycle == 'weekly' && savAmt > 0 && repAmt <= 0) {
+        _showNotification('$cname: On an off-meeting day, savings may only be recorded alongside an overdue loan arrears recovery payment.', isSuccess: false);
+        return;
       }
 
       if (repAmt > 0 || savAmt > 0 || isNotPaid) {
@@ -580,6 +611,17 @@ class _DailyCollectionsScreenState extends ConsumerState<DailyCollectionsScreen>
 
       }
 
+    }
+
+    if (!isGroupMeetingToday && grpSavAmt > 0) {
+      final hasRecoveryRep = toInsert.any((item) => ((item['loan_repayment_amount'] as num?)?.toDouble() ?? 0.0) > 0);
+      if (!hasRecoveryRep) {
+        _showNotification(
+          'Off-meeting day (${groupMeetingDay ?? groupName}): Group savings may only be recorded alongside an overdue arrears recovery.',
+          isSuccess: false,
+        );
+        return;
+      }
     }
 
     if (toInsert.isEmpty && grpSavAmt == 0) {
@@ -812,6 +854,10 @@ class _DailyCollectionsScreenState extends ConsumerState<DailyCollectionsScreen>
     double expRep = 0.0,
     bool canPost = true,
     String openReason = 'Operations Suspended',
+    bool isOffMeetingLocked = false,
+    String lockReason = 'Off-meeting day — only overdue arrears recovery is permitted.',
+    bool isOffMeetingRecovery = false,
+    String repaymentCycle = 'Weekly',
   ]) {
     if (!canPost) {
       _showNotification(
@@ -821,11 +867,11 @@ class _DailyCollectionsScreenState extends ConsumerState<DailyCollectionsScreen>
       return;
     }
 
-    final savVal = double.tryParse(_scPersonalSavCtrl.text.replaceAll(',', '').trim()) ?? 0.0;
+    final savVal = isOffMeetingLocked ? 0.0 : (double.tryParse(_scPersonalSavCtrl.text.replaceAll(',', '').trim()) ?? 0.0);
 
-    final grpSavVal = double.tryParse(_scGroupSavCtrl.text.replaceAll(',', '').trim()) ?? 0.0;
+    final grpSavVal = isOffMeetingLocked ? 0.0 : (double.tryParse(_scGroupSavCtrl.text.replaceAll(',', '').trim()) ?? 0.0);
 
-    final repVal = _scMarkNotPaid ? 0.0 : (double.tryParse(_scLoanRepCtrl.text.replaceAll(',', '').trim()) ?? 0.0);
+    final repVal = (isOffMeetingLocked || _scMarkNotPaid) ? 0.0 : (double.tryParse(_scLoanRepCtrl.text.replaceAll(',', '').trim()) ?? 0.0);
 
     final appVal = _scMarkNotPaid ? 0.0 : (double.tryParse(_scAppFeeCtrl.text.replaceAll(',', '').trim()) ?? 0.0);
 
@@ -836,6 +882,29 @@ class _DailyCollectionsScreenState extends ConsumerState<DailyCollectionsScreen>
     final cfdVal = _scMarkNotPaid ? 0.0 : (double.tryParse(_scCfdFeeCtrl.text.replaceAll(',', '').trim()) ?? 0.0);
 
     final bonVal = _scMarkNotPaid ? 0.0 : (double.tryParse(_scBonusFeeCtrl.text.replaceAll(',', '').trim()) ?? 0.0);
+
+    final rawTypedSav = double.tryParse(_scPersonalSavCtrl.text.replaceAll(',', '').trim()) ?? 0.0;
+    final rawTypedGrpSav = double.tryParse(_scGroupSavCtrl.text.replaceAll(',', '').trim()) ?? 0.0;
+    final rawTypedRep = double.tryParse(_scLoanRepCtrl.text.replaceAll(',', '').trim()) ?? 0.0;
+
+    if (isOffMeetingLocked && (rawTypedSav > 0 || rawTypedGrpSav > 0 || rawTypedRep > 0 || _scMarkNotPaid)) {
+      _showNotification(lockReason, isSuccess: false);
+      return;
+    }
+
+    if (isOffMeetingRecovery) {
+      if (_scMarkNotPaid) {
+        _showNotification('Cannot mark a client as NOT PAID on an off-meeting day.', isSuccess: false);
+        return;
+      }
+      if (repaymentCycle.trim().toLowerCase() == 'weekly' && (savVal > 0 || grpSavVal > 0) && repVal <= 0) {
+        _showNotification(
+          'On an off-meeting day, savings may only be recorded alongside an overdue loan arrears recovery payment.',
+          isSuccess: false,
+        );
+        return;
+      }
+    }
 
     final hasSelectedLoan = _scSelectedLoanId != null && _scSelectedLoanId!.trim().isNotEmpty;
 
@@ -849,7 +918,12 @@ class _DailyCollectionsScreenState extends ConsumerState<DailyCollectionsScreen>
 
     if (!_scMarkNotPaid && savVal == 0 && grpSavVal == 0 && repVal == 0 && appVal == 0 && pbVal == 0 && miscVal == 0 && cfdVal == 0 && bonVal == 0) {
 
-      _showNotification('Please enter a Personal Savings Deposit, Group Savings Deposit, Loan Repayment, or Fee amount greater than ₦0.', isSuccess: false);
+      _showNotification(
+        isOffMeetingLocked
+            ? 'Off-meeting day restriction active. Enter Client Fees below or switch to an overdue client for arrears recovery.'
+            : 'Please enter a Personal Savings Deposit, Group Savings Deposit, Loan Repayment, or Fee amount greater than ₦0.',
+        isSuccess: false,
+      );
 
       return;
 
@@ -2666,6 +2740,15 @@ Status: CONFIRMED & POSTED TO LEDGER''';
         final openReason = sheetData['open_reason']?.toString() ?? 'Closed';
         final grpSavingsBal = (sheetData['group_savings_balance'] as num?)?.toDouble() ?? 0.0;
         final members = (sheetData['members'] as List<dynamic>?) ?? [];
+        final groupMeetingDay = sheetData['group_meeting_day']?.toString().trim();
+        final isGroupMeetingToday = sheetData['is_group_meeting_today'] != false;
+        final overdueMembers = members.where((m) =>
+            m['has_overdue'] == true ||
+            ((m['overdue_arrears'] as num?)?.toDouble() ?? 0.0) > 0 ||
+            m['can_record_off_meeting_recovery'] == true).toList();
+        final allMembersLocked = members.isNotEmpty && members.every((m) => m['is_off_meeting_locked'] == true);
+        final isGroupSavingsLocked = !isGroupMeetingToday && overdueMembers.isEmpty && allMembersLocked;
+        final displayedMembers = _groupOverdueOnlyFilter ? overdueMembers : members;
         final nextScopeKey = '$currentGroup::$dateStr';
 
         if (_lastSheetCtrlScopeKey.isNotEmpty && _lastSheetCtrlScopeKey != nextScopeKey) {
@@ -2720,6 +2803,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                               ref.read(collectionsSelectedGroupProvider.notifier).state = val;
                               setState(() {
                                 _expandedMemberCards.clear();
+                                _groupOverdueOnlyFilter = false;
                               });
                             }
                           },
@@ -2736,7 +2820,9 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                             border: Border.all(color: tokens.borderStrong),
                           ),
                           child: Text(
-                            '$meetingDay (${DateFormat('dd MMM').format(selectedDate)})',
+                            (groupMeetingDay != null && groupMeetingDay.isNotEmpty && !isGroupMeetingToday)
+                                ? '$meetingDay (${DateFormat('dd MMM').format(selectedDate)}) • Meets $groupMeetingDay'
+                                : '$meetingDay (${DateFormat('dd MMM').format(selectedDate)})',
                             style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tokens.textPrimary),
                           ),
                         ),
@@ -2770,6 +2856,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                                   ref.read(collectionsSelectedGroupProvider.notifier).state = val;
                                   setState(() {
                                     _expandedMemberCards.clear();
+                                    _groupOverdueOnlyFilter = false;
                                   });
                                 }
                               },
@@ -2792,7 +2879,9 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                                 border: Border.all(color: tokens.borderStrong),
                               ),
                               child: Text(
-                                '$meetingDay (${DateFormat('dd MMM').format(selectedDate)})',
+                                (groupMeetingDay != null && groupMeetingDay.isNotEmpty && !isGroupMeetingToday)
+                                    ? '$meetingDay (${DateFormat('dd MMM').format(selectedDate)}) • Meets $groupMeetingDay'
+                                    : '$meetingDay (${DateFormat('dd MMM').format(selectedDate)})',
                                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tokens.textPrimary),
                               ),
                             ),
@@ -2804,6 +2893,41 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                 },
               ),
             ),
+            if (!isGroupMeetingToday && groupMeetingDay != null && groupMeetingDay.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                decoration: BoxDecoration(
+                  color: overdueMembers.isNotEmpty ? tokens.warningBg : tokens.dangerBg,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: overdueMembers.isNotEmpty ? tokens.warningBorder : tokens.dangerBorder),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      overdueMembers.isNotEmpty ? Icons.event_busy_outlined : Icons.lock_outline_rounded,
+                      size: 18,
+                      color: overdueMembers.isNotEmpty ? tokens.warningDot : tokens.dangerDot,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        overdueMembers.isNotEmpty
+                            ? 'Off-Meeting Day (Group meets $groupMeetingDay) — ${overdueMembers.length} member(s) have overdue arrears open for recovery alongside flexible savings. Non-overdue members remain locked until $groupMeetingDay.'
+                            : 'Off-Meeting Day (Group meets $groupMeetingDay) — No overdue arrears to recover today. All repayment and savings inputs are locked until $groupMeetingDay.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: overdueMembers.isNotEmpty ? tokens.warningText : tokens.dangerText,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
 
             // Communal Group Savings Row
@@ -2869,17 +2993,24 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                     width: isMobile ? double.infinity : 240,
                     child: TextField(
                       controller: _grpSavingsCtrl,
+                      enabled: !isGroupSavingsLocked && isOpen,
                       keyboardType: TextInputType.number,
-                      style: TextStyle(color: tokens.textPrimary),
+                      style: TextStyle(color: isGroupSavingsLocked ? tokens.textMuted : tokens.textPrimary),
                       decoration: InputDecoration(
                         filled: true,
-                        fillColor: tokens.surfaceSubtle,
+                        fillColor: isGroupSavingsLocked ? tokens.surfaceElevated : tokens.surfaceSubtle,
                         labelText: 'Group Savings (₦)',
-                        hintText: '0',
+                        hintText: isGroupSavingsLocked ? 'Locked until ${groupMeetingDay ?? "meeting"}' : '0',
+                        helperText: (!isGroupMeetingToday && !isGroupSavingsLocked)
+                            ? 'Optional alongside member arrears recovery'
+                            : null,
+                        helperMaxLines: 2,
+                        helperStyle: TextStyle(fontSize: 10.5, color: tokens.textMuted),
                         prefixIcon: Icon(Icons.payments_outlined, size: 16, color: tokens.textMuted),
                         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: tokens.borderStrong)),
                         enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: tokens.borderStrong)),
+                        disabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: tokens.borderSubtle)),
                         focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: tokens.brandAccent, width: 1.5)),
                       ),
                     ),
@@ -2965,10 +3096,10 @@ Status: CONFIRMED & POSTED TO LEDGER''';
             ),
             const SizedBox(height: 16),
 
-            // Section Header & Expand Toggle
+            // Section Header, Overdue Quick Filter Chip & Expand Toggle
             Wrap(
-              spacing: 8,
-              runSpacing: 4,
+              spacing: 10,
+              runSpacing: 8,
               alignment: WrapAlignment.spaceBetween,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
@@ -2977,26 +3108,75 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: tokens.textPrimary),
                 ),
 
-                Row(
-                  mainAxisSize: MainAxisSize.min,
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Checkbox(
-                      value: _expandAllMembers,
-                      activeColor: tokens.brandAccent,
-                      onChanged: (val) {
-                        final nextVal = val == true;
+                    InkWell(
+                      onTap: () {
                         setState(() {
-                          _expandAllMembers = nextVal;
-                          for (final m in members) {
-                            final cid = m['client_id']?.toString() ?? '';
-                            if (cid.isNotEmpty) {
-                              _expandedMemberCards[cid] = nextVal;
-                            }
-                          }
+                          _groupOverdueOnlyFilter = !_groupOverdueOnlyFilter;
                         });
                       },
+                      borderRadius: BorderRadius.circular(18),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: _groupOverdueOnlyFilter ? tokens.warningBg : tokens.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: _groupOverdueOnlyFilter ? tokens.warningDot : tokens.borderStrong,
+                            width: _groupOverdueOnlyFilter ? 1.4 : 1.0,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.filter_list_rounded,
+                              size: 14,
+                              color: _groupOverdueOnlyFilter ? tokens.warningText : tokens.textSecondary,
+                            ),
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
+                                'Overdue / Recovery (${overdueMembers.length})',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: _groupOverdueOnlyFilter ? FontWeight.w700 : FontWeight.w600,
+                                  color: _groupOverdueOnlyFilter ? tokens.warningText : tokens.textSecondary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                    Text('Expand All Members', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textSecondary)),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Checkbox(
+                          value: _expandAllMembers,
+                          activeColor: tokens.brandAccent,
+                          onChanged: (val) {
+                            final nextVal = val == true;
+                            setState(() {
+                              _expandAllMembers = nextVal;
+                              for (final m in displayedMembers) {
+                                final cid = m['client_id']?.toString() ?? '';
+                                if (cid.isNotEmpty) {
+                                  _expandedMemberCards[cid] = nextVal;
+                                }
+                              }
+                            });
+                          },
+                        ),
+                        Text('Expand All Members', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textSecondary)),
+                      ],
+                    ),
                   ],
                 ),
               ],
@@ -3004,7 +3184,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
             const SizedBox(height: 12),
 
             // Empty State Check
-            if (members.isEmpty) ...[
+            if (displayedMembers.isEmpty) ...[
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(32),
@@ -3018,7 +3198,12 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                     children: [
                       Icon(Icons.people_outline, size: 36, color: tokens.textMuted),
                       const SizedBox(height: 8),
-                      Text('No active members in this group.', style: TextStyle(color: tokens.textMuted, fontSize: 14, fontWeight: FontWeight.w600)),
+                      Text(
+                        _groupOverdueOnlyFilter
+                            ? 'No members with overdue arrears in this group.'
+                            : 'No active members in this group.',
+                        style: TextStyle(color: tokens.textMuted, fontSize: 14, fontWeight: FontWeight.w600),
+                      ),
                     ],
                   ),
                 ),
@@ -3028,7 +3213,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
               Builder(
                 builder: (context) {
                   double liveRep = 0.0;
-                  double liveSav = double.tryParse(_grpSavingsCtrl.text.replaceAll(',', '').trim()) ?? 0.0;
+                  double liveSav = isGroupSavingsLocked ? 0.0 : (double.tryParse(_grpSavingsCtrl.text.replaceAll(',', '').trim()) ?? 0.0);
                   int accountedCount = 0;
                   int alreadyRecordedCount = 0;
                   double alreadyRecordedTotal = 0.0;
@@ -3039,6 +3224,10 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                     if (tTot > 0 || tStat == 'PAID' || tStat == 'NOT_PAID') {
                       alreadyRecordedCount++;
                       alreadyRecordedTotal += tTot;
+                    }
+
+                    if (m['is_off_meeting_locked'] == true) {
+                      continue;
                     }
 
                     final cid = m['client_id']?.toString() ?? '';
@@ -3149,15 +3338,16 @@ Status: CONFIRMED & POSTED TO LEDGER''';
               ),
 
               // Member Collection Cards
-              ...members.map((m) => _buildMemberCollectionCard(m)),
+              ...displayedMembers.map((m) => _buildMemberCollectionCard(m)),
               const SizedBox(height: 20),
 
               // Calculate Totals & Review Members Button
               Builder(
                 builder: (context) {
                   double liveRep = 0.0;
-                  double liveSav = double.tryParse(_grpSavingsCtrl.text.replaceAll(',', '').trim()) ?? 0.0;
+                  double liveSav = isGroupSavingsLocked ? 0.0 : (double.tryParse(_grpSavingsCtrl.text.replaceAll(',', '').trim()) ?? 0.0);
                   for (final m in members) {
+                    if (m['is_off_meeting_locked'] == true) continue;
                     final cid = m['client_id']?.toString() ?? '';
                     final isNotPaid = _memberNotPaidFlags[cid] == true;
                     if (!isNotPaid) {
@@ -3172,16 +3362,28 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                     width: double.infinity,
                     height: 50,
                     child: ElevatedButton.icon(
-                      onPressed: () => _calculateAndReviewGroup(members, currentGroup, dateStr, isOpen, openReason),
+                      onPressed: allMembersLocked
+                          ? null
+                          : () => _calculateAndReviewGroup(
+                                members,
+                                currentGroup,
+                                dateStr,
+                                isOpen,
+                                openReason,
+                                isGroupMeetingToday,
+                                groupMeetingDay,
+                              ),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: tokens.brandPrimaryDark,
                         foregroundColor: Colors.white,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         elevation: 1,
                       ),
-                      icon: const Icon(Icons.check_circle_outline, size: 18),
+                      icon: Icon(allMembersLocked ? Icons.lock_outline_rounded : Icons.check_circle_outline, size: 18),
                       label: Text(
-                        'Review & Post Collections (${CurrencyFormatter.formatNaira(liveTotal)})',
+                        allMembersLocked
+                            ? 'Locked Until ${groupMeetingDay ?? "Meeting Day"}'
+                            : 'Review & Post Collections (${CurrencyFormatter.formatNaira(liveTotal)})',
                         style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
                       ),
                     ),
@@ -3208,6 +3410,14 @@ Status: CONFIRMED & POSTED TO LEDGER''';
     final savBal = (m['savings_balance'] as num?)?.toDouble() ?? 0.0;
     final hasOverdue = m['has_overdue'] == true;
     final overdueArrears = (m['overdue_arrears'] as num?)?.toDouble() ?? 0.0;
+    final colMode = m['collection_mode']?.toString().toUpperCase() ?? 'NONE';
+    final canOffMeeting = m['can_record_off_meeting_recovery'] == true || colMode == 'OFF_MEETING_RECOVERY';
+    final isOffMeetingLocked = m['is_off_meeting_locked'] == true;
+    final lockReason = m['lock_reason']?.toString() ?? 'Off-meeting day — only overdue arrears recovery is permitted.';
+    final isLoanMeetingToday = m['is_meeting_today'] != false;
+    final loanStatusStr = m['loan_status']?.toString() ?? 'Active';
+    final isDefaulterLoan = loanStatusStr.trim().toLowerCase() == 'defaulter';
+    final prefillRep = canOffMeeting ? (overdueArrears > 0 ? overdueArrears : expRep) : expRep;
     final prodName = m['loan_product']?.toString() ?? 'Loan';
     final isFutureLoan = m['is_future_loan'] == true;
     final tRep = (m['today_repayment'] as num?)?.toDouble() ?? 0.0;
@@ -3217,22 +3427,25 @@ Status: CONFIRMED & POSTED TO LEDGER''';
     final isAlreadyRecorded = tTot > 0 || tStat == 'PAID' || tStat == 'NOT_PAID';
 
     // Initialize state controllers for member
-    if (!hasActiveLoan) {
+    if (!hasActiveLoan || isOffMeetingLocked || canOffMeeting) {
       _memberNotPaidFlags[cid] = false;
     }
-    _memberRepaymentCtrls.putIfAbsent(cid, () => TextEditingController(text: (hasActiveLoan && expRep > 0) ? expRep.toStringAsFixed(0) : '0'));
-    if (!hasActiveLoan && _memberRepaymentCtrls[cid]!.text != '0') {
+    _memberRepaymentCtrls.putIfAbsent(
+      cid,
+      () => TextEditingController(text: (hasActiveLoan && !isOffMeetingLocked && prefillRep > 0) ? prefillRep.toStringAsFixed(0) : '0'),
+    );
+    if ((!hasActiveLoan || isOffMeetingLocked) && _memberRepaymentCtrls[cid]!.text != '0') {
       _memberRepaymentCtrls[cid]!.text = '0';
     }
     _memberSavingsCtrls.putIfAbsent(cid, () => TextEditingController());
     _memberNotPaidFlags.putIfAbsent(cid, () => false);
 
-    final isNotPaid = hasActiveLoan && (_memberNotPaidFlags[cid] == true);
+    final isNotPaid = hasActiveLoan && !isOffMeetingLocked && !canOffMeeting && (_memberNotPaidFlags[cid] == true);
     final isExpanded = _expandedMemberCards[cid] == true;
     final repCtrl = _memberRepaymentCtrls[cid]!;
     final savCtrl = _memberSavingsCtrls[cid]!;
-    final currentRep = isNotPaid ? 0.0 : (double.tryParse(repCtrl.text.replaceAll(',', '').trim()) ?? 0.0);
-    final currentSav = double.tryParse(savCtrl.text.replaceAll(',', '').trim()) ?? 0.0;
+    final currentRep = (isNotPaid || isOffMeetingLocked) ? 0.0 : (double.tryParse(repCtrl.text.replaceAll(',', '').trim()) ?? 0.0);
+    final currentSav = isOffMeetingLocked ? 0.0 : (double.tryParse(savCtrl.text.replaceAll(',', '').trim()) ?? 0.0);
     final clientTotal = currentRep + currentSav;
 
     // Client Initials
@@ -3346,10 +3559,34 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                                     decoration: BoxDecoration(color: tokens.surfaceSubtle, borderRadius: BorderRadius.circular(4)),
                                     child: Text(prodName, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: tokens.textSecondary)),
                                   ),
+                                  if (isDefaulterLoan)
+                                    const IcareStatusBadge(
+                                      label: 'Defaulter',
+                                      variant: IcareBadgeVariant.danger,
+                                      showDot: false,
+                                    ),
+                                  if (canOffMeeting)
+                                    const IcareStatusBadge(
+                                      label: 'Off-Meeting Recovery',
+                                      variant: IcareBadgeVariant.warning,
+                                      showDot: false,
+                                    ),
+                                  if (isOffMeetingLocked)
+                                    const IcareStatusBadge(
+                                      label: 'Off-Meeting Locked',
+                                      variant: IcareBadgeVariant.neutral,
+                                      showDot: false,
+                                    ),
                                   if (expRep > 0)
                                     Text(
-                                      'Exp: ${CurrencyFormatter.formatNaira(expRep)}',
-                                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: tokens.successText),
+                                      canOffMeeting
+                                          ? 'Arrears Due: ${CurrencyFormatter.formatNaira(prefillRep)}'
+                                          : 'Exp: ${CurrencyFormatter.formatNaira(expRep)}',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: canOffMeeting ? tokens.warningText : tokens.successText,
+                                      ),
                                     ),
                                   if (isAlreadyRecorded) ...[
                                     if (tStat == 'NOT_PAID')
@@ -3545,6 +3782,31 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                     ),
                   ],
 
+                  if (isOffMeetingLocked) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: tokens.surfaceSubtle,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: tokens.borderStrong),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.lock_outline_rounded, size: 15, color: tokens.textMuted),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              lockReason,
+                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: tokens.textSecondary),
+                              softWrap: true,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+
                   if (isFutureLoan) ...[
                     const SizedBox(height: 8),
                     Container(
@@ -3586,35 +3848,41 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                           color: hasActiveLoan ? tokens.textPrimary : tokens.textMuted,
                         ),
                       ),
-                      if (hasActiveLoan)
+                      if (hasActiveLoan && !isOffMeetingLocked)
                         Wrap(
                           spacing: 6,
                           runSpacing: 4,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            if (expRep > 0)
+                            if (prefillRep > 0)
                               InkWell(
                                 onTap: () {
                                   setState(() {
                                     _memberNotPaidFlags[cid] = false;
-                                    repCtrl.text = expRep.toStringAsFixed(0);
+                                    repCtrl.text = prefillRep.toStringAsFixed(0);
                                   });
                                 },
                                 borderRadius: BorderRadius.circular(12),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
                                   decoration: BoxDecoration(
-                                    color: tokens.successBg,
+                                    color: canOffMeeting ? tokens.warningBg : tokens.successBg,
                                     borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(color: tokens.successBorder),
+                                    border: Border.all(color: canOffMeeting ? tokens.warningBorder : tokens.successBorder),
                                   ),
                                   child: Text(
-                                    'Expected: ₦${expRep.toStringAsFixed(0)}',
-                                    style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: tokens.successText),
+                                    canOffMeeting
+                                        ? 'Arrears Due: ₦${prefillRep.toStringAsFixed(0)}'
+                                        : 'Expected: ₦${expRep.toStringAsFixed(0)}',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: canOffMeeting ? tokens.warningText : tokens.successText,
+                                    ),
                                   ),
                                 ),
                               ),
-                            if (remBal > 0)
+                            if (remBal > 0 && !canOffMeeting)
                               InkWell(
                                 onTap: () {
                                   setState(() {
@@ -3636,47 +3904,48 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                                   ),
                                 ),
                               ),
-                            InkWell(
-                              onTap: () {
-                                setState(() {
-                                  final nextVal = !isNotPaid;
-                                  _memberNotPaidFlags[cid] = nextVal;
-                                  if (nextVal) {
-                                    repCtrl.text = '0';
-                                  } else {
-                                    repCtrl.text = expRep.toStringAsFixed(0);
-                                  }
-                                });
-                              },
-                              borderRadius: BorderRadius.circular(12),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-                                decoration: BoxDecoration(
-                                  color: isNotPaid ? tokens.dangerBg : tokens.surfaceSubtle,
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(color: isNotPaid ? tokens.dangerBorder : tokens.borderStrong),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      isNotPaid ? Icons.check_circle : Icons.circle_outlined,
-                                      size: 11,
-                                      color: isNotPaid ? tokens.dangerText : tokens.textMuted,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      'Unpaid (₦0)',
-                                      style: TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: isNotPaid ? tokens.dangerText : tokens.textSecondary,
+                            if (!canOffMeeting && isLoanMeetingToday)
+                              InkWell(
+                                onTap: () {
+                                  setState(() {
+                                    final nextVal = !isNotPaid;
+                                    _memberNotPaidFlags[cid] = nextVal;
+                                    if (nextVal) {
+                                      repCtrl.text = '0';
+                                    } else {
+                                      repCtrl.text = expRep.toStringAsFixed(0);
+                                    }
+                                  });
+                                },
+                                borderRadius: BorderRadius.circular(12),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                                  decoration: BoxDecoration(
+                                    color: isNotPaid ? tokens.dangerBg : tokens.surfaceSubtle,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(color: isNotPaid ? tokens.dangerBorder : tokens.borderStrong),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        isNotPaid ? Icons.check_circle : Icons.circle_outlined,
+                                        size: 11,
+                                        color: isNotPaid ? tokens.dangerText : tokens.textMuted,
                                       ),
-                                    ),
-                                  ],
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        'Unpaid (₦0)',
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: isNotPaid ? tokens.dangerText : tokens.textSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ),
                           ],
                         ),
                     ],
@@ -3686,17 +3955,21 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                   // Repayment Input
                   TextField(
                     controller: repCtrl,
-                    enabled: hasActiveLoan && !isNotPaid,
-                    readOnly: !hasActiveLoan,
+                    enabled: hasActiveLoan && !isNotPaid && !isOffMeetingLocked,
+                    readOnly: !hasActiveLoan || isOffMeetingLocked,
                     keyboardType: TextInputType.number,
-                    style: TextStyle(color: (hasActiveLoan && !isNotPaid) ? tokens.textPrimary : tokens.textMuted),
+                    style: TextStyle(color: (hasActiveLoan && !isNotPaid && !isOffMeetingLocked) ? tokens.textPrimary : tokens.textMuted),
                     onChanged: (_) => setState(() {}),
                     decoration: InputDecoration(
                       filled: true,
-                      fillColor: (hasActiveLoan && !isNotPaid) ? tokens.surface : tokens.surfaceSubtle,
+                      fillColor: (hasActiveLoan && !isNotPaid && !isOffMeetingLocked) ? tokens.surface : tokens.surfaceSubtle,
                       prefixText: '₦ ',
-                      prefixStyle: TextStyle(fontWeight: FontWeight.w700, color: hasActiveLoan ? tokens.textPrimary : tokens.textMuted),
-                      hintText: hasActiveLoan ? 'Expected: ${expRep.toStringAsFixed(0)}' : 'No active loan — record savings below',
+                      prefixStyle: TextStyle(fontWeight: FontWeight.w700, color: (hasActiveLoan && !isOffMeetingLocked) ? tokens.textPrimary : tokens.textMuted),
+                      hintText: isOffMeetingLocked
+                          ? 'Locked until group meeting day'
+                          : (hasActiveLoan
+                              ? (canOffMeeting ? 'Arrears Due: ${prefillRep.toStringAsFixed(0)}' : 'Expected: ${expRep.toStringAsFixed(0)}')
+                              : 'No active loan — record savings below'),
                       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: tokens.borderStrong)),
                       enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: tokens.borderStrong)),
@@ -3713,59 +3986,60 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                     spacing: 8,
                     runSpacing: 6,
                     children: [
-                      Text('Savings Deposit', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textPrimary)),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          ...[500, 1000, 2000].map((amt) {
-                            return InkWell(
-                              onTap: () {
-                                final cur = double.tryParse(savCtrl.text.replaceAll(',', '').trim()) ?? 0.0;
-                                final nextVal = cur + amt;
-                                setState(() {
-                                  savCtrl.text = nextVal.toStringAsFixed(0);
-                                });
-                              },
-                              borderRadius: BorderRadius.circular(12),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
-                                decoration: BoxDecoration(
-                                  color: tokens.surfaceSubtle,
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(color: tokens.borderStrong),
+                      Text('Savings Deposit', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: isOffMeetingLocked ? tokens.textMuted : tokens.textPrimary)),
+                      if (!isOffMeetingLocked)
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            ...[500, 1000, 2000].map((amt) {
+                              return InkWell(
+                                onTap: () {
+                                  final cur = double.tryParse(savCtrl.text.replaceAll(',', '').trim()) ?? 0.0;
+                                  final nextVal = cur + amt;
+                                  setState(() {
+                                    savCtrl.text = nextVal.toStringAsFixed(0);
+                                  });
+                                },
+                                borderRadius: BorderRadius.circular(12),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
+                                  decoration: BoxDecoration(
+                                    color: tokens.surfaceSubtle,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(color: tokens.borderStrong),
+                                  ),
+                                  child: Text(
+                                    '+₦$amt',
+                                    style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: tokens.textPrimary),
+                                  ),
                                 ),
-                                child: Text(
-                                  '+₦$amt',
-                                  style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: tokens.textPrimary),
+                              );
+                            }),
+                            if (currentSav > 0)
+                              InkWell(
+                                onTap: () {
+                                  setState(() {
+                                    savCtrl.text = '';
+                                  });
+                                },
+                                borderRadius: BorderRadius.circular(12),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3.5),
+                                  decoration: BoxDecoration(
+                                    color: tokens.dangerBg,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(color: tokens.dangerBorder),
+                                  ),
+                                  child: Text(
+                                    'Clear',
+                                    style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: tokens.dangerText),
+                                  ),
                                 ),
                               ),
-                            );
-                          }),
-                          if (currentSav > 0)
-                            InkWell(
-                              onTap: () {
-                                setState(() {
-                                  savCtrl.text = '';
-                                });
-                              },
-                              borderRadius: BorderRadius.circular(12),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3.5),
-                                decoration: BoxDecoration(
-                                  color: tokens.dangerBg,
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(color: tokens.dangerBorder),
-                                ),
-                                child: Text(
-                                  'Clear',
-                                  style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: tokens.dangerText),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
+                          ],
+                        ),
                     ],
                   ),
                   const SizedBox(height: 6),
@@ -3773,18 +4047,24 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                   // Savings Input
                   TextField(
                     controller: savCtrl,
+                    enabled: !isOffMeetingLocked,
+                    readOnly: isOffMeetingLocked,
                     keyboardType: TextInputType.number,
-                    style: TextStyle(color: tokens.textPrimary),
+                    style: TextStyle(color: isOffMeetingLocked ? tokens.textMuted : tokens.textPrimary),
                     onChanged: (_) => setState(() {}),
                     decoration: InputDecoration(
                       filled: true,
-                      fillColor: tokens.surface,
+                      fillColor: isOffMeetingLocked ? tokens.surfaceSubtle : tokens.surface,
                       prefixText: '₦ ',
-                      prefixStyle: TextStyle(fontWeight: FontWeight.w700, color: tokens.textPrimary),
-                      hintText: '0',
+                      prefixStyle: TextStyle(fontWeight: FontWeight.w700, color: isOffMeetingLocked ? tokens.textMuted : tokens.textPrimary),
+                      hintText: isOffMeetingLocked ? 'Locked until group meeting day' : '0',
+                      helperText: canOffMeeting ? 'Optional flexible savings alongside arrears recovery' : null,
+                      helperMaxLines: 2,
+                      helperStyle: TextStyle(fontSize: 10.5, color: tokens.textMuted),
                       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: tokens.borderStrong)),
                       enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: tokens.borderStrong)),
+                      disabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: tokens.borderSubtle)),
                       focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: tokens.brandAccent, width: 1.8)),
                     ),
                   ),
@@ -3919,7 +4199,20 @@ Status: CONFIRMED & POSTED TO LEDGER''';
           return a.compareTo(b);
         });
 
+        bool scClientHasOverdue(dynamic c) {
+          final cLoans = (c['loans'] as List<dynamic>?) ?? [];
+          return cLoans.any((l) =>
+              l['has_overdue'] == true ||
+              ((l['overdue_arrears'] as num?)?.toDouble() ?? 0.0) > 0 ||
+              l['can_record_off_meeting_recovery'] == true);
+        }
+
+        final scOverdueCount = clients.where(scClientHasOverdue).length;
+
         final filteredClients = clients.where((c) {
+          if (_scOverdueOnlyFilter && !scClientHasOverdue(c)) {
+            return false;
+          }
           final cgName = c['group_name']?.toString().trim() ?? '';
           if (_scSelectedGroupFilter != 'All Groups') {
             if (_scSelectedGroupFilter == 'Ungrouped') {
@@ -3980,6 +4273,24 @@ Status: CONFIRMED & POSTED TO LEDGER''';
         final scOverdueArrears = activeLoan != null ? (activeLoan['overdue_arrears'] as num?)?.toDouble() ?? 0.0 : 0.0;
         final scHasOverdue = activeLoan != null && (activeLoan['has_overdue'] == true || scOverdueArrears > 0);
         final scCurrentInstallment = activeLoan != null ? (activeLoan['current_installment'] as num?)?.toDouble() ?? expRep : 0.0;
+        final scColMode = activeLoan != null ? (activeLoan['collection_mode']?.toString().toUpperCase() ?? 'NONE') : 'NONE';
+        final scCanOffMeeting = activeLoan != null && (activeLoan['can_record_off_meeting_recovery'] == true || scColMode == 'OFF_MEETING_RECOVERY');
+        final scLoanStatus = activeLoan != null ? (activeLoan['loan_status']?.toString() ?? 'Active') : 'Active';
+        final scIsDefaulter = scLoanStatus.trim().toLowerCase() == 'defaulter';
+        final scEffectiveExpected = scCanOffMeeting ? (scOverdueArrears > 0 ? scOverdueArrears : expRep) : expRep;
+        final scIsOffMeetingLocked = activeLoan != null
+            ? (activeLoan['is_off_meeting_locked'] == true)
+            : (selClient != null && selClient['is_off_meeting_locked'] == true);
+        final scLockReason = (activeLoan != null
+                ? activeLoan['lock_reason']?.toString()
+                : selClient?['lock_reason']?.toString()) ??
+            'Off-meeting day — only overdue arrears recovery is permitted.';
+        final scRepaymentCycle = activeLoan != null ? (activeLoan['repayment_cycle']?.toString() ?? 'Weekly') : 'Weekly';
+        final scCanMarkNotPaid = activeLoan != null &&
+            !scIsOffMeetingLocked &&
+            !scCanOffMeeting &&
+            (activeLoan['is_meeting_today'] != false);
+        final scEffectiveMarkNotPaid = scCanMarkNotPaid && _scMarkNotPaid;
         final prodName = activeLoan != null ? activeLoan['product']?.toString() ?? 'Loan' : 'No Active Loan';
         final scTodayRep = selClient != null ? ((selClient['today_repayment'] as num?)?.toDouble() ?? 0.0) : 0.0;
         final scTodaySav = selClient != null ? ((selClient['today_savings'] as num?)?.toDouble() ?? 0.0) : 0.0;
@@ -4054,6 +4365,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                             _scSelectedGroupFilter = val ?? 'All Groups';
                             _scSelectedClientId = null;
                             _scSelectedLoanId = null;
+                            _scMarkNotPaid = false;
                             _scLoanRepCtrl.clear();
                           });
                         },
@@ -4108,7 +4420,61 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                       );
                     },
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      InkWell(
+                        onTap: () {
+                          setState(() {
+                            _scOverdueOnlyFilter = !_scOverdueOnlyFilter;
+                            _scSelectedClientId = null;
+                            _scSelectedLoanId = null;
+                            _scMarkNotPaid = false;
+                            _scLoanRepCtrl.clear();
+                          });
+                        },
+                        borderRadius: BorderRadius.circular(18),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: _scOverdueOnlyFilter ? tokens.warningBg : tokens.surfaceSubtle,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                              color: _scOverdueOnlyFilter ? tokens.warningDot : tokens.borderStrong,
+                              width: _scOverdueOnlyFilter ? 1.4 : 1.0,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.filter_list_rounded,
+                                size: 14,
+                                color: _scOverdueOnlyFilter ? tokens.warningText : tokens.textSecondary,
+                              ),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Text(
+                                  'Overdue / Recovery ($scOverdueCount)',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: _scOverdueOnlyFilter ? FontWeight.w700 : FontWeight.w600,
+                                    color: _scOverdueOnlyFilter ? tokens.warningText : tokens.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
                   Text('Select Client', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textPrimary)),
                   const SizedBox(height: 6),
                   if (filteredClients.isEmpty)
@@ -4161,6 +4527,11 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                         final ccode = c['client_code']?.toString() ?? cid;
                         final cname = c['client_name']?.toString() ?? '';
                         final cgname = c['group_name']?.toString() ?? 'Ungrouped';
+                        final cLoans = (c['loans'] as List<dynamic>?) ?? [];
+                        final totalClientArrears = cLoans.fold<double>(
+                          0.0,
+                          (acc, l) => acc + ((l['overdue_arrears'] as num?)?.toDouble() ?? 0.0),
+                        );
                         final isDone = c['today_collected'] == true ||
                             ((c['today_collected_total'] as num?)?.toDouble() ?? 0.0) > 0 ||
                             c['today_status'] == 'PAID' ||
@@ -4177,6 +4548,20 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                                   maxLines: 1,
                                 ),
                               ),
+                              if (totalClientArrears > 0)
+                                Container(
+                                  margin: const EdgeInsets.only(left: 6),
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: tokens.warningBg,
+                                    borderRadius: BorderRadius.circular(4),
+                                    border: Border.all(color: tokens.warningBorder),
+                                  ),
+                                  child: Text(
+                                    'Arrears: ${CurrencyFormatter.formatNaira(totalClientArrears)}',
+                                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: tokens.warningText),
+                                  ),
+                                ),
                               if (isDone)
                                 Container(
                                   margin: const EdgeInsets.only(left: 6),
@@ -4199,6 +4584,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                         setState(() {
                           _scSelectedClientId = val;
                           _scSelectedLoanId = null;
+                          _scMarkNotPaid = false;
                           _scLoanRepCtrl.clear();
                         });
                       },
@@ -4365,6 +4751,18 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                                 ),
                               ),
                             ),
+                            if (scIsDefaulter) ...[
+                              const SizedBox(width: 6),
+                              const IcareStatusBadge(label: 'Defaulter', variant: IcareBadgeVariant.danger, showDot: false),
+                            ],
+                            if (scCanOffMeeting) ...[
+                              const SizedBox(width: 6),
+                              const IcareStatusBadge(label: 'Off-Meeting Recovery', variant: IcareBadgeVariant.warning, showDot: false),
+                            ],
+                            if (scIsOffMeetingLocked) ...[
+                              const SizedBox(width: 6),
+                              const IcareStatusBadge(label: 'Off-Meeting Locked', variant: IcareBadgeVariant.neutral, showDot: false),
+                            ],
                             if (scIsRecordedToday && scTodayStat != 'NOT_PAID') ...[
                               const SizedBox(width: 8),
                               Container(
@@ -4387,16 +4785,20 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                               ? (scTodayStat == 'NOT_PAID'
                                   ? 'Client attendance logged with ₦0 payment. Overdue tracked in arrears.'
                                   : 'Loan Repayment: ${CurrencyFormatter.formatNaira(scTodayRep)} · Personal Savings: ${CurrencyFormatter.formatNaira(scTodaySav)} · Confirmed to Primary Vault Cash.')
-                              : (expRep > 0
-                                  ? (scHasOverdue
-                                      ? 'Total Due Today: ${CurrencyFormatter.formatNaira(expRep)} (Installment: ${CurrencyFormatter.formatNaira(scCurrentInstallment)} + Overdue Arrears: ${CurrencyFormatter.formatNaira(scOverdueArrears)}).'
-                                      : 'Expected loan repayment for this meeting cycle: ${CurrencyFormatter.formatNaira(expRep)}.')
-                                  : 'No scheduled installment due today. You may record savings deposit or custom repayment below.'),
+                              : (scIsOffMeetingLocked
+                                  ? '$scLockReason Client fees below remain available if needed.'
+                                  : (scCanOffMeeting
+                                      ? 'Off-Meeting Recovery Mode: Overdue Arrears Due ${CurrencyFormatter.formatNaira(scEffectiveExpected)}. Flexible savings may be recorded alongside arrears recovery.'
+                                      : (expRep > 0
+                                          ? (scHasOverdue
+                                              ? 'Total Due Today: ${CurrencyFormatter.formatNaira(expRep)} (Installment: ${CurrencyFormatter.formatNaira(scCurrentInstallment)} + Overdue Arrears: ${CurrencyFormatter.formatNaira(scOverdueArrears)}).'
+                                              : 'Expected loan repayment for this meeting cycle: ${CurrencyFormatter.formatNaira(expRep)}.')
+                                          : 'No scheduled installment due today. You may record savings deposit or custom repayment below.'))),
                           style: TextStyle(
                             fontSize: 11.5,
                             color: scIsRecordedToday
                                 ? (scTodayStat == 'NOT_PAID' ? tokens.warningText : tokens.successText)
-                                : (scHasOverdue ? tokens.warningText : tokens.textMuted),
+                                : (scHasOverdue || scIsOffMeetingLocked ? tokens.warningText : tokens.textMuted),
                           ),
                         ),
                       ],
@@ -4446,8 +4848,33 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                     const SizedBox(height: 16),
                   ],
 
-                  // Delinquency Toggle (Mark as NOT PAID)
-                  if (activeLoan != null) ...[
+                  if (scIsOffMeetingLocked) ...[
+                    Container(
+                      width: double.infinity,
+                      margin: const EdgeInsets.only(bottom: 16),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: tokens.warningBg,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: tokens.warningBorder),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.lock_outline_rounded, size: 18, color: tokens.warningDot),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '$scLockReason Client fees below remain open if needed.',
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.warningText),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+
+                  // Delinquency Toggle (Mark as NOT PAID — meeting/due day only)
+                  if (scCanMarkNotPaid) ...[
                     Container(
                       margin: const EdgeInsets.only(bottom: 16),
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -4510,33 +4937,48 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                   // Core Inputs: Personal Savings, Group Savings, Loan Repayment
                   LayoutBuilder(
                     builder: (context, constraints) {
+                      final savingsEnabled = !scIsOffMeetingLocked;
                       final personalSavDeco = InputDecoration(
                         filled: true,
-                        fillColor: tokens.surfaceSubtle,
+                        fillColor: savingsEnabled ? tokens.surfaceSubtle : tokens.surfaceElevated,
                         labelText: 'Personal Savings Deposit (₦)',
                         labelStyle: TextStyle(color: tokens.textMuted),
-                        hintText: '0',
+                        hintText: savingsEnabled ? '0' : 'Locked until meeting day',
                         hintStyle: TextStyle(color: tokens.textMuted),
+                        helperText: scCanOffMeeting ? 'Optional flexible savings alongside arrears recovery' : null,
+                        helperMaxLines: 2,
+                        helperStyle: TextStyle(fontSize: 10.5, color: tokens.textMuted),
                         border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
                         enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
+                        disabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderSubtle)),
                       );
                       final groupSavDeco = InputDecoration(
                         filled: true,
-                        fillColor: tokens.surfaceSubtle,
+                        fillColor: savingsEnabled ? tokens.surfaceSubtle : tokens.surfaceElevated,
                         labelText: 'Group Savings Deposit (₦)',
                         labelStyle: TextStyle(color: tokens.textMuted),
-                        hintText: '0',
+                        hintText: savingsEnabled ? '0' : 'Locked until meeting day',
                         hintStyle: TextStyle(color: tokens.textMuted),
+                        helperText: scCanOffMeeting ? 'Optional flexible savings alongside arrears recovery' : null,
+                        helperMaxLines: 2,
+                        helperStyle: TextStyle(fontSize: 10.5, color: tokens.textMuted),
                         border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
                         enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
+                        disabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderSubtle)),
                       );
-                      final loanEnabled = activeLoan != null && !_scMarkNotPaid;
+                      final loanEnabled = activeLoan != null && !scEffectiveMarkNotPaid && !scIsOffMeetingLocked;
                       final loanRepDeco = InputDecoration(
                         filled: true,
                         fillColor: loanEnabled ? tokens.surfaceSubtle : tokens.surfaceElevated,
                         labelText: activeLoan != null ? 'Loan Repayment ($prodName) (₦)' : 'No Active Loan (₦0)',
                         labelStyle: TextStyle(color: tokens.textMuted),
-                        hintText: activeLoan != null ? 'Expected: ${CurrencyFormatter.formatNaira(expRep)}' : '0',
+                        hintText: scIsOffMeetingLocked
+                            ? 'Locked until meeting day'
+                            : (activeLoan != null
+                                ? (scCanOffMeeting
+                                    ? 'Arrears Due: ${CurrencyFormatter.formatNaira(scEffectiveExpected)}'
+                                    : 'Expected: ${CurrencyFormatter.formatNaira(expRep)}')
+                                : '0'),
                         hintStyle: TextStyle(color: tokens.textMuted),
                         border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
                         enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
@@ -4548,21 +4990,24 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                           children: [
                             TextField(
                               controller: _scPersonalSavCtrl,
+                              enabled: savingsEnabled,
                               keyboardType: TextInputType.number,
-                              style: TextStyle(color: tokens.textPrimary),
+                              style: TextStyle(color: savingsEnabled ? tokens.textPrimary : tokens.textMuted),
                               decoration: personalSavDeco,
                             ),
                             if (isInGroup) ...[
                               const SizedBox(height: 12),
                               TextField(
                                 controller: _scGroupSavCtrl,
+                                enabled: savingsEnabled,
                                 keyboardType: TextInputType.number,
-                                style: TextStyle(color: tokens.textPrimary),
+                                style: TextStyle(color: savingsEnabled ? tokens.textPrimary : tokens.textMuted),
                                 decoration: groupSavDeco,
                               ),
                             ],
                             const SizedBox(height: 12),
-                            _buildSingleClientFastEntryPills(expRep, remBal),
+                            if (!scIsOffMeetingLocked)
+                              _buildSingleClientFastEntryPills(scEffectiveExpected, remBal, isOffMeetingRecovery: scCanOffMeeting),
                             TextField(
                               controller: _scLoanRepCtrl,
                               enabled: loanEnabled,
@@ -4575,12 +5020,14 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                       }
 
                       return Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
                             child: TextField(
                               controller: _scPersonalSavCtrl,
+                              enabled: savingsEnabled,
                               keyboardType: TextInputType.number,
-                              style: TextStyle(color: tokens.textPrimary),
+                              style: TextStyle(color: savingsEnabled ? tokens.textPrimary : tokens.textMuted),
                               decoration: personalSavDeco,
                             ),
                           ),
@@ -4589,8 +5036,9 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                             Expanded(
                               child: TextField(
                                 controller: _scGroupSavCtrl,
+                                enabled: savingsEnabled,
                                 keyboardType: TextInputType.number,
-                                style: TextStyle(color: tokens.textPrimary),
+                                style: TextStyle(color: savingsEnabled ? tokens.textPrimary : tokens.textMuted),
                                 decoration: groupSavDeco,
                               ),
                             ),
@@ -4600,7 +5048,8 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                _buildSingleClientFastEntryPills(expRep, remBal),
+                                if (!scIsOffMeetingLocked)
+                                  _buildSingleClientFastEntryPills(scEffectiveExpected, remBal, isOffMeetingRecovery: scCanOffMeeting),
                                 TextField(
                                   controller: _scLoanRepCtrl,
                                   enabled: loanEnabled,
@@ -4778,6 +5227,10 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                                   expRep,
                                   canPostClientTx,
                                   openReason,
+                                  scIsOffMeetingLocked,
+                                  scLockReason,
+                                  scCanOffMeeting,
+                                  scRepaymentCycle,
                                 );
                               }
                             },
@@ -4888,7 +5341,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
     );
   }
 
-  Widget _buildSingleClientFastEntryPills(double expRep, double remBal) {
+  Widget _buildSingleClientFastEntryPills(double expRep, double remBal, {bool isOffMeetingRecovery = false}) {
     if (_scMarkNotPaid || (expRep <= 0 && remBal <= 0)) {
       return const SizedBox.shrink();
     }
@@ -4911,13 +5364,19 @@ Status: CONFIRMED & POSTED TO LEDGER''';
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
                 decoration: BoxDecoration(
-                  color: tokens.brandSoftBg,
+                  color: isOffMeetingRecovery ? tokens.warningBg : tokens.brandSoftBg,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: tokens.brandSoftBorder),
+                  border: Border.all(color: isOffMeetingRecovery ? tokens.warningBorder : tokens.brandSoftBorder),
                 ),
                 child: Text(
-                  'Expected: ₦${expRep.toStringAsFixed(0)}',
-                  style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: tokens.brandSoftText),
+                  isOffMeetingRecovery
+                      ? 'Arrears Due: ₦${expRep.toStringAsFixed(0)}'
+                      : 'Expected: ₦${expRep.toStringAsFixed(0)}',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: isOffMeetingRecovery ? tokens.warningText : tokens.brandSoftText,
+                  ),
                 ),
               ),
             ),
@@ -4942,7 +5401,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                 ),
               ),
             ),
-          if (remBal > 0)
+          if (remBal > 0 && !isOffMeetingRecovery)
             InkWell(
               onTap: () {
                 setState(() {
@@ -5728,6 +6187,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
           'officer': off,
           'note': note,
           'ref_id': refId,
+          'is_off_meeting_recovery': note.toLowerCase().contains('off-meeting overdue recovery'),
         };
       } else {
         final entry = clientMap[cid]!;
@@ -5736,6 +6196,9 @@ Status: CONFIRMED & POSTED TO LEDGER''';
         if (entry['product'] == '-' && prod != '-') entry['product'] = prod;
         if (entry['group_name'] == '-' && gname != '-') entry['group_name'] = gname;
         if (entry['repayment_status'] == 'NOT PAID' && paid > 0) entry['repayment_status'] = stat;
+        if (note.toLowerCase().contains('off-meeting overdue recovery')) {
+          entry['is_off_meeting_recovery'] = true;
+        }
         final currTime = entry['time'] as String? ?? '';
         if (time.isNotEmpty && (currTime.isEmpty || currTime == '00:00' || currTime == '0:00' || currTime == '—')) {
           entry['time'] = time;
@@ -5771,11 +6234,15 @@ Status: CONFIRMED & POSTED TO LEDGER''';
           'officer': off,
           'note': note,
           'ref_id': refId,
+          'is_off_meeting_recovery': note.toLowerCase().contains('off-meeting overdue recovery'),
         };
       } else {
         final entry = clientMap[cid]!;
         entry['savings_deposited'] = (entry['savings_deposited'] as double) + savAmt;
         if (entry['group_name'] == '-' && gname != '-') entry['group_name'] = gname;
+        if (note.toLowerCase().contains('off-meeting overdue recovery')) {
+          entry['is_off_meeting_recovery'] = true;
+        }
         final currTime = entry['time'] as String? ?? '';
         if (time.isNotEmpty && (currTime.isEmpty || currTime == '00:00' || currTime == '0:00' || currTime == '—')) {
           entry['time'] = time;
@@ -5958,6 +6425,8 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                           final repPaid = (c['repayment_paid'] as num?)?.toDouble() ?? 0.0;
                           final stat = c['repayment_status']?.toString() ?? '-';
                           final savPaid = (c['savings_deposited'] as num?)?.toDouble() ?? 0.0;
+                          final isOffMtgRec = c['is_off_meeting_recovery'] == true ||
+                              (c['note']?.toString().toLowerCase().contains('off-meeting overdue recovery') ?? false);
                           final totalCash = repPaid + savPaid;
                           final off = c['officer']?.toString() ?? '';
                           final time = c['time']?.toString() ?? '';
@@ -5979,7 +6448,22 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                               Padding(padding: const EdgeInsets.all(10), child: Text(prod, style: TextStyle(fontSize: 11, color: tokens.textSecondary))),
                               Padding(padding: const EdgeInsets.all(10), child: Text(exp > 0 ? CurrencyFormatter.formatNaira(exp) : '—', style: coTabularStyle(fontSize: 11, fontWeight: FontWeight.w500, color: tokens.textPrimary))),
                               Padding(padding: const EdgeInsets.all(10), child: Text(repPaid > 0 ? CurrencyFormatter.formatNaira(repPaid) : '—', style: coTabularStyle(fontSize: 11, fontWeight: FontWeight.w600, color: repPaid > 0 ? tokens.textPrimary : tokens.textMuted))),
-                              Padding(padding: const EdgeInsets.all(10), child: _buildStatusBadge(stat)),
+                              Padding(
+                                padding: const EdgeInsets.all(10),
+                                child: Wrap(
+                                  spacing: 4,
+                                  runSpacing: 4,
+                                  children: [
+                                    _buildStatusBadge(stat),
+                                    if (isOffMtgRec)
+                                      const IcareStatusBadge(
+                                        label: 'Off-Meeting Recovery',
+                                        variant: IcareBadgeVariant.warning,
+                                        showDot: false,
+                                      ),
+                                  ],
+                                ),
+                              ),
                               Padding(padding: const EdgeInsets.all(10), child: Text(savPaid > 0 ? CurrencyFormatter.formatNaira(savPaid) : '—', style: coTabularStyle(fontSize: 11, color: savPaid > 0 ? tokens.brandPrimary : tokens.textMuted, fontWeight: FontWeight.w600))),
                               Padding(padding: const EdgeInsets.all(10), child: Text(totalCash > 0 ? CurrencyFormatter.formatNaira(totalCash) : '—', style: coTabularStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: totalCash > 0 ? tokens.textPrimary : tokens.textMuted))),
                               Padding(
@@ -6114,6 +6598,8 @@ Status: CONFIRMED & POSTED TO LEDGER''';
     final repPaid = (c['repayment_paid'] as num?)?.toDouble() ?? 0.0;
     final stat = c['repayment_status']?.toString() ?? '-';
     final savPaid = (c['savings_deposited'] as num?)?.toDouble() ?? 0.0;
+    final isOffMtgRec = c['is_off_meeting_recovery'] == true ||
+        (c['note']?.toString().toLowerCase().contains('off-meeting overdue recovery') ?? false);
     final totalCash = repPaid + savPaid;
     final off = c['officer']?.toString() ?? '';
     final time = c['time']?.toString() ?? '';
@@ -6149,7 +6635,20 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                 ),
               ),
               const SizedBox(width: 8),
-              _buildStatusBadge(stat),
+              Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                alignment: WrapAlignment.end,
+                children: [
+                  _buildStatusBadge(stat),
+                  if (isOffMtgRec)
+                    const IcareStatusBadge(
+                      label: 'Off-Meeting Recovery',
+                      variant: IcareBadgeVariant.warning,
+                      showDot: false,
+                    ),
+                ],
+              ),
             ],
           ),
           const SizedBox(height: 10),

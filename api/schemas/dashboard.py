@@ -76,3 +76,4 @@ class CoDashboardResponse(BaseModel):
     cash_position: CashPosition
     attention_list: List[Dict[str, Any]] = Field(default_factory=list)
     overdue_portfolio: Optional[Dict[str, Any]] = Field(default_factory=dict)
+    overdue_recovery: Optional[Dict[str, Any]] = Field(default_factory=dict)

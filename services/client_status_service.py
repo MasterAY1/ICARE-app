@@ -275,9 +275,16 @@ class ClientStatusService:
                 else:
                     uow.client.table("loans").update({"status": "Completed"}).eq("loan_id", loan_id).execute()
 
-                # Check if client has any other active loans
-                other_loans_res = uow.client.table("loans").select("loan_id").eq("client_id", client_id).in_("status", ["Active", "ACTIVE", "Approved"]).neq("loan_id", loan_id).execute()
-                has_other_active = len(other_loans_res.data or []) > 0
+                # Check if client has any other open (Active/Defaulter) loans
+                other_loans_res = (
+                    uow.client.table("loans")
+                    .select("loan_id, is_deleted")
+                    .eq("client_id", client_id)
+                    .in_("status", ["Active", "ACTIVE", "Approved", "Disbursed", "Defaulter", "DEFAULTER"])
+                    .neq("loan_id", loan_id)
+                    .execute()
+                )
+                has_other_active = any(not r.get("is_deleted") for r in (other_loans_res.data or []))
 
                 if not has_other_active:
                     cls.transition_status(
@@ -291,6 +298,71 @@ class ClientStatusService:
                     )
         except Exception as ex:
             print(f"[ClientStatusService] Repayment completion check failed: {ex}")
+
+    @classmethod
+    def on_loan_arrears_cleared_check(
+        cls,
+        uow: UnitOfWork,
+        client_id: str,
+        loan_id: str,
+        overdue_after: float,
+        remaining_balance_after: Optional[float] = None,
+        current_loan_status: Optional[str] = None,
+        defer_operations: Optional[List[Dict[str, Any]]] = None,
+        changed_by: Optional[str] = None,
+    ):
+        """
+        Auto-restores a Defaulter loan back to 'Active' and its client lifecycle status
+        back to 'On Loan' when all overdue arrears reach ₦0 while principal remains > ₦0.
+        Note: Permanent credit/overdue history remains preserved in client_status_history,
+        repayments, loan_schedule, and loan_overdue_recovery_records for underwriting.
+        """
+        if float(overdue_after or 0.0) > 0.0:
+            return
+        if remaining_balance_after is not None and float(remaining_balance_after) <= 0.0:
+            # Fully completed loan is handled by on_loan_repayment_check (-> Completed)
+            return
+        try:
+            l_status = current_loan_status
+            if not l_status and loan_id:
+                res_l = uow.client.table("loans").select("status").eq("loan_id", loan_id).limit(1).execute()
+                if res_l.data and isinstance(res_l.data[0], dict):
+                    l_status = res_l.data[0].get("status")
+
+            if str(l_status or "").strip().lower() == "defaulter":
+                if defer_operations is not None:
+                    defer_operations.append({
+                        "type": "update",
+                        "table": "loans",
+                        "record": {"status": "Active"},
+                        "match": {"loan_id": loan_id},
+                    })
+                else:
+                    uow.client.table("loans").update({"status": "Active"}).eq("loan_id", loan_id).execute()
+
+                if client_id:
+                    other_def_res = (
+                        uow.client.table("loans")
+                        .select("loan_id, is_deleted")
+                        .eq("client_id", client_id)
+                        .in_("status", ["Defaulter", "DEFAULTER"])
+                        .neq("loan_id", loan_id)
+                        .execute()
+                    )
+                    has_other_defaulter = any(not r.get("is_deleted") for r in (other_def_res.data or []))
+                    if not has_other_defaulter:
+                        cls.transition_status(
+                            uow=uow,
+                            client_id=client_id,
+                            new_status_name="On Loan",
+                            changed_by=changed_by,
+                            reason=f"Overdue arrears on loan {loan_id[:8]} cleared in full; restored to On Loan.",
+                            trigger_type="SYSTEM",
+                            trigger_reference=loan_id,
+                            defer_operations=defer_operations,
+                        )
+        except Exception as ex:
+            print(f"[ClientStatusService] Arrears clearance restore check failed: {ex}")
 
     @classmethod
     def get_client_history(cls, uow: UnitOfWork, client_id: str) -> List[Dict[str, Any]]:

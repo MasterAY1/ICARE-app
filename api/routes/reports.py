@@ -564,6 +564,9 @@ def get_repayment_summary(
         base_collections=rep_dict["base_collections"],
         collection_efficiency=rep_dict["collection_efficiency"],
         total_overdue_collected=rep_dict["total_overdue_collected"],
+        total_overdue_recovered=float(rep_dict.get("total_overdue_recovered", rep_dict["total_overdue_collected"])),
+        total_overdue_shortfall=float(rep_dict.get("total_overdue_shortfall", 0.0)),
+        recovery_events_count=int(rep_dict.get("recovery_events_count", 0)),
         full_payoff_amount=rep_dict["full_payoff_amount"],
         full_payoff_count=rep_dict["full_payoff_count"],
         excess_payment_amount=rep_dict["excess_payment_amount"],
@@ -757,7 +760,10 @@ def get_area_comparison(
                 collection_efficiency=_to_float(r.get("_raw_eff", r.get("Collection Efficiency", 0.0))),
                 outstanding_portfolio=_to_float(r.get("Outstanding Portfolio", 0.0)),
                 par_percentage=_to_float(r.get("_raw_par", r.get("PAR %", 0.0))),
-                status=str(r.get("Status", "[INACTIVE]"))
+                status=str(r.get("Status", "INACTIVE")),
+                overdue_amount=_to_float(r.get("_raw_overdue", 0.0)),
+                overdue_recovered=_to_float(r.get("_raw_recovered", 0.0)),
+                recovery_rate_pct=_to_float(r.get("_raw_recovery_rate", 0.0)),
             ))
 
     return AreaComparisonResponse(
@@ -771,6 +777,9 @@ def get_area_comparison(
         total_area_savings=float(area_dict.get("total_area_savings", 0.0)),
         total_area_portfolio=float(area_dict.get("total_area_portfolio", 0.0)),
         overall_par=float(area_dict.get("overall_par", 0.0)),
+        total_area_overdue=float(area_dict.get("total_area_overdue", 0.0)),
+        total_area_recovered=float(area_dict.get("total_area_recovered", 0.0)),
+        overall_recovery_rate_pct=float(area_dict.get("overall_recovery_rate_pct", 0.0)),
         rows=rows
     )
 

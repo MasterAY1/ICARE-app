@@ -16,6 +16,7 @@ class EligibleLoan(BaseModel):
     balance: float = 0.0
     label: str = ""
     product_name: str = ""
+    loan_status: str = "Active"
 
 
 class ClientWithdrawalOption(BaseModel):

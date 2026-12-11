@@ -140,6 +140,13 @@ class EligibilityCheckResponse(BaseModel):
     is_eligible: bool
     reasons: List[str]
     warnings: List[str]
+    qualification_action: Optional[str] = None
+    recommended_multiplier: Optional[float] = None
+    max_recommended_amount: Optional[float] = None
+    risk_grade: Optional[str] = None
+    historical_missed_count: int = 0
+    past_defaulter_flags: int = 0
+    credit_history: Optional[Dict[str, Any]] = None
 
 
 class SelectedAssetItemInput(BaseModel):
@@ -233,6 +240,11 @@ class PendingLoanItem(BaseModel):
     exceeds_bm_limit: bool = False
     asset_summary: Optional[str] = None
     selected_assets: Optional[List[Dict[str, Any]]] = None
+    qualification_action: Optional[str] = None
+    risk_grade: Optional[str] = None
+    historical_missed_count: int = 0
+    past_defaulter_flags: int = 0
+    credit_history: Optional[Dict[str, Any]] = None
 
 
 class PendingDisbursementsResponse(BaseModel):

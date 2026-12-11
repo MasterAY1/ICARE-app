@@ -16,6 +16,12 @@ class RegionalSummaryModel {
   final String par;
   final int defaultersCount;
   final List<String> assignedBranches;
+  final double overdueAmount;
+  final double overdueRecovered;
+  final int recoveryEventsCount;
+  final double recoveryRatePct;
+  final double parPct;
+  final Map<String, dynamic>? parBand;
 
   RegionalSummaryModel({
     required this.areaName,
@@ -33,9 +39,18 @@ class RegionalSummaryModel {
     required this.par,
     required this.defaultersCount,
     required this.assignedBranches,
+    this.overdueAmount = 0.0,
+    this.overdueRecovered = 0.0,
+    this.recoveryEventsCount = 0,
+    this.recoveryRatePct = 0.0,
+    this.parPct = 0.0,
+    this.parBand,
   });
 
   factory RegionalSummaryModel.fromJson(Map<String, dynamic> json) {
+    final parStr = json['par']?.toString() ?? '0.0%';
+    final parsedPar = (json['par_pct'] as num?)?.toDouble() ??
+        (double.tryParse(parStr.replaceAll('%', '').trim()) ?? 0.0);
     return RegionalSummaryModel(
       areaName: json['area_name'] ?? 'Assigned Region',
       businessDate: json['business_date'] ?? '',
@@ -49,9 +64,15 @@ class RegionalSummaryModel {
       todayCollected: (json['today_collected'] as num?)?.toDouble() ?? 0.0,
       compliancePct: (json['compliance_pct'] as num?)?.toDouble() ?? 0.0,
       vaultCashAcct1000: (json['vault_cash_acct_1000'] as num?)?.toDouble() ?? 0.0,
-      par: json['par'] ?? '0.0%',
+      par: parStr,
       defaultersCount: (json['defaulters_count'] as num?)?.toInt() ?? 0,
       assignedBranches: (json['assigned_branches'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
+      overdueAmount: (json['overdue_amount'] as num?)?.toDouble() ?? 0.0,
+      overdueRecovered: (json['overdue_recovered'] as num?)?.toDouble() ?? 0.0,
+      recoveryEventsCount: (json['recovery_events_count'] as num?)?.toInt() ?? 0,
+      recoveryRatePct: (json['recovery_rate_pct'] as num?)?.toDouble() ?? 0.0,
+      parPct: parsedPar,
+      parBand: json['par_band'] as Map<String, dynamic>?,
     );
   }
 
@@ -71,6 +92,12 @@ class RegionalSummaryModel {
     'par': par,
     'defaulters_count': defaultersCount,
     'assigned_branches': assignedBranches,
+    'overdue_amount': overdueAmount,
+    'overdue_recovered': overdueRecovered,
+    'recovery_events_count': recoveryEventsCount,
+    'recovery_rate_pct': recoveryRatePct,
+    'par_pct': parPct,
+    if (parBand != null) 'par_band': parBand,
   };
 }
 
@@ -98,6 +125,12 @@ class BranchPerformanceItemModel {
   final double fullPaymentsActiveCredit;
   final int netLoanCount;
   final double netActiveCreditVolume;
+  final double overdueAmount;
+  final double overdueRecovered;
+  final int recoveryEventsCount;
+  final double recoveryRatePct;
+  final double parPct;
+  final Map<String, dynamic>? parBand;
 
   BranchPerformanceItemModel({
     required this.branchId,
@@ -123,9 +156,18 @@ class BranchPerformanceItemModel {
     this.fullPaymentsActiveCredit = 0.0,
     this.netLoanCount = 0,
     this.netActiveCreditVolume = 0.0,
+    this.overdueAmount = 0.0,
+    this.overdueRecovered = 0.0,
+    this.recoveryEventsCount = 0,
+    this.recoveryRatePct = 0.0,
+    this.parPct = 0.0,
+    this.parBand,
   });
 
   factory BranchPerformanceItemModel.fromJson(Map<String, dynamic> json) {
+    final parStr = json['par']?.toString() ?? '0.0%';
+    final parsedPar = (json['par_pct'] as num?)?.toDouble() ??
+        (double.tryParse(parStr.replaceAll('%', '').trim()) ?? 0.0);
     return BranchPerformanceItemModel(
       branchId: json['branch_id'] ?? '',
       branchName: json['branch_name'] ?? '',
@@ -137,7 +179,7 @@ class BranchPerformanceItemModel {
       outstandingToday: (json['outstanding_today'] as num?)?.toDouble() ?? 0.0,
       compliancePct: (json['compliance_pct'] as num?)?.toDouble() ?? 0.0,
       vaultCashAcct1000: (json['vault_cash_acct_1000'] as num?)?.toDouble() ?? 0.0,
-      par: json['par'] ?? '0.0%',
+      par: parStr,
       defaultersCount: (json['defaulters_count'] as num?)?.toInt() ?? 0,
       cashVariance: (json['cash_variance'] as num?)?.toDouble() ?? 0.0,
       eodStatus: json['eod_status'] ?? 'PENDING',
@@ -150,6 +192,12 @@ class BranchPerformanceItemModel {
       fullPaymentsActiveCredit: (json['full_payments_active_credit'] as num?)?.toDouble() ?? 0.0,
       netLoanCount: (json['net_loan_count'] as num?)?.toInt() ?? 0,
       netActiveCreditVolume: (json['net_active_credit_volume'] as num?)?.toDouble() ?? 0.0,
+      overdueAmount: (json['overdue_amount'] as num?)?.toDouble() ?? 0.0,
+      overdueRecovered: (json['overdue_recovered'] as num?)?.toDouble() ?? 0.0,
+      recoveryEventsCount: (json['recovery_events_count'] as num?)?.toInt() ?? 0,
+      recoveryRatePct: (json['recovery_rate_pct'] as num?)?.toDouble() ?? 0.0,
+      parPct: parsedPar,
+      parBand: json['par_band'] as Map<String, dynamic>?,
     );
   }
 }
@@ -169,6 +217,11 @@ class OfficerProductivityItemModel {
   final double netActiveCreditVolume;
   final double compliancePct;
   final String parPct;
+  final double overdueAmount;
+  final double overdueRecovered;
+  final double recoveryRatePct;
+  final int defaultersCount;
+  final Map<String, dynamic>? parBand;
 
   OfficerProductivityItemModel({
     required this.officerId,
@@ -185,6 +238,11 @@ class OfficerProductivityItemModel {
     required this.netActiveCreditVolume,
     required this.compliancePct,
     required this.parPct,
+    this.overdueAmount = 0.0,
+    this.overdueRecovered = 0.0,
+    this.recoveryRatePct = 0.0,
+    this.defaultersCount = 0,
+    this.parBand,
   });
 
   factory OfficerProductivityItemModel.fromJson(Map<String, dynamic> json) {
@@ -202,7 +260,12 @@ class OfficerProductivityItemModel {
       netLoanCount: (json['net_loan_count'] as num?)?.toInt() ?? 0,
       netActiveCreditVolume: (json['net_active_credit_volume'] as num?)?.toDouble() ?? 0.0,
       compliancePct: (json['compliance_pct'] as num?)?.toDouble() ?? 0.0,
-      parPct: json['par_pct'] ?? '0.0%',
+      parPct: json['par_pct']?.toString() ?? '0.0%',
+      overdueAmount: (json['overdue_amount'] as num?)?.toDouble() ?? 0.0,
+      overdueRecovered: (json['overdue_recovered'] as num?)?.toDouble() ?? 0.0,
+      recoveryRatePct: (json['recovery_rate_pct'] as num?)?.toDouble() ?? 0.0,
+      defaultersCount: (json['defaulters_count'] as num?)?.toInt() ?? 0,
+      parBand: json['par_band'] as Map<String, dynamic>?,
     );
   }
 
@@ -221,6 +284,11 @@ class OfficerProductivityItemModel {
     'net_active_credit_volume': netActiveCreditVolume,
     'compliance_pct': compliancePct,
     'par_pct': parPct,
+    'overdue_amount': overdueAmount,
+    'overdue_recovered': overdueRecovered,
+    'recovery_rate_pct': recoveryRatePct,
+    'defaulters_count': defaultersCount,
+    if (parBand != null) 'par_band': parBand,
   };
 }
 
@@ -265,6 +333,11 @@ class PendingHighValueLoanItemModel {
   final double loanAmount;
   final String applicationDate;
   final String escalationReason;
+  final String? qualificationAction;
+  final String? riskGrade;
+  final int historicalMissedCount;
+  final int pastDefaulterFlags;
+  final Map<String, dynamic>? creditHistory;
 
   PendingHighValueLoanItemModel({
     required this.loanId,
@@ -278,6 +351,11 @@ class PendingHighValueLoanItemModel {
     required this.loanAmount,
     required this.applicationDate,
     required this.escalationReason,
+    this.qualificationAction,
+    this.riskGrade,
+    this.historicalMissedCount = 0,
+    this.pastDefaulterFlags = 0,
+    this.creditHistory,
   });
 
   factory PendingHighValueLoanItemModel.fromJson(Map<String, dynamic> json) {
@@ -293,6 +371,11 @@ class PendingHighValueLoanItemModel {
       loanAmount: (json['loan_amount'] as num?)?.toDouble() ?? 0.0,
       applicationDate: json['application_date'] ?? '',
       escalationReason: json['escalation_reason'] ?? '',
+      qualificationAction: json['qualification_action']?.toString(),
+      riskGrade: json['risk_grade']?.toString(),
+      historicalMissedCount: (json['historical_missed_count'] as num?)?.toInt() ?? 0,
+      pastDefaulterFlags: (json['past_defaulter_flags'] as num?)?.toInt() ?? 0,
+      creditHistory: json['credit_history'] as Map<String, dynamic>?,
     );
   }
 }

@@ -362,13 +362,29 @@ class RepaymentService:
 
         orig_amount = float(orig.get("amount_paid") or 0.0)
 
-        # Guard: Cannot reverse a transaction with zero or negative amount, or an existing reversal
+        # Guard: Cannot reverse a transaction with zero or negative amount, an existing reversal, or a Savings-to-Loan Offset
         if orig_amount <= 0:
             raise ValueError(f"Cannot reverse repayment {original_repayment_id}: amount must be positive and cannot be an existing reversal.")
 
-        # Guard: Prevent duplicate reversals
-        negs = uow.client.table("repayments").select("id, note").lt("amount_paid", 0).execute().data or []
-        existing_rev = [r for r in negs if str(original_repayment_id) in str(r.get("note") or "")]
+        orig_status_up = str(orig.get("payment_status") or "").upper()
+        orig_note_up = str(orig.get("note") or "").upper()
+        if "LOAN_OFFSET" in orig_status_up or "LOAN_OFFSET" in orig_note_up or "LOAN OFFSET" in orig_note_up or "SAVINGS OFFSET" in orig_note_up:
+            raise ValueError(
+                f"Cannot cash-reverse repayment {original_repayment_id}: this entry was settled via Savings-to-Loan Offset."
+            )
+
+        # Guard: Prevent duplicate reversals (paginated + loan-scoped in Python)
+        from database.query_utils import fetch_all_paginated
+        negs = fetch_all_paginated(uow.client.table("repayments").select("id, note, loan_id").lt("amount_paid", 0))
+        orig_lid = orig.get("loan_id")
+        existing_rev = [
+            r for r in negs
+            if (not orig_lid or not r.get("loan_id") or r.get("loan_id") == orig_lid)
+            and (
+                str(original_repayment_id) in str(r.get("note") or "")
+                or f"REV-{original_repayment_id}" == str(r.get("idempotency_key") or "")
+            )
+        ]
         if existing_rev:
             raise ValueError(f"Repayment {original_repayment_id} has already been reversed by record #{existing_rev[0]['id'][:8]}.")
 
@@ -385,6 +401,9 @@ class RepaymentService:
         comp_record["id"] = new_id
         comp_record["idempotency_key"] = f"REV-{original_repayment_id}"
         comp_record["amount_paid"] = -abs(orig_amount)
+        comp_record["expected_amount"] = 0.0
+        comp_record["overdue_amount"] = 0.0
+        comp_record["payment_status"] = "REVERSED"
 
         if comp_record.get("savings_amount"):
             comp_record["savings_amount"] = -abs(float(comp_record["savings_amount"]))
@@ -514,24 +533,64 @@ class RepaymentService:
             except Exception as ex_rev_stat:
                 print(f"[REPAYMENT REVERSAL] Loan/client status revert check note: {ex_rev_stat}")
 
+        # Atomically clean up derived payoff/excess and overdue recovery records inside transaction
+        operations.append({
+            "type": "delete",
+            "table": "loan_payoff_excess_records",
+            "match": {"repayment_id": str(original_repayment_id)},
+        })
+        operations.append({
+            "type": "delete",
+            "table": "loan_overdue_recovery_records",
+            "match": {"repayment_id": str(original_repayment_id)},
+        })
+
         # 3. Execute all accumulated operations atomically
         uow.client.rpc("atomic_execute_operations", {"p_operations": operations}).execute()
 
-        # Delete any associated payoff_excess record
+        # Refresh or delete collection_performance for (client_id, loan_id, cp_date) outside RPC
+        if orig.get("client_id") and orig.get("loan_id") and (orig.get("payment_date") or orig.get("date")):
+            try:
+                cp_date = str(orig.get("payment_date") or orig.get("date"))[:10]
+                res_day = (
+                    uow.client.table("repayments")
+                    .select("amount_paid, expected_amount")
+                    .eq("loan_id", str(orig["loan_id"]))
+                    .gte("date", f"{cp_date} 00:00:00")
+                    .lte("date", f"{cp_date} 23:59:59")
+                    .execute()
+                )
+                day_rows = getattr(res_day, "data", None)
+                if isinstance(day_rows, list):
+                    net_day = sum(float(r.get("amount_paid") or 0.0) for r in day_rows)
+                    if net_day <= 0.0:
+                        uow.client.table("collection_performance").delete().eq(
+                            "client_id", str(orig["client_id"])
+                        ).eq("loan_id", str(orig["loan_id"])).eq("meeting_date", cp_date).execute()
+                    elif hasattr(uow, "collection_performance") and orig.get("officer_id"):
+                        exp_v = float(orig.get("expected_amount") or net_day)
+                        uow.collection_performance.record_performance(
+                            client_id=str(orig["client_id"]),
+                            loan_id=str(orig["loan_id"]),
+                            officer_id=str(orig["officer_id"]),
+                            meeting_date=date.fromisoformat(cp_date),
+                            expected_amount=exp_v,
+                            amount_paid=net_day,
+                            remarks="Updated after partial reversal",
+                        )
+            except Exception as ex_cp:
+                print(f"[REPAYMENT REVERSAL] Cleanup collection_performance notice: {ex_cp}")
+
+        # Idempotent repo cleanup (preserves UoW repository abstraction & mock unit test contracts)
         try:
             if hasattr(uow, 'payoff_excess'):
                 uow.payoff_excess.delete_by_repayment_id(original_repayment_id)
-            else:
-                uow.client.table("loan_payoff_excess_records").delete().eq("repayment_id", original_repayment_id).execute()
         except Exception as ex_del:
             print(f"[REPAYMENT REVERSAL] Cleanup payoff/excess record failed: {ex_del}")
 
-        # Delete any associated overdue_recovery record
         try:
             if hasattr(uow, 'overdue_recoveries'):
                 uow.overdue_recoveries.delete_by_repayment_id(original_repayment_id)
-            else:
-                uow.client.table("loan_overdue_recovery_records").delete().eq("repayment_id", original_repayment_id).execute()
         except Exception as ex_or_del:
             print(f"[REPAYMENT REVERSAL] Cleanup overdue recovery record failed: {ex_or_del}")
 
@@ -668,12 +727,41 @@ class RepaymentService:
         else:
             prior_paid = sum(float(r.get("amount_paid") or 0.0) for r in all_reps)
             tot_paid_all = prior_paid + paid_amt
+            tot_paid_all = prior_paid + paid_amt
 
         rem_before = max(0.0, tot_due_base - prior_paid)
         rem_after = max(0.0, tot_due_base - tot_paid_all)
 
+        rep_date = repayment.payment_date if repayment.payment_date else date.today()
+        if hasattr(rep_date, 'date') and callable(rep_date.date):
+            rep_date = rep_date.date()
+        elif isinstance(rep_date, str):
+            rep_date = date.fromisoformat(rep_date[:10])
+
         is_payoff = (rem_after <= 0.0 and rem_before > 0.0 and act_cred > 0)
-        is_excess = (exp_inst > 0 and paid_amt > exp_inst)
+        # BR-DASH-005: When NOT paying off the loan, overdue recovery catch-up is NOT excess payment.
+        # True excess only exists on amount strictly above overdue_arrears + current_installment due.
+        excess_baseline = exp_inst
+        if not is_payoff and paid_amt > 0:
+            try:
+                from services.schedule_service import ScheduleService
+                due_info = ScheduleService.calculate_total_due(
+                    uow=uow,
+                    loan_id=repayment.loan_id,
+                    evaluation_date=rep_date,
+                    client_id=repayment.client_id,
+                    loan_data=loan,
+                    total_paid_sch=prior_paid,
+                )
+                ovd_b = float(due_info.get("overdue_arrears") or 0.0)
+                cur_b = float(due_info.get("current_installment") or 0.0)
+                td_b = float(due_info.get("total_due_today") or 0.0)
+                if ovd_b > 0.0:
+                    excess_baseline = max(exp_inst, ovd_b + cur_b, td_b)
+            except Exception:
+                pass
+
+        is_excess = (excess_baseline > 0 and paid_amt > excess_baseline)
 
         if not is_payoff and not is_excess:
             return
@@ -713,13 +801,7 @@ class RepaymentService:
         else:
             rec_type = "EXCESS_PAYMENT"
             active_settled = 0.0
-            excess_amt = round(paid_amt - exp_inst, 2)
-
-        rep_date = repayment.payment_date if repayment.payment_date else date.today()
-        if hasattr(rep_date, 'date') and callable(rep_date.date):
-            rep_date = rep_date.date()
-        elif isinstance(rep_date, str):
-            rep_date = date.fromisoformat(rep_date[:10])
+            excess_amt = round(paid_amt - excess_baseline, 2)
 
         rec = LoanPayoffExcessRecord(
             repayment_id=repayment.id,
@@ -813,6 +895,7 @@ class RepaymentService:
             prior_paid = max(0.0, tot_paid_all - paid_amt)
         else:
             prior_paid = sum(float(r.get("amount_paid") or 0.0) for r in all_reps)
+            tot_paid_all = prior_paid + paid_amt
 
         rep_date = repayment.payment_date if repayment.payment_date else date.today()
         if hasattr(rep_date, 'date') and callable(rep_date.date):
@@ -833,9 +916,15 @@ class RepaymentService:
         if overdue_before <= 0.0:
             return
 
-        recovered_amt = min(overdue_before, paid_amt)
+        recovered_amt = round(min(overdue_before, paid_amt), 2)
+        # Guard DB constraint CHECK (recovered_amount > 0)
+        if recovered_amt < 0.01:
+            return
+
         overdue_after = round(max(0.0, overdue_before - recovered_amt), 2)
         rec_type = "FULL_RECOVERY" if overdue_after <= 0.0 else "PARTIAL_RECOVERY"
+        tot_due_base = float(loan.get("total_due") if loan.get("total_due") is not None else (loan.get("active_credit") or loan.get("loan_amount") or 0.0))
+        rem_after_rec = max(0.0, tot_due_base - tot_paid_all)
 
         # Resolve client UUID
         c_id = loan.get("client_id") or repayment.client_id
@@ -905,6 +994,22 @@ class RepaymentService:
             uow.overdue_recoveries.record_event(rec)
         else:
             uow.client.table("loan_overdue_recovery_records").insert(rec_payload).execute()
+
+        # Auto-restore Defaulter -> Active / On Loan when all overdue arrears reach ₦0 while balance > ₦0
+        if overdue_after <= 0.0 and rem_after_rec > 0.0:
+            try:
+                from services.client_status_service import ClientStatusService
+                ClientStatusService.on_loan_arrears_cleared_check(
+                    uow=uow,
+                    client_id=str(c_id),
+                    loan_id=repayment.loan_id,
+                    overdue_after=overdue_after,
+                    remaining_balance_after=rem_after_rec,
+                    current_loan_status=loan.get("status"),
+                    defer_operations=defer_operations,
+                )
+            except Exception:
+                pass
 
         # Emit OverdueRecovered domain event
         try:

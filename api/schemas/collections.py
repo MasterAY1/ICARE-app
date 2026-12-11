@@ -19,6 +19,9 @@ class CollectionSheetMember(BaseModel):
     has_overdue: bool = False
     overdue_arrears: float = 0.0
     current_installment: float = 0.0
+    collection_mode: str = "NONE"
+    can_record_off_meeting_recovery: bool = False
+    loan_status: str = "Active"
     is_future_loan: bool = False
     start_date: Optional[str] = None
     prev_rep: Optional[float] = None
@@ -28,6 +31,10 @@ class CollectionSheetMember(BaseModel):
     today_savings: float = 0.0
     today_status: str = "UNRECORDED"
     today_collected_total: float = 0.0
+    repayment_cycle: str = "Weekly"
+    is_meeting_today: bool = True
+    is_off_meeting_locked: bool = False
+    lock_reason: Optional[str] = None
 
 
 class CollectionSheetResponse(BaseModel):
@@ -39,6 +46,8 @@ class CollectionSheetResponse(BaseModel):
     group_savings_balance: float = 0.0
     available_groups: List[str] = []
     members: List[CollectionSheetMember] = []
+    group_meeting_day: Optional[str] = None
+    is_group_meeting_today: bool = True
 
 
 # Single Client Quick Entry Models
@@ -52,6 +61,13 @@ class SingleClientLoanOption(BaseModel):
     overdue_arrears: float = 0.0
     has_overdue: bool = False
     current_installment: float = 0.0
+    collection_mode: str = "NONE"
+    can_record_off_meeting_recovery: bool = False
+    loan_status: str = "Active"
+    repayment_cycle: str = "Weekly"
+    is_meeting_today: bool = True
+    is_off_meeting_locked: bool = False
+    lock_reason: Optional[str] = None
 
 
 class SingleClientOption(BaseModel):
@@ -70,6 +86,10 @@ class SingleClientOption(BaseModel):
     today_collected: bool = False
     today_status: str = "UNRECORDED"
     today_collected_total: float = 0.0
+    group_meeting_day: Optional[str] = None
+    is_group_meeting_today: bool = True
+    is_off_meeting_locked: bool = False
+    lock_reason: Optional[str] = None
 
 
 class SingleClientOptionsResponse(BaseModel):

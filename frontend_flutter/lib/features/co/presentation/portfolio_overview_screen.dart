@@ -17,6 +17,7 @@ import '../../../core/widgets/icare_card.dart';
 import '../../../core/widgets/icare_section_header.dart';
 
 import '../../../core/widgets/icare_skeleton_loader.dart';
+import '../../../core/widgets/icare_status_badge.dart';
 
 import '../../../core/theme/icare_motion.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
@@ -4195,6 +4196,8 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
         final compTable = (comp['compliance_table'] ?? comp['rows']) as List<dynamic>? ?? [];
         final loanSchedule = dossier['loan_schedule'] as List<dynamic>? ?? [];
         final riskRating = dossier['risk_rating'] as Map<String, dynamic>? ?? {};
+        final creditHistory = dossier['credit_history'] as Map<String, dynamic>? ?? {};
+        final overdueRecoveryHistory = dossier['overdue_recovery_history'] as List<dynamic>? ?? [];
         final lifecycle = dossier['lifecycle_status'] as Map<String, dynamic>? ?? {};
         final statusHistory = (dossier['status_history'] ?? lifecycle['history']) as List<dynamic>? ?? [];
         final auditTrail = (dossier['audit_trail'] ?? dossier['audit_history']) as List<dynamic>? ?? [];
@@ -4264,7 +4267,11 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
             else if (subTab == 'Collection History')
               _buildCollectionHistorySubtab(comp, compTable)
             else if (subTab == 'Risk Rating')
-              _buildRiskRatingSubtab(riskRating)
+              _buildRiskRatingSubtab(
+                riskRating,
+                creditHistory: creditHistory,
+                recoveryHistory: overdueRecoveryHistory,
+              )
             else if (subTab == 'Lifecycle Status')
               _buildLifecycleStatusSubtab(lifecycle, statusHistory, cInfo['client_id']?.toString() ?? '')
             else if (subTab == 'Audit Trail')
@@ -6496,9 +6503,13 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
     );
   }
 
-  Widget _buildRiskRatingSubtab(Map<String, dynamic> riskRating) {
+  Widget _buildRiskRatingSubtab(
+    Map<String, dynamic> riskRating, {
+    Map<String, dynamic> creditHistory = const {},
+    List<dynamic> recoveryHistory = const [],
+  }) {
     final tokens = IcareSurfaceTokens.of(context);
-    if (riskRating.isEmpty) {
+    if (riskRating.isEmpty && creditHistory.isEmpty && recoveryHistory.isEmpty) {
       return Container(
         padding: const EdgeInsets.all(24),
         decoration: BoxDecoration(
@@ -6511,6 +6522,29 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
         ),
       );
     }
+
+    final Widget? primaryRiskWidget = riskRating.isEmpty
+        ? null
+        : _buildPrimaryRiskRatingCard(tokens, riskRating);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (primaryRiskWidget != null) ...[
+          primaryRiskWidget,
+          const SizedBox(height: 16),
+        ],
+        if (creditHistory.isNotEmpty) ...[
+          _buildCreditHistoryCard(tokens, creditHistory),
+          const SizedBox(height: 16),
+        ],
+        _buildDossierOverdueRecoveryCard(tokens, recoveryHistory),
+      ],
+    );
+  }
+
+  Widget _buildPrimaryRiskRatingCard(
+      IcareSurfaceTokens tokens, Map<String, dynamic> riskRating) {
 
     final tier = riskRating['rating_tier']?.toString() ?? 'D';
     final label = riskRating['rating_label']?.toString() ?? 'Unrated';
@@ -6644,6 +6678,208 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
               color: tierColor,
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCreditHistoryCard(
+      IcareSurfaceTokens tokens, Map<String, dynamic> ch) {
+    final qAction = (ch['qualification_action'] ?? 'REPEAT').toString().toUpperCase();
+    final grade = (ch['risk_grade'] ?? 'A').toString();
+    final mult = (ch['eligibility_multiplier'] as num?)?.toDouble() ?? 1.0;
+    final missedCnt = (ch['historical_missed_count'] as num?)?.toInt() ?? 0;
+    final defFlags = (ch['past_defaulter_flags'] as num?)?.toInt() ?? 0;
+    final recCnt = (ch['historical_recovered_count'] as num?)?.toInt() ?? 0;
+    final recAmt = (ch['historical_recovered_amount'] as num?)?.toDouble() ?? 0.0;
+    final completed = (ch['loans_completed'] as num?)?.toInt() ?? 0;
+    final onTimePct = (ch['on_time_pct'] as num?)?.toDouble() ?? 100.0;
+    final recommendation = ch['recommendation']?.toString() ?? '';
+
+    final variant = qAction == 'UPGRADE'
+        ? IcareBadgeVariant.success
+        : (qAction == 'DOWNGRADE'
+            ? IcareBadgeVariant.warning
+            : (qAction == 'NOT_QUALIFIED'
+                ? IcareBadgeVariant.danger
+                : IcareBadgeVariant.info));
+    final actionLabel = qAction == 'NOT_QUALIFIED'
+        ? 'Not Qualified'
+        : '${qAction[0]}${qAction.substring(1).toLowerCase()} (${mult.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}x)';
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: tokens.borderSubtle),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 10,
+            runSpacing: 6,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Permanent Borrower Credit History',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: tokens.textPrimary),
+                  ),
+                  Text(
+                    'Cumulative repayment track record across all prior and current loans',
+                    style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                  ),
+                ],
+              ),
+              IcareStatusBadge(
+                label: '$actionLabel • Grade $grade',
+                variant: variant,
+                showDot: false,
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              SizedBox(
+                width: 155,
+                child: _buildSmallMetricCard('On-Time Rate', '${onTimePct.toStringAsFixed(1)}%', tokens.brandPrimary),
+              ),
+              SizedBox(
+                width: 155,
+                child: _buildSmallMetricCard('Loans Completed', '$completed Settled', tokens.infoDot),
+              ),
+              SizedBox(
+                width: 155,
+                child: _buildSmallMetricCard(
+                  'Past Missed',
+                  '$missedCnt Meetings',
+                  missedCnt > 0 ? tokens.warningDot : tokens.successDot,
+                ),
+              ),
+              SizedBox(
+                width: 175,
+                child: _buildSmallMetricCard(
+                  'Recovered Arrears',
+                  '$recCnt (${CurrencyFormatter.formatNaira(recAmt)})',
+                  tokens.infoText,
+                ),
+              ),
+              SizedBox(
+                width: 165,
+                child: _buildSmallMetricCard(
+                  'Past Default Flags',
+                  '$defFlags Flags',
+                  defFlags > 0 ? tokens.dangerDot : tokens.successDot,
+                ),
+              ),
+            ],
+          ),
+          if (recommendation.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              'Underwriting Guidance: $recommendation',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textSecondary),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDossierOverdueRecoveryCard(
+      IcareSurfaceTokens tokens, List<dynamic> recoveryHistory) {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: tokens.borderSubtle),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.restore_outlined, size: 18, color: tokens.brandPrimary),
+              const SizedBox(width: 8),
+              Text(
+                'Overdue Recovery History (${recoveryHistory.length})',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: tokens.textPrimary),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (recoveryHistory.isEmpty)
+            Text(
+              'No overdue recovery events recorded for this borrower.',
+              style: TextStyle(fontSize: 12, color: tokens.textMuted),
+            )
+          else
+            Column(
+              children: recoveryHistory.map((raw) {
+                final rec = raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
+                final dt = rec['recovery_date']?.toString() ?? '';
+                final rType = rec['recovery_type']?.toString().toUpperCase() ?? 'PARTIAL_RECOVERY';
+                final isFull = rType == 'FULL_RECOVERY';
+                final recAmt = (rec['recovered_amount'] as num?)?.toDouble() ?? 0.0;
+                final ovBefore = (rec['overdue_before'] as num?)?.toDouble() ?? 0.0;
+                final ovAfter = (rec['overdue_after'] as num?)?.toDouble() ?? 0.0;
+                final notes = rec['notes']?.toString() ?? '';
+
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: tokens.surfaceSubtle,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: tokens.borderSubtle),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            dt.isNotEmpty ? dt.substring(0, dt.length > 10 ? 10 : dt.length) : '-',
+                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                          ),
+                          IcareStatusBadge(
+                            label: isFull ? 'Full Recovery' : 'Partial Recovery',
+                            variant: isFull ? IcareBadgeVariant.success : IcareBadgeVariant.warning,
+                            showDot: false,
+                          ),
+                          Text(
+                            CurrencyFormatter.formatNaira(recAmt),
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              color: tokens.brandPrimary,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Arrears Reduced: ${CurrencyFormatter.formatNaira(ovBefore)} -> ${CurrencyFormatter.formatNaira(ovAfter)}${notes.isNotEmpty ? ' • $notes' : ''}',
+                        style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+            ),
         ],
       ),
     );

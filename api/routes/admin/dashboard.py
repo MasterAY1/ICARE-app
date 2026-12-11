@@ -434,31 +434,28 @@ def get_risk_and_platform_health(
     - Early Payoff & Excess Collections overview (loan_payoff_excess_records)
     - Platform engine projection status
     """
-    # 1. PAR & Overdue
-    par_str = DashboardService.calculate_par_pct(uow)
-    par_val = float(par_str.replace("%", "").strip() or 0.0)
-
-    total_active_credit = 0.0
+    # 1. Option A Institutional PAR%, Overdue & YTD Recovery Overview (matching Rankings YTD scope)
+    from services.overdue_metrics_service import OverdueMetricsService
+    today_d = date.today()
+    ytd_start = date(today_d.year, 1, 1)
     try:
-        res_ac = uow.client.table("loans").select("active_credit").in_("status", ["ACTIVE", "Active"]).execute()
-        total_active_credit = sum(float(r.get("active_credit") or 0.0) for r in (res_ac.data or []))
+        inst_snap = OverdueMetricsService.compute_overdue_and_par_snapshot(
+            uow,
+            evaluation_date=today_d,
+            recovery_start_date=ytd_start,
+            recovery_end_date=today_d,
+        )
     except Exception:
-        pass
+        inst_snap = {}
 
-    # 2. Overdue Recovery System stats
-    total_recovered = 0.0
-    recoveries_count = 0
-    full_recoveries_count = 0
-    try:
-        q_rec = uow.client.table("loan_overdue_recovery_records").select("recovered_amount, recovery_type").execute()
-        r_data = q_rec.data or []
-        recoveries_count = len(r_data)
-        for r in r_data:
-            total_recovered += float(r.get("recovered_amount") or 0.0)
-            if str(r.get("recovery_type") or "").upper() == "FULL_RECOVERY":
-                full_recoveries_count += 1
-    except Exception:
-        pass
+    par_val = float(inst_snap.get("par_pct") or 0.0)
+    total_active_credit = float(inst_snap.get("total_active_credit") or 0.0)
+    total_overdue_amt = float(inst_snap.get("total_overdue_amount") or 0.0)
+    total_recovered = float(inst_snap.get("total_overdue_recovered") or 0.0)
+    recoveries_count = int(inst_snap.get("recovery_events_count") or 0)
+    full_recoveries_count = int(inst_snap.get("full_recoveries_count") or 0)
+    recovery_rate_pct = float(inst_snap.get("recovery_rate_pct") or 0.0)
+    par_band = inst_snap.get("par_band") or OverdueMetricsService.classify_par_band(par_val)
 
     # 3. Full Payoff & Excess stats (BR-DASH-005)
     full_payoffs_settled = 0.0
@@ -562,11 +559,14 @@ def get_risk_and_platform_health(
     return {
         "risk_indicators": {
             "par_pct": par_val,
+            "par_band": par_band,
             "total_active_credit": total_active_credit,
+            "total_overdue_amount": total_overdue_amt,
             "recovery_overview": {
                 "total_overdue_recovered": total_recovered,
                 "recovery_events_count": recoveries_count,
-                "full_client_restorations": full_recoveries_count
+                "full_client_restorations": full_recoveries_count,
+                "recovery_rate_pct": recovery_rate_pct,
             },
             "settlement_overview": {
                 "full_payoffs_settled_amount": full_payoffs_settled,

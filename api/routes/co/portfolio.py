@@ -748,8 +748,8 @@ def get_client_dossier(
                 "status": row_status,
             })
 
-    # Compute Risk Rating (emoji-free) for active or latest loan
-    risk_rating_payload = {}
+    # Compute Risk Rating (emoji-free) and permanent borrower credit & recovery history
+    risk_rating_payload: Dict[str, Any] = {}
     if target_rating_loan_id:
         try:
             risk_rating_payload = ClientRiskRatingService.compute_risk_rating(
@@ -757,6 +757,32 @@ def get_client_dossier(
             )
         except Exception:
             risk_rating_payload = {}
+
+    credit_history_payload: Dict[str, Any] = (
+        risk_rating_payload.get("credit_history")
+        if isinstance(risk_rating_payload.get("credit_history"), dict)
+        else {}
+    )
+    if not credit_history_payload:
+        try:
+            credit_history_payload = ClientRiskRatingService.compute_permanent_credit_history(
+                uow, str(cur_cid), evaluation_date=eval_date
+            )
+        except Exception:
+            credit_history_payload = {}
+
+    overdue_recovery_history: List[Dict[str, Any]] = []
+    try:
+        from database.query_utils import fetch_all_paginated
+        rec_rows = fetch_all_paginated(
+            uow.client.table("loan_overdue_recovery_records")
+            .select("id, loan_id, repayment_id, recovery_date, recovery_timestamp, recovered_amount, overdue_before, overdue_after, total_repayment_amount, recovery_type, notes")
+            .eq("client_id", str(cur_cid))
+            .order("recovery_date", desc=True)
+        )
+        overdue_recovery_history = [r for r in rec_rows if isinstance(r, dict)]
+    except Exception:
+        overdue_recovery_history = []
 
     return ClientDossierResponse(
         client_code=client_code,
@@ -814,6 +840,8 @@ def get_client_dossier(
         },
         loan_schedule=loan_schedule_rows,
         risk_rating=risk_rating_payload,
+        credit_history=credit_history_payload,
+        overdue_recovery_history=overdue_recovery_history,
         status_history=h_rows,
         audit_history=audit_records,
         audit_trail=audit_records
