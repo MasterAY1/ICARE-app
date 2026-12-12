@@ -32,7 +32,8 @@ class TestNotPaidCollectionFlow(unittest.TestCase):
         # Mock loan fetch
         mock_loan_res = MagicMock()
         mock_loan_res.data = [{"loan_id": self.loan_uuid, "active_credit": 50000.0}]
-        self.mock_client.table.return_value.select.return_value.eq.return_value.eq.return_value.execute.return_value = mock_loan_res
+        # Loan lookup accepts Active/Disbursed/Approved/Defaulter statuses via .in_() (BIA-SYS-OVERDUE-001)
+        self.mock_client.table.return_value.select.return_value.eq.return_value.in_.return_value.execute.return_value = mock_loan_res
 
         data = {
             "tx_id": str(uuid.uuid4()),

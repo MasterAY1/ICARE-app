@@ -324,7 +324,7 @@ def test_mfa_challenge_invalid_code_rejection(mock_audit):
         json={"mfa_token": mfa_token, "code": "000000"}
     )
     assert resp.status_code == 401
-    assert "Invalid MFA verification code" in resp.json()["detail"]
+    assert "Invalid or expired verification code" in resp.json()["detail"]
 
 
 @patch("api.routes.auth.AuditLogService")

@@ -127,37 +127,102 @@ def test_eod_adjustments_closed_date(setup_dependencies):
         assert res.status_code == 403
 
 
+_EOD_CURRENT_CB = {
+    "opening_balance": 10000.0,
+    "office_expenses": 500.0,
+    "bank_deposit": 0.0,
+}
+
+
+def _prime_eod_mocks(mock_uow):
+    mock_uow.cashbook._resolve_branch_id.return_value = "b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22"
+    mock_uow.loans._resolve_officer_id.return_value = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+    mock_uow.client.table().select().eq().eq().eq().execute.return_value = MagicMock(data=[dict(_EOD_CURRENT_CB)])
+
+
 def test_eod_adjustments_success(setup_dependencies):
-    mock_uow, mock_user = setup_dependencies
+    """Branch Manager may post local cash expense + vault bank deposit deltas via the treasury service."""
+    mock_uow, _ = setup_dependencies
+    bm_user = CurrentUser(
+        id="c0eebc99-9c0b-4ef8-bb6d-6bb9bd380a33",
+        username="bm_ogijo",
+        full_name="Ogijo Branch Manager",
+        role="Branch Manager",
+        branch="Ogijo",
+        branch_id="b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22",
+        permissions=PERMISSIONS.get("Branch Manager", set()),
+    )
+    app.dependency_overrides[get_current_user] = lambda: bm_user
+
     with patch("services.business_date_service.BusinessDateService.is_operational_open", return_value=(True, "Working Day")), \
-         patch("services.co_cashbook_projection_builder.CoCashbookProjectionBuilder.rebuild_co_projection", return_value={
-             "opening_balance": 10000.0,
-             "office_expenses": 500.0,
-             "bank_deposit": 0.0,
-         }), \
+         patch("services.co_cashbook_projection_builder.CoCashbookProjectionBuilder.rebuild_co_projection", return_value=dict(_EOD_CURRENT_CB)), \
          patch("services.master_cashbook_projection_builder.MasterCashbookProjectionBuilder.rebuild_master_projection"), \
-         patch("services.posting_engine.FinancialPostingEngine.post_event") as mock_post_ev:
-        mock_uow.cashbook._resolve_branch_id.return_value = "b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22"
-        mock_uow.loans._resolve_officer_id.return_value = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
-        mock_uow.client.table().select().eq().eq().eq().execute.return_value = MagicMock(data=[
-            {
-                "opening_balance": 10000.0,
-                "office_expenses": 500.0,
-                "bank_deposit": 0.0
-            }
-        ])
+         patch("services.branch_treasury_request_service.BranchTreasuryRequestService.post_direct_local_cash_expense") as mock_expense, \
+         patch("services.branch_treasury_request_service.BranchTreasuryRequestService.post_direct_vault_bank_deposit") as mock_deposit:
+        _prime_eod_mocks(mock_uow)
 
         payload = {
+            "officer": "co_ayomide",
             "opening_balance": 15000.0,
             "office_expenses": 1200.0,   # Delta +700
             "bank_deposit": 5000.0       # Delta +5000
         }
 
         res = client.post("/api/v1/co/cashbook/eod-adjustments", json=payload, headers=HEADERS)
-        assert res.status_code == 200
+        assert res.status_code == 200, res.text
         data = res.json()
         assert data["success"] is True
-        assert mock_post_ev.call_count == 2  # ExpenseRecorded + BankDeposited
+
+        mock_expense.assert_called_once()
+        assert mock_expense.call_args.kwargs["amount"] == 700.0
+        assert mock_expense.call_args.kwargs["officer_username"] == "co_ayomide"
+        assert mock_expense.call_args.kwargs["bm_username"] == "bm_ogijo"
+
+        mock_deposit.assert_called_once()
+        assert mock_deposit.call_args.kwargs["amount"] == 5000.0
+        assert mock_deposit.call_args.kwargs["officer_username"] == "co_ayomide"
+
+        mock_uow.cashbook.cascade_co_projection.assert_called_once()
+
+
+def test_eod_adjustments_co_blocked_from_direct_local_cash_expense(setup_dependencies):
+    """Credit Officers must submit a Cash Expense Request; direct local expense deltas are forbidden."""
+    mock_uow, _ = setup_dependencies
+    with patch("services.business_date_service.BusinessDateService.is_operational_open", return_value=(True, "Working Day")), \
+         patch("services.co_cashbook_projection_builder.CoCashbookProjectionBuilder.rebuild_co_projection", return_value=dict(_EOD_CURRENT_CB)), \
+         patch("services.master_cashbook_projection_builder.MasterCashbookProjectionBuilder.rebuild_master_projection"), \
+         patch("services.branch_treasury_request_service.BranchTreasuryRequestService.post_direct_local_cash_expense") as mock_expense:
+        _prime_eod_mocks(mock_uow)
+
+        res = client.post(
+            "/api/v1/co/cashbook/eod-adjustments",
+            json={"office_expenses": 1200.0},
+            headers=HEADERS,
+        )
+        assert res.status_code == 403
+        assert "Branch Manager authorization" in res.json()["detail"]
+        mock_expense.assert_not_called()
+
+
+def test_eod_adjustments_co_can_post_bank_deposit_and_opening_balance(setup_dependencies):
+    """Credit Officers may still post opening balance and vault bank deposit deltas."""
+    mock_uow, _ = setup_dependencies
+    with patch("services.business_date_service.BusinessDateService.is_operational_open", return_value=(True, "Working Day")), \
+         patch("services.co_cashbook_projection_builder.CoCashbookProjectionBuilder.rebuild_co_projection", return_value=dict(_EOD_CURRENT_CB)), \
+         patch("services.master_cashbook_projection_builder.MasterCashbookProjectionBuilder.rebuild_master_projection"), \
+         patch("services.branch_treasury_request_service.BranchTreasuryRequestService.post_direct_local_cash_expense") as mock_expense, \
+         patch("services.branch_treasury_request_service.BranchTreasuryRequestService.post_direct_vault_bank_deposit") as mock_deposit:
+        _prime_eod_mocks(mock_uow)
+
+        res = client.post(
+            "/api/v1/co/cashbook/eod-adjustments",
+            json={"opening_balance": 15000.0, "bank_deposit": 5000.0},
+            headers=HEADERS,
+        )
+        assert res.status_code == 200, res.text
+        mock_expense.assert_not_called()
+        mock_deposit.assert_called_once()
+        assert mock_deposit.call_args.kwargs["amount"] == 5000.0
         mock_uow.cashbook.cascade_co_projection.assert_called_once()
 
 

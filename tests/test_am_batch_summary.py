@@ -96,9 +96,10 @@ class TestAMBatchSummary(unittest.TestCase):
         self.assertEqual(summary["branches_count"], 3)
         self.assertEqual(summary["open_branches_count"], 2)
 
-        # Active loans: l1 (150k), l2 (200k), l3 (100k) = 450,000 active credit
-        self.assertEqual(summary["active_credit"], 450000.0)
-        self.assertEqual(summary["active_clients"], 3)
+        # Open loan book (BIA-SYS-OVERDUE-001): Active/Approved l1 (150k), l2 (200k), l3 (100k)
+        # plus still-open Defaulter loans l4 (50k), l5 (75k) = 575,000 active credit across 5 clients
+        self.assertEqual(summary["active_credit"], 575000.0)
+        self.assertEqual(summary["active_clients"], 5)
 
         # Defaulters: l4, l5 = 2
         self.assertEqual(summary["defaulters_count"], 2)

@@ -60,7 +60,7 @@ class TestInitialPasswordRotation:
         assert data["password_change_required"] is True
         assert data["access_token"] is None
         assert data["temp_token"] is not None
-        assert "First-time login detected" in data["message"]
+        assert "Temporary password active" in data["message"]
 
     def test_normal_test_user_without_flag_unaffected(self):
         """
