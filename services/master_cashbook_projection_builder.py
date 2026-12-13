@@ -18,6 +18,47 @@ class MasterCashbookProjectionBuilder:
         )
 
     @staticmethod
+    def _resolve_branch_co_ids(uow: UnitOfWork, branch_id: str) -> list[str]:
+        """Resolves active Credit Officer IDs for a branch via user_roles -> roles (without selecting non-existent app_users.role)."""
+        co_ids: list[str] = []
+        seen: set[str] = set()
+        try:
+            res_ur = (
+                uow.client.table("user_roles")
+                .select("user_id, roles!inner(name), app_users!inner(id, username, branch_id, is_active)")
+                .eq("app_users.branch_id", branch_id)
+                .execute()
+            )
+            for row in (getattr(res_ur, "data", None) or []):
+                if not isinstance(row, dict):
+                    continue
+                u = row.get("app_users") or {}
+                r = row.get("roles") or {}
+                if not isinstance(u, dict) or u.get("is_active", True) is False:
+                    continue
+                uid = str(u.get("id") or "")
+                role_name = r.get("name") if isinstance(r, dict) else ""
+                if uid and uid not in seen and MasterCashbookProjectionBuilder._is_credit_officer_user({**u, "role": role_name}):
+                    seen.add(uid)
+                    co_ids.append(uid)
+        except Exception:
+            pass
+
+        if not co_ids:
+            try:
+                res_cos = uow.client.table("app_users").select("id, username, is_active").eq("branch_id", branch_id).execute()
+                for u in (getattr(res_cos, "data", None) or []):
+                    if not isinstance(u, dict) or u.get("is_active", True) is False:
+                        continue
+                    uid = str(u.get("id") or "")
+                    if uid and uid not in seen and MasterCashbookProjectionBuilder._is_credit_officer_user(u):
+                        seen.add(uid)
+                        co_ids.append(uid)
+            except Exception:
+                pass
+        return co_ids
+
+    @staticmethod
     def rebuild_master_projection(uow: UnitOfWork, branch_id: str, posting_date: date) -> Optional[dict]:
         """
         Rebuilds the Master Cashbook projection row by aggregating all co_cashbooks for the branch,
@@ -34,14 +75,8 @@ class MasterCashbookProjectionBuilder:
         # 1. Rebuild & fetch all co_cashbooks for this branch on date first
         co_rows = []
         rebuilt_co_map = {}
-        co_user_ids: list = []
+        co_user_ids = MasterCashbookProjectionBuilder._resolve_branch_co_ids(uow, branch_id)
         try:
-            res_cos = uow.client.table("app_users").select("id, role, username") \
-                .eq("branch_id", branch_id).execute()
-            co_user_ids = [
-                str(u["id"]) for u in (res_cos.data or [])
-                if MasterCashbookProjectionBuilder._is_credit_officer_user(u)
-            ]
             if co_user_ids:
                 from services.co_cashbook_projection_builder import CoCashbookProjectionBuilder
                 for oid in co_user_ids:
@@ -77,6 +112,8 @@ class MasterCashbookProjectionBuilder:
 
         # 2. Previous day opening balance resolution (preserves negative excess-banked carry-forward)
         opening_bal = 0.0
+        has_prior_master = False
+        sum_co_open = 0.0
         try:
             sum_co_open = sum(float(r.get("opening_balance") or 0.0) for r in co_rows) if co_rows else 0.0
             from services.business_date_service import BusinessDateService
@@ -99,6 +136,7 @@ class MasterCashbookProjectionBuilder:
                 .eq("branch_id", branch_id).eq("date", prev_work_str).execute()
             if res_prev.data and res_prev.data[0].get("closing_balance") is not None:
                 opening_bal = _resolve_carry_forward(res_prev.data[0])
+                has_prior_master = True
             else:
                 # Query most recent preceding working day
                 res_recent = uow.client.table("master_cashbook").select("date, opening_balance, closing_balance, total_inflows, total_outflows, status") \
@@ -114,6 +152,7 @@ class MasterCashbookProjectionBuilder:
                             if is_work and row.get("closing_balance") is not None:
                                 opening_bal = _resolve_carry_forward(row)
                                 found = True
+                                has_prior_master = True
                                 break
                 if not found:
                     opening_bal = sum_co_open
@@ -167,13 +206,44 @@ class MasterCashbookProjectionBuilder:
         branch_treasury_asset = 0.0
         co_non_loan_asset_credit = 0.0
         gl_vault_adj_in = 0.0
+        has_opening_vault_bf_gl = False
+        bf_tx_ids: set[str] = set()
+        rev_origin_cache: dict[str, str] = {}
         try:
             res_ledger = uow.client.table("financial_ledger_entries") \
-                .select("*, financial_transactions!inner(officer_id, event_store(event_type, payload))") \
+                .select("*, financial_transactions!inner(transaction_id, reversal_of, officer_id, event_store(event_type, payload))") \
                 .eq("branch_id", branch_id) \
                 .eq("account_code", "1000") \
                 .eq("financial_transactions.posting_date", p_date_str) \
                 .execute()
+
+            for _e in (res_ledger.data or []):
+                _tx = _e.get("financial_transactions") or {}
+                _ev = _tx.get("event_store") or {}
+                if _ev.get("event_type") in ("OpeningVaultCashBF", "OpeningVaultCashBF_Reversed") and _tx.get("transaction_id"):
+                    bf_tx_ids.add(str(_tx["transaction_id"]))
+
+            def _is_bf_reversal(rev_of_id: Optional[str]) -> bool:
+                if not rev_of_id:
+                    return False
+                rid = str(rev_of_id)
+                if rid in bf_tx_ids:
+                    return True
+                if rid not in rev_origin_cache:
+                    rev_origin_cache[rid] = ""
+                    try:
+                        r_orig = (
+                            uow.client.table("financial_transactions")
+                            .select("event_store(event_type)")
+                            .eq("transaction_id", rid)
+                            .limit(1)
+                            .execute()
+                        )
+                        if r_orig.data:
+                            rev_origin_cache[rid] = str(((r_orig.data[0].get("event_store") or {}).get("event_type")) or "")
+                    except Exception:
+                        pass
+                return rev_origin_cache.get(rid) in ("OpeningVaultCashBF", "OpeningVaultCashBF_Reversed")
             
             co_officer_ids = set(str(r.get("officer_id")) for r in co_rows if r.get("officer_id"))
 
@@ -217,8 +287,17 @@ class MasterCashbookProjectionBuilder:
                             totals["funds_received_other_area"] += amt
                         else:
                             totals["funds_received_ho"] += amt
-                    elif event_type == "VaultAdjusted_In":
+                    elif event_type in ("VaultAdjusted_In", "OpeningVaultCashBF"):
                         gl_vault_adj_in += amt
+                        if event_type == "OpeningVaultCashBF":
+                            has_opening_vault_bf_gl = True
+                    elif event_type == "OpeningVaultCashBF_Reversed":
+                        # Symmetric reversal (either reversal of positive B/F or initial negative excess-banked B/F)
+                        gl_vault_adj_in += amt
+                        has_opening_vault_bf_gl = True
+                    elif event_type == "JournalEntryReversed" and _is_bf_reversal(tx.get("reversal_of")):
+                        gl_vault_adj_in += amt
+                        has_opening_vault_bf_gl = True
                     elif event_type == "CashTransferred_HO_Out_Reversed":
                         tx_type = payload.get("transaction_type")
                         if tx_type == "INTER_BRANCH_OUT":
@@ -293,8 +372,16 @@ class MasterCashbookProjectionBuilder:
                             totals["fund_to_asset_program"] += amt
                         else:
                             totals["fund_transferred_ho"] += amt
-                    elif event_type == "VaultAdjusted_In_Reversed":
+                    elif event_type in ("VaultAdjusted_In_Reversed", "OpeningVaultCashBF_Reversed"):
                         gl_vault_adj_in -= amt
+                        if event_type == "OpeningVaultCashBF_Reversed":
+                            has_opening_vault_bf_gl = True
+                    elif event_type == "OpeningVaultCashBF":
+                        gl_vault_adj_in -= amt
+                        has_opening_vault_bf_gl = True
+                    elif event_type == "JournalEntryReversed" and _is_bf_reversal(tx.get("reversal_of")):
+                        gl_vault_adj_in -= amt
+                        has_opening_vault_bf_gl = True
                     elif event_type == "CashTransferred_HO_In_Reversed":
                         tx_type = payload.get("transaction_type")
                         if tx_type == "INTER_BRANCH_IN":
@@ -533,6 +620,10 @@ class MasterCashbookProjectionBuilder:
         elif branch_treasury_finance > 0 and totals.get("loan_received_finance", 0.0) == 0.0:
             totals["loan_received_finance"] = branch_treasury_finance
 
+        # Prevent double-counting CO seeded openings when OpeningVaultCashBF already debited/credited Account 1000 on cutover inception day
+        if has_opening_vault_bf_gl and not has_prior_master and sum_co_open != 0.0:
+            opening_bal = 0.0
+
         # Ensure misc_fees is always unified into savings_deposit
         if totals.get("misc_fees", 0.0) != 0.0:
             totals["savings_deposit"] = totals.get("savings_deposit", 0.0) + totals["misc_fees"]
@@ -586,7 +677,7 @@ class MasterCashbookProjectionBuilder:
         except Exception:
             pass
 
-        if gl_vault_adj_in != 0.0:
+        if has_opening_vault_bf_gl or gl_vault_adj_in != 0.0:
             effective_adj_in = round(gl_vault_adj_in, 2)
             total_inflows += effective_adj_in
         else:

@@ -745,7 +745,20 @@ def submit_eod_adjustments(
 
     opening_changed = payload.opening_balance is not None and abs(global_opening_val - cur_open) > 0.001
 
-    # 2. Update manual opening balance if changed (including clearing down to 0.0 or negative adjustment)
+    # Strict Anti-Tampering Governance: CO & BM cannot overwrite Opening Cashbook Balance (B/F)
+    if opening_changed:
+        norm_actor_role = RBACScopeService.normalize_role(current_user.role)
+        if norm_actor_role not in {"Area Manager", "Admin"}:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "Opening cashbook balance cannot be edited by Credit Officers or Branch Managers. "
+                    "Opening balances roll forward automatically from prior working day closing balances, "
+                    "and cutover B/F balances are controlled exclusively by Area Management and Head Office."
+                ),
+            )
+
+    # 2. Update manual opening balance if changed (Area Manager / Admin only)
     if opening_changed:
         uow.client.table("co_cashbooks").upsert({
             "date": date_str,

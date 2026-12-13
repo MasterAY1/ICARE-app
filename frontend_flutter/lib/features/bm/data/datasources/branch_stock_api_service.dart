@@ -13,6 +13,11 @@ class BranchStockApiService {
   final ApiClient _client;
   BranchStockApiService(this._client);
 
+  static String? _cleanBranchParam(String? branchId) {
+    if (branchId == null || branchId.isEmpty || branchId == 'ALL_HO') return null;
+    return branchId;
+  }
+
   Future<BranchStockOverviewModel> getOverview({
     String? branchId,
     String? category,
@@ -21,7 +26,8 @@ class BranchStockApiService {
     bool inStockOnly = false,
   }) async {
     final q = <String, dynamic>{'in_stock_only': inStockOnly};
-    if (branchId != null && branchId.isNotEmpty) q['branch_id'] = branchId;
+    final effBid = _cleanBranchParam(branchId);
+    if (effBid != null) q['branch_id'] = effBid;
     if (category != null && category.isNotEmpty && category != 'ALL') {
       q['category'] = category;
     }
@@ -31,6 +37,30 @@ class BranchStockApiService {
     }
     final res = await _client.get('/api/v1/bm/stock/overview', queryParameters: q);
     return BranchStockOverviewModel.fromJson(Map<String, dynamic>.from(res.data as Map));
+  }
+
+  Future<ConsolidatedStockOverviewModel> getConsolidatedOverview({
+    String? category,
+    String? search,
+  }) async {
+    final q = <String, dynamic>{};
+    if (category != null && category.isNotEmpty && category != 'ALL') {
+      q['category'] = category;
+    }
+    if (search != null && search.trim().isNotEmpty) q['search'] = search.trim();
+    final res = await _client.get('/api/v1/bm/stock/consolidated-overview', queryParameters: q);
+    return ConsolidatedStockOverviewModel.fromJson(Map<String, dynamic>.from(res.data as Map));
+  }
+
+  Future<InstitutionMonthlyStockSummaryModel> getInstitutionMonthlySummary({
+    required int year,
+    required int month,
+  }) async {
+    final res = await _client.get(
+      '/api/v1/bm/stock/monthly-report/institution-summary',
+      queryParameters: {'year': year, 'month': month},
+    );
+    return InstitutionMonthlyStockSummaryModel.fromJson(Map<String, dynamic>.from(res.data as Map));
   }
 
   Future<Map<String, dynamic>> updateReorderLevel({
@@ -55,7 +85,8 @@ class BranchStockApiService {
     String? statusFilter,
   }) async {
     final q = <String, dynamic>{};
-    if (branchId != null && branchId.isNotEmpty) q['branch_id'] = branchId;
+    final effBid = _cleanBranchParam(branchId);
+    if (effBid != null) q['branch_id'] = effBid;
     if (direction != null && direction.isNotEmpty && direction != 'ALL') {
       q['direction'] = direction;
     }
@@ -93,7 +124,8 @@ class BranchStockApiService {
     String? statusFilter,
   }) async {
     final q = <String, dynamic>{};
-    if (branchId != null && branchId.isNotEmpty) q['branch_id'] = branchId;
+    final effBid = _cleanBranchParam(branchId);
+    if (effBid != null) q['branch_id'] = effBid;
     if (statusFilter != null && statusFilter.isNotEmpty && statusFilter != 'ALL') {
       q['status'] = statusFilter;
     }
@@ -120,7 +152,8 @@ class BranchStockApiService {
     String? statusFilter,
   }) async {
     final q = <String, dynamic>{};
-    if (branchId != null && branchId.isNotEmpty) q['branch_id'] = branchId;
+    final effBid = _cleanBranchParam(branchId);
+    if (effBid != null) q['branch_id'] = effBid;
     if (statusFilter != null && statusFilter.isNotEmpty && statusFilter != 'ALL') {
       q['status'] = statusFilter;
     }
@@ -147,10 +180,11 @@ class BranchStockApiService {
     required int year,
     required int month,
   }) async {
+    final effBid = _cleanBranchParam(branchId);
     final res = await _client.get(
       '/api/v1/bm/stock/monthly-report',
       queryParameters: {
-        if (branchId != null && branchId.isNotEmpty) 'branch_id': branchId,
+        if (effBid != null) 'branch_id': effBid,
         'year': year,
         'month': month,
       },
@@ -183,7 +217,8 @@ class BranchStockApiService {
     String? search,
   }) async {
     final q = <String, dynamic>{'limit': 150, 'offset': 0};
-    if (branchId != null && branchId.isNotEmpty) q['branch_id'] = branchId;
+    final effBid = _cleanBranchParam(branchId);
+    if (effBid != null) q['branch_id'] = effBid;
     if (movementType != null && movementType.isNotEmpty && movementType != 'ALL') {
       q['movement_type'] = movementType;
     }
@@ -212,7 +247,8 @@ class BranchStockApiService {
       'dataset': dataset,
       'format': format,
     };
-    if (branchId != null && branchId.isNotEmpty) q['branch_id'] = branchId;
+    final effBid = _cleanBranchParam(branchId);
+    if (effBid != null) q['branch_id'] = effBid;
     if (year != null) q['year'] = year;
     if (month != null) q['month'] = month;
     if (category != null && category.isNotEmpty && category != 'ALL') {

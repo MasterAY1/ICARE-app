@@ -41,8 +41,7 @@ class _SystemControlScreenState extends ConsumerState<SystemControlScreen> {
 
   static const _baseTabs = <({String label, IconData icon})>[
     (label: 'Products & Rates', icon: Icons.percent_outlined),
-    (label: 'Procurement', icon: Icons.storefront_outlined),
-    (label: 'Inventory', icon: Icons.inventory_2_outlined),
+    (label: 'Asset Governance', icon: Icons.storefront_outlined),
     (label: 'Groups', icon: Icons.groups_outlined),
     (label: 'Members', icon: Icons.person_search_outlined),
     (label: 'Branches & System', icon: Icons.tune_outlined),
@@ -328,10 +327,9 @@ class _SystemControlScreenState extends ConsumerState<SystemControlScreen> {
           switch (safeActiveTab) {
             0 => ScProductsTab(isSuperAdmin: isSuperAdmin, onFlash: _showFlash),
             1 => ScProcurementTab(canWrite: isSuperAdmin, branches: branches, onFlash: _showFlash),
-            2 => ScInventoryTab(canWrite: isSuperAdmin, branches: branches, onFlash: _showFlash),
-            3 => ScGroupsTab(isSuperAdmin: isSuperAdmin, branches: branches, officers: officers, onFlash: _showFlash),
-            4 => ScMembersTab(isSuperAdmin: isSuperAdmin, branches: branches, officers: officers, statuses: statuses, onFlash: _showFlash),
-            5 => ScBranchesSystemTab(
+            2 => ScGroupsTab(isSuperAdmin: isSuperAdmin, branches: branches, officers: officers, onFlash: _showFlash),
+            3 => ScMembersTab(isSuperAdmin: isSuperAdmin, branches: branches, officers: officers, statuses: statuses, onFlash: _showFlash),
+            4 => ScBranchesSystemTab(
                 isSuperAdmin: isSuperAdmin,
                 officers: officers,
                 inspectableTables: inspectableTables,
@@ -344,8 +342,8 @@ class _SystemControlScreenState extends ConsumerState<SystemControlScreen> {
                     : null,
                 onFlash: _showFlash,
               ),
-            6 => ScApprovalsReversalsTab(isSuperAdmin: isSuperAdmin, branches: branches, onFlash: _showFlash),
-            7 => ScLoansSchedulesTab(isSuperAdmin: isSuperAdmin, branches: branches, officers: officers, onFlash: _showFlash),
+            5 => ScApprovalsReversalsTab(isSuperAdmin: isSuperAdmin, branches: branches, onFlash: _showFlash),
+            6 => ScLoansSchedulesTab(isSuperAdmin: isSuperAdmin, branches: branches, officers: officers, onFlash: _showFlash),
             _ => ScMaintenanceTab(
                 branches: branches,
                 inspectableTables: inspectableTables,

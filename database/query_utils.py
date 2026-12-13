@@ -21,11 +21,21 @@ def fetch_all_paginated(query_builder: Any, step: int = 1000, max_retries: int =
         return []
 
     # Unit-test MagicMock / NonCallableMock compatibility:
-    # Mocks typically configure `.execute().data` rather than `.range().execute().data`.
+    # Mocks typically configure either `.execute().data` or `.range().execute().data`.
     if type(query_builder).__module__.startswith("unittest.mock") or not hasattr(query_builder, "range"):
         res = query_builder.execute()
         data = getattr(res, "data", None)
-        return data if isinstance(data, list) else []
+        if isinstance(data, list):
+            return data
+        if hasattr(query_builder, "range"):
+            try:
+                r_res = query_builder.range(0, step - 1).execute()
+                r_data = getattr(r_res, "data", None)
+                if isinstance(r_data, list):
+                    return r_data
+            except Exception:
+                pass
+        return []
 
     all_data: List[dict] = []
     page = 0

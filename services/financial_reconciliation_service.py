@@ -114,14 +114,10 @@ class FinancialReconciliationService:
         except Exception:
             pass
 
-        # 3. CO Cashbooks Net Flow (CO officers only)
+        # 3. CO Cashbooks Net Flow (CO officers only — resolved via user_roles -> roles)
         co_cashbooks_total = 0.0
         try:
-            res_u = uow.client.table("app_users").select("id, role, username").eq("branch_id", branch_id).execute()
-            co_ids = {
-                str(u["id"]) for u in (res_u.data or [])
-                if MasterCashbookProjectionBuilder._is_credit_officer_user(u)
-            }
+            co_ids = set(MasterCashbookProjectionBuilder._resolve_branch_co_ids(uow, branch_id))
             res_co = uow.client.table("co_cashbooks").select("officer_id, opening_balance, total_inflows, total_outflows") \
                 .eq("branch_id", branch_id).eq("date", p_date_str).execute()
             for c in (res_co.data or []):
@@ -210,8 +206,11 @@ class FinancialReconciliationService:
         except Exception:
             dashboard_total = 0.0
 
-        # 6. Reports Total (Independent reporting engine transaction & journal aggregation on date - NET Account 1000)
+        # 6. Reports Total (Independent GL Account 1000 verification + Bank 1050 & Multi-Account GL Trial Balance)
         reports_total = 0.0
+        bank_ledger_total = 0.0
+        gl_total_debits = 0.0
+        gl_total_credits = 0.0
         try:
             res_ft = uow.client.table("financial_transactions") \
                 .select("transaction_id, reference, financial_ledger_entries(account_code, side, amount)") \
@@ -221,16 +220,29 @@ class FinancialReconciliationService:
             rep_sum = 0.0
             for tx in (res_ft.data or []):
                 for leg in (tx.get("financial_ledger_entries") or []):
-                    if str(leg.get("account_code") or "") == "1000":
-                        amt_l = float(leg.get("amount") or 0.0)
-                        s_l = str(leg.get("side") or "Debit").strip().lower()
+                    acct = str(leg.get("account_code") or "")
+                    amt_l = float(leg.get("amount") or 0.0)
+                    s_l = str(leg.get("side") or "Debit").strip().lower()
+                    if s_l == "debit":
+                        gl_total_debits += amt_l
+                    else:
+                        gl_total_credits += amt_l
+                    if acct == "1000":
                         rep_sum += amt_l if s_l == "debit" else -amt_l
+                    elif acct == "1050":
+                        bank_ledger_total += amt_l if s_l == "debit" else -amt_l
             reports_total = round(rep_sum, 2)
+            bank_ledger_total = round(bank_ledger_total, 2)
+            gl_total_debits = round(gl_total_debits, 2)
+            gl_total_credits = round(gl_total_credits, 2)
         except Exception:
             reports_total = 0.0
 
+        gl_balanced = abs(gl_total_debits - gl_total_credits) < 0.01
+
         # Compare values (tolerance of ₦0.01 for floating-point rounding)
         is_balanced = (
+            gl_balanced and
             abs(ledger_total - audit_views_total) < 0.01 and
             abs(audit_views_total - co_cashbooks_total) < 0.01 and
             abs(co_cashbooks_total - master_cashbook_total) < 0.01 and
@@ -240,6 +252,14 @@ class FinancialReconciliationService:
 
         variances = []
         if not is_balanced:
+            if not gl_balanced:
+                variances.append({
+                    "source": "General Ledger Double-Entry Check",
+                    "expected": gl_total_debits,
+                    "actual": gl_total_credits,
+                    "variance": round(abs(gl_total_debits - gl_total_credits), 2),
+                    "cause": "Unbalanced double-entry journal lines across Chart of Accounts"
+                })
             if abs(ledger_total - audit_views_total) >= 0.01:
                 variances.append({
                     "source": "Ledger vs Audit Views",
@@ -293,6 +313,10 @@ class FinancialReconciliationService:
             "master_cashbook_total": master_cashbook_total,
             "dashboard_total": dashboard_total,
             "reports_total": reports_total,
+            "bank_ledger_total": bank_ledger_total,
+            "gl_total_debits": gl_total_debits,
+            "gl_total_credits": gl_total_credits,
+            "gl_balanced": gl_balanced,
             "variances": variances
         }
 

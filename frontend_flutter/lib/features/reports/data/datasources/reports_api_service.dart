@@ -516,6 +516,43 @@ class ReportsApiService {
     return response.data as Map<String, dynamic>;
   }
 
+  /// 14b. Save Commercial Bank Statement Only (BM Decision 1A)
+  Future<Map<String, dynamic>> saveMonthlyBankStatement({
+    String? branchName,
+    String? branchId,
+    int? year,
+    int? month,
+    required List<BankStatementItem> banks,
+    String? statementReference,
+    String? reconciliationNotes,
+  }) async {
+    final payload = <String, dynamic>{
+      if (year != null) 'year': year,
+      if (month != null) 'month': month,
+      'data': {
+        'banks': banks.map((b) => b.toJson()).toList(),
+        if (statementReference != null)
+          'statement_reference': statementReference,
+        if (reconciliationNotes != null)
+          'reconciliation_notes': reconciliationNotes,
+      },
+    };
+    if (branchId != null && branchId.isNotEmpty) {
+      payload['branch_id'] = branchId;
+    }
+    if (branchName != null &&
+        branchName.isNotEmpty &&
+        !branchName.startsWith('All')) {
+      payload['branch_name'] = branchName;
+    }
+
+    final response = await _apiClient.post(
+      '/api/v1/reports/monthly-reconciliation',
+      data: payload,
+    );
+    return response.data as Map<String, dynamic>;
+  }
+
   /// 15. Retrieve Annex-1 Sundry Accounts & OpEx Analysis
   Future<Annex1ReportData> getAnnex1Report({
     String? branchName,

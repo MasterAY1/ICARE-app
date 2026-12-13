@@ -635,9 +635,9 @@ class MonthlyReportWorkflowService:
         only_am_signed: bool = False,
     ) -> List[Dict[str, Any]]:
         """
-        Fetches supervised branches and their monthly report submission status.
-        When `only_am_signed=True` (enforced for Admin), returns exclusively reports
-        that were submitted by BM and signed/reviewed by the Area Manager.
+        Fetches supervised/operational branches and their monthly report submission status.
+        For unsubmitted DRAFT branches, enriches live financial preview figures so HO/AM
+        views always show current operational numbers across all branches.
         """
         assigned = MonthlyReportWorkflowService._get_supervised_branches_for_user(uow, am_user_id)
         assigned_map = {b["branch_id"]: b["name"] for b in assigned if b.get("branch_id")}
@@ -654,6 +654,20 @@ class MonthlyReportWorkflowService:
             .execute()
 
         sub_map = {r["branch_id"]: r for r in (q.data or [])}
+
+        # Batch live branch metrics via InstitutionPerformanceService so DRAFT branches reflect live totals without N+1 latency
+        live_by_branch: Dict[str, Dict[str, Any]] = {}
+        try:
+            from services.institution_performance_service import InstitutionPerformanceService
+            b_perf = InstitutionPerformanceService.get_branch_performance_rankings(
+                uow, year=year, month=month, period="month"
+            )
+            for row in (b_perf.get("rankings") or []):
+                rbid = str(row.get("branch_id") or "")
+                if rbid:
+                    live_by_branch[rbid] = row
+        except Exception:
+            live_by_branch = {}
 
         ov_by_branch: Dict[str, Dict[str, Any]] = {}
         try:
@@ -677,6 +691,20 @@ class MonthlyReportWorkflowService:
                 if not sub or sub.get("status") not in MonthlyReportWorkflowService.ADMIN_SIGNED_STATUSES:
                     continue
             item = MonthlyReportWorkflowService._build_submission_item(bid, bname, year, month, sub)
+            if not sub:
+                b_live = live_by_branch.get(bid, {})
+                if b_live:
+                    item["area_name"] = b_live.get("area_name")
+                    item["bm_name"] = b_live.get("bm_name") or "Branch Manager"
+                    item["disbursed_principal"] = float(b_live.get("disb_principal") or 0.0)
+                    item["net_active_credit"] = float(b_live.get("active_credit_book") or 0.0)
+                    item["collections"] = float(b_live.get("collected_amount") or 0.0)
+                    item["closing_credit"] = float(b_live.get("open_remaining_balance") or 0.0)
+                    item["closing_savings"] = float(b_live.get("net_savings_balance") or 0.0)
+                    item["vault_cash"] = float(b_live.get("vault_cash") or 0.0)
+                    item["bank_deposits"] = float(b_live.get("bank_cash") or 0.0)
+                    item["gl_variance"] = float(b_live.get("cash_variance") or 0.0)
+                    item["is_gl_balanced"] = abs(item["gl_variance"]) < 0.01
             b_ov = ov_by_branch.get(bid, {})
             item["overdue_amount"] = float(b_ov.get("overdue_amount") or 0.0)
             item["par_pct"] = float(b_ov.get("par_pct") or 0.0)
@@ -686,10 +714,8 @@ class MonthlyReportWorkflowService:
             item["defaulters_count"] = int(b_ov.get("defaulters_count") or 0)
             results.append(item)
 
-        if only_am_signed:
-            priority = {"AM_VERIFIED": 0, "AREA_SEALED": 1, "ADMIN_LOCKED": 2}
-            results.sort(key=lambda r: (priority.get(r["status"], 9), r["branch_name"].lower()))
-
+        priority = {"ADMIN_LOCKED": 0, "AREA_SEALED": 1, "AM_VERIFIED": 2, "BM_SUBMITTED": 3, "RETURNED_FOR_CORRECTION": 4, "DRAFT": 5}
+        results.sort(key=lambda r: (priority.get(r["status"], 9), r["branch_name"].lower()))
         return results
 
     @staticmethod
@@ -700,15 +726,15 @@ class MonthlyReportWorkflowService:
         month: int,
     ) -> List[Dict[str, Any]]:
         """
-        Returns exclusively branch monthly reports formally reviewed and signed by an AM
-        (AM_VERIFIED, AREA_SEALED, or ADMIN_LOCKED) for Executive Admin oversight & export.
+        Head Office control view: returns ALL operational branch monthly reports (signed & live DRAFT)
+        so Head Office has full visibility and reporting authority across every branch.
         """
         return MonthlyReportWorkflowService.get_pending_am_submissions(
             uow=uow,
             am_user_id=admin_user_id,
             year=year,
             month=month,
-            only_am_signed=True,
+            only_am_signed=False,
         )
 
     @staticmethod

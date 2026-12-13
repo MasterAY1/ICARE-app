@@ -462,11 +462,13 @@ class _AdminWeeklyCashFlowChartState
 class AdminBranchLiquidityChart extends StatelessWidget {
   final List<BranchPerformanceRowModel> branches;
   final AdminSize size;
+  final String periodLabel;
 
   const AdminBranchLiquidityChart({
     super.key,
     required this.branches,
     required this.size,
+    this.periodLabel = 'Period',
   });
 
   @override
@@ -536,7 +538,7 @@ class AdminBranchLiquidityChart extends StatelessWidget {
                 children: [
                   _ChartLegendDot(
                     color: tokens.successDot,
-                    label: 'Today Collected',
+                    label: '$periodLabel Collected',
                     tokens: tokens,
                   ),
                   _ChartLegendDot(

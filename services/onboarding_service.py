@@ -49,13 +49,39 @@ class OnboardingService:
         return f"onb_{clean_code}_{random_suffix}"
 
     @staticmethod
+    def _normalize_am_locked_bf(
+        raw_bf: Optional[Dict[str, Any]],
+        actor_name: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        src = raw_bf if isinstance(raw_bf, dict) else {}
+        vault_bf = round(float(src.get("vault_cash_bf") or 0.0), 2)
+        bank_bf = round(float(src.get("bank_cash_bf") or 0.0), 2)
+        laps_bf = max(0.0, round(float(src.get("laps_savings_bf") or 0.0), 2))
+        misc_bf = max(0.0, round(float(src.get("misc_savings_bf") or 0.0), 2))
+        overdue_bf = max(0.0, round(float(src.get("overdue_bf") or 0.0), 2))
+        cutover_dt = str(src.get("cutover_date") or "").strip() or None
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        return {
+            "vault_cash_bf": vault_bf,
+            "bank_cash_bf": bank_bf,
+            "laps_savings_bf": laps_bf,
+            "misc_savings_bf": misc_bf,
+            "overdue_bf": overdue_bf,
+            "cutover_date": cutover_dt,
+            "locked_by": actor_name or src.get("locked_by") or "Area Manager / Admin",
+            "locked_at": src.get("locked_at") or now_iso,
+        }
+
+    @staticmethod
     def create_session(
         uow: SupabaseUnitOfWork,
         branch_name: str,
         branch_code: str,
         contact_person: Optional[str] = None,
         contact_phone: Optional[str] = None,
-        created_by_id: Optional[str] = None
+        created_by_id: Optional[str] = None,
+        am_locked_bf: Optional[Dict[str, Any]] = None,
+        created_by_name: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Creates a new branch onboarding session with 14-day token expiration."""
         branch_name = branch_name.strip()
@@ -68,6 +94,7 @@ class OnboardingService:
         token = OnboardingService.generate_token(branch_code)
         now = datetime.datetime.now(datetime.timezone.utc)
         expires_at = now + datetime.timedelta(days=14)
+        locked_bf = OnboardingService._normalize_am_locked_bf(am_locked_bf, actor_name=created_by_name)
 
         session_data = {
             "id": str(uuid.uuid4()),
@@ -84,7 +111,14 @@ class OnboardingService:
             "total_savings": 0.0,
             "total_active_credit": 0.0,
             "total_current_balance": 0.0,
-            "payload": {"officers": [], "groups": [], "members": [], "misc_savings": 0.0, "laps_savings": 0.0},
+            "payload": {
+                "officers": [],
+                "groups": [],
+                "members": [],
+                "misc_savings": locked_bf["misc_savings_bf"],
+                "laps_savings": locked_bf["laps_savings_bf"],
+                "am_locked_bf": locked_bf,
+            },
             "validation_summary": {"is_valid": True, "errors": [], "warnings": []},
             "expires_at": expires_at.isoformat(),
             "created_at": now.isoformat(),
@@ -93,6 +127,44 @@ class OnboardingService:
 
         uow.client.table("branch_onboarding_sessions").insert(session_data).execute()
         return session_data
+
+    @staticmethod
+    def update_am_locked_bf(
+        uow: SupabaseUnitOfWork,
+        token: str,
+        bf_data: Dict[str, Any],
+        actor_name: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Allows Area Manager / Admin to lock or revise authoritative Branch B/F figures."""
+        s_res = uow.client.table("branch_onboarding_sessions").select("*").eq("token", token).execute()
+        if not s_res.data:
+            raise ValueError("Onboarding session not found.")
+        session = s_res.data[0]
+        if session.get("status") == "approved":
+            raise ValueError("Cannot update B/F figures on an already approved session.")
+
+        payload = dict(session.get("payload") or {})
+        locked_bf = OnboardingService._normalize_am_locked_bf(bf_data, actor_name=actor_name)
+        payload["am_locked_bf"] = locked_bf
+        payload["misc_savings"] = locked_bf["misc_savings_bf"]
+        payload["laps_savings"] = locked_bf["laps_savings_bf"]
+
+        products_map = get_cached_loan_products_map(uow)
+        validation_summary, aggregates = OnboardingService.validate_payload(payload, products_map)
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        uow.client.table("branch_onboarding_sessions").update({
+            "payload": payload,
+            "total_savings": aggregates["total_savings"],
+            "validation_summary": validation_summary,
+            "updated_at": now,
+        }).eq("id", session["id"]).execute()
+
+        return {
+            "status": "success",
+            "message": "Locked Branch Opening Balances (B/F) updated successfully.",
+            "am_locked_bf": locked_bf,
+            "aggregates": aggregates,
+        }
 
     @staticmethod
     def get_session_by_token(uow: SupabaseUnitOfWork, token: str, officer: Optional[str] = None) -> Dict[str, Any]:
@@ -294,6 +366,8 @@ class OnboardingService:
 
         final_payload = dict(payload or {})
         existing_payload = session.get("payload") or {}
+        if isinstance(existing_payload.get("am_locked_bf"), dict):
+            final_payload["am_locked_bf"] = existing_payload["am_locked_bf"]
         if is_scoped:
             target_officer = str(scoped_officer).strip()
             target_low = target_officer.lower()
@@ -354,6 +428,8 @@ class OnboardingService:
                 "misc_savings": float(misc_s or 0.0),
                 "laps_savings": float(laps_s or 0.0),
             }
+            if isinstance(existing_payload.get("am_locked_bf"), dict):
+                final_payload["am_locked_bf"] = existing_payload["am_locked_bf"]
             if existing_payload.get("branch_manager"):
                 final_payload["branch_manager"] = existing_payload["branch_manager"]
 
@@ -604,6 +680,25 @@ class OnboardingService:
         Guarantees other officers' data remains completely untouched.
         Optimized to compute aggregates and return workspace in-memory without duplicate DB round-trips.
         """
+        forbidden_keys = {
+            "am_locked_bf",
+            "vault_cash_bf",
+            "bank_cash_bf",
+            "overdue_bf",
+            "misc_savings",
+            "misc_savings_bf",
+            "laps_savings",
+            "laps_savings_bf",
+            "co_opening_balances",
+            "opening_balance",
+        }
+        if isinstance(officer_payload, dict):
+            bad = sorted(k for k in forbidden_keys if k in officer_payload and officer_payload[k] is not None)
+            if bad:
+                raise PermissionError(
+                    f"Credit Officers are restricted from setting Branch or CO Opening B/F fields ({', '.join(bad)})."
+                )
+
         session, target_officer = OnboardingService.find_session_by_co_token(uow, co_token)
 
         if target_officer.get("status") == "submitted":
@@ -648,8 +743,12 @@ class OnboardingService:
             "members": other_members + incoming_members,
             "officers": payload.get("officers", []),
             "misc_savings": float(payload.get("misc_savings") or 0.0),
-            "laps_savings": float(payload.get("laps_savings") or 0.0)
+            "laps_savings": float(payload.get("laps_savings") or 0.0),
         }
+        if isinstance(payload.get("am_locked_bf"), dict):
+            final_payload["am_locked_bf"] = payload["am_locked_bf"]
+        if payload.get("branch_manager"):
+            final_payload["branch_manager"] = payload["branch_manager"]
 
         # Fast in-memory validation using cached loan products
         products_map = get_cached_loan_products_map(uow)
@@ -829,6 +928,11 @@ class OnboardingService:
         if resolved_bm_name or resolved_bm_phone:
             payload["branch_manager"] = {"name": resolved_bm_name, "phone": resolved_bm_phone}
 
+        if isinstance(payload.get("am_locked_bf"), dict):
+            locked_bf = payload["am_locked_bf"]
+            payload["misc_savings"] = float(locked_bf.get("misc_savings_bf") or 0.0)
+            payload["laps_savings"] = float(locked_bf.get("laps_savings_bf") or 0.0)
+
         p_res = uow.client.table("loan_products").select("name").execute()
         products_map = {p["name"].strip().lower(): True for p in (p_res.data or [])}
 
@@ -865,6 +969,9 @@ class OnboardingService:
         approval_notes: Optional[str] = None,
         contact_person: Optional[str] = None,
         contact_phone: Optional[str] = None,
+        co_opening_balances: Optional[List[Dict[str, Any]]] = None,
+        cutover_date: Optional[str] = None,
+        approved_by_name: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Area Manager reviews the BM-confirmed branch package and commits it to the live core banking database.
@@ -881,6 +988,9 @@ class OnboardingService:
             approval_notes=approval_notes or "Approved and committed by Area Manager.",
             contact_person=contact_person,
             contact_phone=contact_phone,
+            co_opening_balances=co_opening_balances,
+            cutover_date=cutover_date,
+            approved_by_name=approved_by_name,
         )
 
     @staticmethod
@@ -1105,6 +1215,11 @@ class OnboardingService:
             raise ValueError("This onboarding session has already been approved.")
 
         payload = session.get("payload") or {}
+        if isinstance(payload.get("am_locked_bf"), dict):
+            locked_bf = payload["am_locked_bf"]
+            payload["misc_savings"] = float(locked_bf.get("misc_savings_bf") or 0.0)
+            payload["laps_savings"] = float(locked_bf.get("laps_savings_bf") or 0.0)
+
         p_res = uow.client.table("loan_products").select("name").execute()
         products_map = {p["name"].strip().lower(): True for p in (p_res.data or [])}
 
@@ -1135,6 +1250,9 @@ class OnboardingService:
         approval_notes: Optional[str] = None,
         contact_person: Optional[str] = None,
         contact_phone: Optional[str] = None,
+        co_opening_balances: Optional[List[Dict[str, Any]]] = None,
+        cutover_date: Optional[str] = None,
+        approved_by_name: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Executes atomic migration of approved onboarding session into live core banking tables:
@@ -1152,12 +1270,42 @@ class OnboardingService:
         if session["status"] == "approved":
             raise ValueError("This onboarding session has already been approved and activated.")
 
-        payload = session.get("payload") or {}
+        payload = dict(session.get("payload") or {})
         groups = payload.get("groups", [])
         members = payload.get("members", [])
         branch_name = session["branch_name"]
         branch_code = session["branch_code"]
         branch_id = session.get("branch_id")
+
+        am_locked_bf = payload.get("am_locked_bf") if isinstance(payload.get("am_locked_bf"), dict) else {}
+        has_locked_bf = len(am_locked_bf) > 0
+        vault_bf = round(float(am_locked_bf.get("vault_cash_bf") or 0.0), 2)
+        bank_bf = round(float(am_locked_bf.get("bank_cash_bf") or 0.0), 2)
+        overdue_bf = max(0.0, round(float(am_locked_bf.get("overdue_bf") or 0.0), 2))
+
+        preview_officers: List[str] = []
+        seen_prev: set = set()
+        for off in (payload.get("officers") or []):
+            o_n = str(off.get("name") or off.get("officer_name") or "").strip()
+            if o_n and o_n.lower() not in seen_prev:
+                seen_prev.add(o_n.lower())
+                preview_officers.append(o_n)
+        for g in groups:
+            g_n = str(g.get("officer_name") or "").strip()
+            if g_n and g_n.lower() not in seen_prev:
+                seen_prev.add(g_n.lower())
+                preview_officers.append(g_n)
+
+        if co_opening_balances is not None and len(co_opening_balances) > 0:
+            co_sum = round(sum(float(item.get("opening_balance") or 0.0) for item in co_opening_balances), 2)
+            if abs(co_sum - vault_bf) >= 0.01:
+                raise ValueError(
+                    f"Allocated Credit Officer Opening Cash B/F total (₦{co_sum:,.2f}) must equal Branch Vault Cash B/F (₦{vault_bf:,.2f})."
+                )
+        elif abs(vault_bf) >= 0.01 and len(preview_officers) > 0:
+            raise ValueError(
+                f"Branch Vault Cash B/F (₦{vault_bf:,.2f}) is non-zero; please allocate Opening Cash B/F across all {len(preview_officers)} Credit Officer(s)."
+            )
 
         # Determine initial operational business date & schedule calendar in Nigeria WAT (FP-008)
         base_eval_date = BusinessDateService.get_nigeria_today()
@@ -1745,7 +1893,11 @@ class OnboardingService:
             uow.client.table("groups").update({"current_member_sequence": max_seq}).eq("group_id", g_id).execute()
 
         # 6.5. Process Branch Pooled Savings (LAPS & Misc Savings)
-        misc_sav_val = float(payload.get("misc_savings") or 0.0)
+        misc_sav_val = (
+            round(float(am_locked_bf.get("misc_savings_bf") or 0.0), 2)
+            if has_locked_bf and "misc_savings_bf" in am_locked_bf
+            else float(payload.get("misc_savings") or 0.0)
+        )
         if misc_sav_val > 0:
             ex_misc = uow.client.table("internal_savings").select("id").eq("branch_id", branch_id).eq("reference", "ONBOARDING-MISC-OPENING").execute()
             if not ex_misc.data:
@@ -1760,7 +1912,11 @@ class OnboardingService:
                     "remarks": f"Initial Onboarding Misc Savings (Managed by {designated_misc_officer_name})"
                 }).execute()
 
-        laps_sav_val = float(payload.get("laps_savings") or 0.0)
+        laps_sav_val = (
+            round(float(am_locked_bf.get("laps_savings_bf") or 0.0), 2)
+            if has_locked_bf and "laps_savings_bf" in am_locked_bf
+            else float(payload.get("laps_savings") or 0.0)
+        )
         if laps_sav_val > 0:
             ex_laps = uow.client.table("laps_savings").select("id").eq("branch_id", branch_id).eq("reference", "ONBOARDING-LAPS-OPENING").execute()
             if not ex_laps.data:
@@ -1775,11 +1931,192 @@ class OnboardingService:
                     "remarks": "Initial Onboarding Branch LAPS Savings Reserve"
                 }).execute()
 
+        # 6.6. Stage 5 Atomic Double-Entry Opening Vault/Bank B/F Cutover & Per-CO Opening Allocation
+        cutover_d = operational_start_date
+        raw_cut_str = str(cutover_date or am_locked_bf.get("cutover_date") or "").strip()
+        if raw_cut_str:
+            try:
+                cutover_d = datetime.date.fromisoformat(raw_cut_str[:10])
+            except ValueError:
+                cutover_d = operational_start_date
+        cutover_iso = cutover_d.isoformat()
+
+        onb_id_to_name: Dict[str, str] = {}
+        for off in officers_data:
+            o_n = str(off.get("name") or off.get("officer_name") or "").strip()
+            for id_k in (off.get("id"), off.get("officer_id"), off.get("token"), off.get("co_token")):
+                if id_k and o_n:
+                    onb_id_to_name[str(id_k).strip()] = o_n
+
+        resolved_co_rows: List[Dict[str, Any]] = []
+        if co_opening_balances is not None and len(co_opening_balances) > 0:
+            for item in co_opening_balances:
+                if not isinstance(item, dict):
+                    continue
+                raw_id = str(item.get("officer_id") or "").strip()
+                raw_name = str(item.get("officer_name") or onb_id_to_name.get(raw_id) or "").strip()
+                real_oid = officer_map.get(raw_name.lower()) if raw_name else None
+                if not real_oid and raw_id and raw_id in officer_map.values():
+                    real_oid = raw_id
+                if not real_oid:
+                    continue
+                op_val = round(float(item.get("opening_balance") or 0.0), 2)
+                resolved_co_rows.append({
+                    "officer_id": real_oid,
+                    "officer_name": raw_name or "Credit Officer",
+                    "opening_balance": op_val,
+                })
+        else:
+            for off_key, off_info in all_officer_names.items():
+                real_oid = officer_map.get(off_key)
+                if real_oid:
+                    resolved_co_rows.append({
+                        "officer_id": real_oid,
+                        "officer_name": off_info["name"],
+                        "opening_balance": 0.0,
+                    })
+
+        should_post_bf = (
+            abs(vault_bf) >= 0.01
+            or abs(bank_bf) >= 0.01
+            or abs(overdue_bf) >= 0.01
+            or (co_opening_balances is not None and len(co_opening_balances) > 0)
+        )
+        vault_tx_id: Optional[str] = None
+        bank_tx_id: Optional[str] = None
+        cutover_id: Optional[str] = None
+        if should_post_bf:
+            from domain.entities.event_store import DomainEvent
+            from services.posting_engine import FinancialPostingEngine
+            from services.co_cashbook_projection_builder import CoCashbookProjectionBuilder
+            from services.master_cashbook_projection_builder import MasterCashbookProjectionBuilder
+            from services.report_service import ReportService
+
+            cutover_id = str(uuid.uuid4())
+            actor_label = approved_by_name or "Area Manager / Admin"
+            FinancialPostingEngine.defer_projections = True
+            try:
+                if resolved_co_rows:
+                    for idx, co_row in enumerate(resolved_co_rows, start=1):
+                        op_val = round(float(co_row["opening_balance"]), 2)
+                        oid = co_row["officer_id"]
+                        o_name = co_row["officer_name"]
+                        if abs(op_val) >= 0.01:
+                            ev_type_v = "OpeningVaultCashBF" if op_val > 0 else "OpeningVaultCashBF_Reversed"
+                            ev_v = DomainEvent(
+                                event_id=str(uuid.uuid4()),
+                                aggregate_id=cutover_id,
+                                aggregate_type="BranchCutover",
+                                event_type=ev_type_v,
+                                payload={
+                                    "amount": abs(op_val),
+                                    "branch": branch_id,
+                                    "officer": oid,
+                                    "date": cutover_iso,
+                                    "reference": f"ONB-VAULT-{branch_code}-{idx}-{cutover_iso}",
+                                    "narration": f"Onboarding Opening Vault Cash B/F for {o_name} ({branch_name})",
+                                },
+                            )
+                            uow.event_store.append(ev_v)
+                            vault_tx_id = FinancialPostingEngine.post_event(uow, ev_v)
+
+                        uow.client.table("co_cashbooks").upsert({
+                            "date": cutover_iso,
+                            "branch_id": branch_id,
+                            "officer_id": oid,
+                            "opening_balance": op_val,
+                            "status": "Verified",
+                        }, on_conflict="date,branch_id,officer_id").execute()
+                        CoCashbookProjectionBuilder.rebuild_co_projection(
+                            uow, branch_id, oid, cutover_d, manual_opening_balance=op_val
+                        )
+                elif abs(vault_bf) >= 0.01:
+                    ev_type_v = "OpeningVaultCashBF" if vault_bf > 0 else "OpeningVaultCashBF_Reversed"
+                    ev_v = DomainEvent(
+                        event_id=str(uuid.uuid4()),
+                        aggregate_id=cutover_id,
+                        aggregate_type="BranchCutover",
+                        event_type=ev_type_v,
+                        payload={
+                            "amount": abs(vault_bf),
+                            "branch": branch_id,
+                            "officer": "",
+                            "date": cutover_iso,
+                            "reference": f"ONB-VAULT-{branch_code}-{cutover_iso}",
+                            "narration": f"Onboarding Opening Vault Cash B/F for {branch_name}",
+                        },
+                    )
+                    uow.event_store.append(ev_v)
+                    vault_tx_id = FinancialPostingEngine.post_event(uow, ev_v)
+
+                if abs(bank_bf) >= 0.01:
+                    ev_type_b = "OpeningBankCashBF" if bank_bf > 0 else "OpeningBankCashBF_Reversed"
+                    ev_b = DomainEvent(
+                        event_id=str(uuid.uuid4()),
+                        aggregate_id=cutover_id,
+                        aggregate_type="BranchCutover",
+                        event_type=ev_type_b,
+                        payload={
+                            "amount": abs(bank_bf),
+                            "branch": branch_id,
+                            "officer": "",
+                            "date": cutover_iso,
+                            "reference": f"ONB-BANK-{branch_code}-{cutover_iso}",
+                            "narration": f"Onboarding Opening Bank Cash B/F for {branch_name}",
+                        },
+                    )
+                    uow.event_store.append(ev_b)
+                    bank_tx_id = FinancialPostingEngine.post_event(uow, ev_b)
+
+                MasterCashbookProjectionBuilder.rebuild_master_projection(uow, branch_id, cutover_d)
+            finally:
+                FinancialPostingEngine.defer_projections = False
+
+            ReportService.save_monthly_statement_reconciliation(
+                uow,
+                branch_id=branch_id,
+                year=cutover_d.year,
+                month=cutover_d.month,
+                data={"cash_in_hand_bf": vault_bf, "overdue_bf": overdue_bf},
+            )
+
+            now_iso_bf = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            def _valid_uid(val: Any) -> Optional[str]:
+                try:
+                    uuid.UUID(str(val or ""))
+                    return str(val)
+                except Exception:
+                    return None
+
+            uow.client.table("branch_bf_cutovers").insert({
+                "cutover_id": cutover_id,
+                "branch_id": branch_id,
+                "cutover_date": cutover_iso,
+                "vault_cash_bf": vault_bf,
+                "bank_cash_bf": bank_bf,
+                "overdue_bf": overdue_bf,
+                "co_opening_balances": resolved_co_rows,
+                "reconciliation_snapshot": {"cash_in_hand_bf": vault_bf, "overdue_bf": overdue_bf},
+                "vault_transaction_id": _valid_uid(vault_tx_id),
+                "bank_transaction_id": _valid_uid(bank_tx_id),
+                "status": "AM_SEALED",
+                "notes": approval_notes or f"Sealed via branch onboarding activation by {actor_label}",
+                "sealed_by": _valid_uid(approved_by_id),
+                "sealed_by_name": actor_label,
+                "sealed_at": now_iso_bf,
+                "updated_at": now_iso_bf,
+            }).execute()
+
+        payload["misc_savings"] = misc_sav_val
+        payload["laps_savings"] = laps_sav_val
+        payload["co_opening_balances"] = resolved_co_rows
+
         # 7. Update Session Status to Approved
         now = datetime.datetime.now(datetime.timezone.utc)
         approve_update = {
             "status": "approved",
             "branch_id": branch_id,
+            "payload": payload,
             "approved_at": now.isoformat(),
             "approved_by": approved_by_id,
             "approval_notes": approval_notes or "Approved and committed to core banking ledger.",
@@ -1837,7 +2174,13 @@ class OnboardingService:
             "bm_username": bm_username_final,
             "bm_full_name": bm_contact_name,
             "misc_savings_posted": misc_sav_val,
-            "laps_savings_posted": laps_sav_val
+            "laps_savings_posted": laps_sav_val,
+            "vault_cash_bf_posted": vault_bf,
+            "bank_cash_bf_posted": bank_bf,
+            "overdue_bf_posted": overdue_bf,
+            "cutover_id": cutover_id,
+            "co_opening_balances": resolved_co_rows,
+            "co_opening_balances_count": len(resolved_co_rows),
         }
 
     @staticmethod

@@ -147,12 +147,15 @@ class ReportService:
         group_savings, and General Ledger liability accounts.
         Supports filtering by Branch (single/list), Officer, Product, and Date.
         """
-        # 1. Fetch Client mappings (UUID -> code, name, branch, officer, group)
-        res_c = uow.client.table("clients") \
-            .select("client_id, client_code, name, branch_id, officer_id, group_id, groups!clients_group_id_fkey(name), branches(name), app_users!clients_officer_id_fkey(full_name)") \
-            .execute()
+        # 1. Fetch Client mappings (UUID -> code, name, branch, officer, group) - paginated
+        c_rows = fetch_all_paginated(
+            uow.client.table("clients")
+            .select("client_id, client_code, name, branch_id, officer_id, group_id, is_deleted, groups!clients_group_id_fkey(name), branches(name), app_users!clients_officer_id_fkey(full_name)")
+        )
         clients_map = {}
-        for c in (res_c.data or []):
+        for c in c_rows:
+            if not isinstance(c, dict) or c.get("is_deleted"):
+                continue
             cid = c.get("client_id")
             if cid:
                 clients_map[cid] = {
@@ -169,9 +172,9 @@ class ReportService:
         product_client_ids = None
         if product_name and product_name not in ["All", "All Products"]:
             try:
-                res_pl = uow.client.table("loans").select("client_id, loan_products(name)").execute()
+                pl_rows = fetch_all_paginated(uow.client.table("loans").select("client_id, loan_products(name)"))
                 product_client_ids = set()
-                for l in (res_pl.data or []):
+                for l in pl_rows:
                     lp = l.get("loan_products") or {}
                     if lp.get("name") == product_name:
                         product_client_ids.add(l.get("client_id"))
@@ -292,7 +295,34 @@ class ReportService:
         total_grp_withdrawals = sum(float(g.get("withdrawal_amount") or 0.0) for g in grp_records)
         net_grp_savings = total_grp_deposits - total_grp_withdrawals
 
-        # 6. Query LAPS Reserve (Account 2030 or co_cashbooks laps_reserve)
+        # 5b. Include Internal / Misc Savings (BR-SAV-001: Individual + Group + Misc = Total Active Savings)
+        total_misc_deposits = 0.0
+        total_misc_withdrawals = 0.0
+        if not is_product_filtered:
+            try:
+                q_misc = uow.client.table("internal_savings").select(
+                    "id, posting_date, branch_id, officer_id, deposit_amount, withdrawal_amount"
+                )
+                if branch_id and branch_id != "ALL":
+                    if isinstance(branch_id, list):
+                        q_misc = q_misc.in_("branch_id", branch_id)
+                    else:
+                        q_misc = q_misc.eq("branch_id", branch_id)
+                if start_date and end_date:
+                    q_misc = q_misc.gte("posting_date", start_date.isoformat()).lte("posting_date", end_date.isoformat())
+                elif as_of_date:
+                    q_misc = q_misc.lte("posting_date", as_of_date.isoformat())
+                if officer_id and officer_id not in ["All", "All Officers"]:
+                    q_misc = q_misc.eq("officer_id", officer_id)
+                misc_rows = fetch_all_paginated(q_misc)
+                for m in misc_rows:
+                    total_misc_deposits += float(m.get("deposit_amount") or 0.0)
+                    total_misc_withdrawals += float(m.get("withdrawal_amount") or 0.0)
+            except Exception:
+                pass
+        net_misc_savings = total_misc_deposits - total_misc_withdrawals
+
+        # 6. Query LAPS Reserve (Account 2030 or co_cashbooks laps_reserve — strictly excluded from Total Consolidated Savings)
         laps_reserve_total = 0.0
         if not is_officer_filtered and not is_product_filtered:
             try:
@@ -313,7 +343,7 @@ class ReportService:
                 pass
 
         net_ind_savings = total_ind_deposits - total_ind_withdrawals
-        total_consolidated = net_ind_savings + net_grp_savings
+        total_consolidated = net_ind_savings + net_grp_savings + net_misc_savings
 
         return {
             "total_individual_deposits": round(total_ind_deposits, 2),
@@ -322,6 +352,7 @@ class ReportService:
             "total_group_deposits": round(total_grp_deposits, 2),
             "total_group_withdrawals": round(total_grp_withdrawals, 2),
             "net_group_savings": round(net_grp_savings, 2),
+            "net_misc_savings": round(net_misc_savings, 2),
             "laps_reserve": round(laps_reserve_total, 2),
             "total_consolidated_savings": round(total_consolidated, 2),
             "active_savers_count": active_savers_count,
@@ -618,34 +649,64 @@ class ReportService:
         )
         all_loans = [l for l in fetch_all_paginated(q_loans) if isinstance(l, dict) and not l.get("is_deleted")]
 
-        # 3. Fetch all savings across assigned branches
+        # 3. Fetch all Active Savings across assigned branches (BR-SAV-001: Individual + Group + Internal, excluding LAPS)
         q_sav = uow.client.table("individual_savings") \
             .select("client_id, branch_id, deposit_amount, withdrawal_amount, posting_date") \
             .in_("branch_id", assigned_branch_ids)
 
-        if start_date and end_date:
-            q_sav = q_sav.gte("posting_date", start_date.isoformat()).lte("posting_date", end_date.isoformat())
-        elif as_of_date:
-            q_sav = q_sav.lte("posting_date", as_of_date.isoformat())
+        q_grp_sav = uow.client.table("group_savings") \
+            .select("group_id, branch_id, deposit_amount, withdrawal_amount, posting_date") \
+            .in_("branch_id", assigned_branch_ids)
 
-        all_savings = fetch_all_paginated(q_sav)
-
-        # 4. Fetch all repayments across assigned branches
-        q_rep = uow.client.table("repayments") \
-            .select("branch_id, amount_paid, expected_amount, overdue_amount, date, note, loans(loan_products(name))") \
+        q_misc_sav = uow.client.table("internal_savings") \
+            .select("branch_id, deposit_amount, withdrawal_amount, posting_date") \
             .in_("branch_id", assigned_branch_ids)
 
         if start_date and end_date:
-            s_d_str = f"{start_date.isoformat()}T00:00:00"
-            e_d_str = f"{end_date.isoformat()}T23:59:59"
-            q_rep = q_rep.gte("date", s_d_str).lte("date", e_d_str)
+            q_sav = q_sav.gte("posting_date", start_date.isoformat()).lte("posting_date", end_date.isoformat())
+            q_grp_sav = q_grp_sav.gte("posting_date", start_date.isoformat()).lte("posting_date", end_date.isoformat())
+            q_misc_sav = q_misc_sav.gte("posting_date", start_date.isoformat()).lte("posting_date", end_date.isoformat())
         elif as_of_date:
-            q_rep = q_rep.lte("date", f"{as_of_date.isoformat()}T23:59:59")
+            q_sav = q_sav.lte("posting_date", as_of_date.isoformat())
+            q_grp_sav = q_grp_sav.lte("posting_date", as_of_date.isoformat())
+            q_misc_sav = q_misc_sav.lte("posting_date", as_of_date.isoformat())
+
+        all_savings = fetch_all_paginated(q_sav)
+        all_grp_savings = fetch_all_paginated(q_grp_sav)
+        all_misc_savings = fetch_all_paginated(q_misc_sav)
+
+        # 4. Fetch period & lifetime repayments across assigned branches (timestamptz bounded with < next_day)
+        from datetime import timedelta
+        q_rep = uow.client.table("repayments") \
+            .select("loan_id, branch_id, amount_paid, expected_amount, overdue_amount, date, note, loans(loan_products(name))") \
+            .in_("branch_id", assigned_branch_ids)
+
+        if start_date and end_date:
+            next_d = (end_date + timedelta(days=1)).isoformat()
+            q_rep = q_rep.gte("date", start_date.isoformat()).lt("date", next_d)
+        elif as_of_date:
+            next_d = (as_of_date + timedelta(days=1)).isoformat()
+            q_rep = q_rep.lt("date", next_d)
 
         all_reps = [
             r for r in fetch_all_paginated(q_rep)
             if str(r.get("note") or "").strip() != "Legacy Repayments Onboarded"
         ]
+
+        # Lifetime repayments per open loan for exact remaining balance computation
+        open_lids = [str(l["loan_id"]) for l in all_loans if l.get("loan_id")]
+        lifetime_paid_by_loan = {}
+        for i in range(0, len(open_lids), 100):
+            chunk = open_lids[i:i + 100]
+            try:
+                for lr in fetch_all_paginated(
+                    uow.client.table("repayments").select("loan_id, amount_paid").in_("loan_id", chunk)
+                ):
+                    lid_l = str(lr.get("loan_id") or "")
+                    if lid_l:
+                        lifetime_paid_by_loan[lid_l] = lifetime_paid_by_loan.get(lid_l, 0.0) + float(lr.get("amount_paid") or 0.0)
+            except Exception:
+                pass
 
         # Filter by product if active
         if product_name and product_name not in ["All", "All Products"]:
@@ -674,6 +735,7 @@ class ReportService:
             recovery_start_date=start_date,
             recovery_end_date=end_date,
             preloaded_loans=all_loans,
+            preloaded_repayments=lifetime_paid_by_loan,
         )
         area_by_branch = area_snap.get("by_branch") or {}
 
@@ -700,14 +762,19 @@ class ReportService:
             b_loans_count = len(b_loans)
             tot_area_loans_count += b_loans_count
 
-            b_portfolio = sum(float(l.get("total_due") or 0.0) for l in b_loans)
+            b_portfolio = sum(
+                max(0.0, float(l.get("total_due") or l.get("active_credit") or l.get("loan_amount") or 0.0) - float(lifetime_paid_by_loan.get(str(l.get("loan_id") or ""), 0.0)))
+                for l in b_loans
+            )
             b_ov_bk = area_by_branch.get(bid, {})
             b_active_credit = float(b_ov_bk.get("active_credit") or sum(float(l.get("active_credit") or 0.0) for l in b_loans))
             tot_area_portfolio += b_portfolio
             tot_area_credit += b_active_credit
 
-            # Savings for this branch
+            # Savings for this branch (Individual + Group + Internal per BR-SAV-001)
             b_savings = [s for s in all_savings if s.get("branch_id") == bid]
+            b_grp_sav = [s for s in all_grp_savings if s.get("branch_id") == bid]
+            b_misc_sav = [s for s in all_misc_savings if s.get("branch_id") == bid]
             client_sav_balances = {}
             for s in b_savings:
                 cid = s.get("client_id")
@@ -715,10 +782,13 @@ class ReportService:
                 wd = float(s.get("withdrawal_amount") or 0.0)
                 client_sav_balances[cid] = client_sav_balances.get(cid, 0.0) + (dep - wd)
 
+            b_grp_net = sum(float(s.get("deposit_amount") or 0.0) - float(s.get("withdrawal_amount") or 0.0) for s in b_grp_sav)
+            b_misc_net = sum(float(s.get("deposit_amount") or 0.0) - float(s.get("withdrawal_amount") or 0.0) for s in b_misc_sav)
+
             b_active_savers_set = set(cid for cid, bal in client_sav_balances.items() if bal > 0)
             tot_area_active_savers.update(b_active_savers_set)
             b_active_savers = len(b_active_savers_set)
-            b_savings_total = sum(client_sav_balances.values())
+            b_savings_total = sum(client_sav_balances.values()) + b_grp_net + b_misc_net
             tot_area_savings_amt += b_savings_total
 
             # Repayments & Option A Schedule Overdue/Recovery for this branch
@@ -739,12 +809,14 @@ class ReportService:
             # Unified Status Badge aligned with Option A 3-tier PAR thresholds & collections
             if b_exp <= 0 and b_coll <= 0 and b_active_credit <= 0:
                 status_badge = "INACTIVE"
+            elif b_par <= 5.0 and b_eff >= 95.0:
+                status_badge = "[EXCELLENT]"
             elif b_par <= 5.0 and (b_eff >= 85.0 or b_exp <= 0):
-                status_badge = "HEALTHY"
+                status_badge = "[HEALTHY]"
             elif b_par <= 10.0:
-                status_badge = "WATCH"
+                status_badge = "[WATCH]"
             else:
-                status_badge = "CRITICAL"
+                status_badge = "[CRITICAL]"
 
             comparison_rows.append({
                 "Branch": b_name,
@@ -1109,6 +1181,234 @@ class ReportService:
         }
 
     @staticmethod
+    def _compute_gl_monthly_reconciliation_feeds(
+        uow: UnitOfWork,
+        branch_id: str,
+        year: int,
+        month: int,
+    ) -> Dict[str, Any]:
+        """
+        SOT-001 / SOT-004 Single Financial Source of Truth:
+        Aggregates monthly inflows, outflows, remittances, bank movements, and cumulative
+        Account 1000 (Vault) / 1050 (Bank) positions directly from financial_ledger_entries,
+        financial_transactions, and event_store — never from master_cashbook projections.
+        """
+        import calendar
+        from services.business_date_service import BusinessDateService
+        from services.co_cashbook_projection_builder import CoCashbookProjectionBuilder
+        from services.overdue_metrics_service import OverdueMetricsService
+
+        start_date_str = f"{year:04d}-{month:02d}-01"
+        last_day = calendar.monthrange(year, month)[1]
+        end_date_str = f"{year:04d}-{month:02d}-{last_day:02d}"
+
+        totals = {
+            "passbook": 0.0,
+            "app_fee": 0.0,
+            "bonus": 0.0,
+            "credit_form_damage": 0.0,
+            "daily_11_pct": 0.0,
+            "daily_20_pct": 0.0,
+            "weekly_11_pct": 0.0,
+            "weekly_20_pct": 0.0,
+            "risk_premium_returns": 0.0,
+            "savings_adj_amount": 0.0,
+            "credit_form": 0.0,
+            "contingency": 0.0,
+        }
+        gl_salary = 0.0
+        gl_office_expenses = 0.0
+        gl_cash_and_carry = 0.0
+        gl_lapse_ret = 0.0
+        gl_f_asset_rec = 0.0
+        gl_f_asset_pay = 0.0
+        gl_f_rec_ho = 0.0
+        gl_f_rec_br = 0.0
+        gl_f_rec_area = 0.0
+        gl_f_pay_ho = 0.0
+        gl_f_pay_br = 0.0
+        gl_f_pay_area = 0.0
+        gl_bank_deposits = 0.0
+        gl_bank_withdrawals = 0.0
+        book_bank_balance = 0.0
+        book_vault_balance = 0.0
+        has_gl_entries = False
+
+        try:
+            q_gl = (
+                uow.client.table("financial_ledger_entries")
+                .select(
+                    "account_code, side, amount, "
+                    "financial_transactions!inner(posting_date, reference, narration, reversal_of, event_store(event_type, payload))"
+                )
+                .eq("branch_id", branch_id)
+                .lte("financial_transactions.posting_date", end_date_str)
+            )
+            for row in fetch_all_paginated(q_gl):
+                if not isinstance(row, dict):
+                    continue
+                amt = float(row.get("amount") or 0.0)
+                if amt == 0.0:
+                    continue
+                code = str(row.get("account_code") or "").strip()
+                side_l = str(row.get("side") or "").strip().lower()
+                tx = row.get("financial_transactions")
+                if isinstance(tx, list):
+                    tx = tx[0] if tx and isinstance(tx[0], dict) else {}
+                elif not isinstance(tx, dict):
+                    tx = {}
+
+                p_date = str(tx.get("posting_date") or "")[:10]
+                if p_date and p_date > end_date_str:
+                    continue
+
+                has_gl_entries = True
+                net_debit = amt if side_l == "debit" else -amt
+                net_credit = amt if side_l == "credit" else -amt
+
+                # Cumulative Ledger Balances as of period end
+                if code == "1050":
+                    book_bank_balance += net_debit
+                elif code == "1000":
+                    book_vault_balance += net_debit
+
+                # Strictly scoped period flows (start_date_str .. end_date_str)
+                in_period = (not p_date) or (start_date_str <= p_date <= end_date_str)
+                if not in_period:
+                    continue
+
+                ev = tx.get("event_store")
+                if isinstance(ev, list):
+                    ev = ev[0] if ev and isinstance(ev[0], dict) else {}
+                elif not isinstance(ev, dict):
+                    ev = {}
+                event_type = str(ev.get("event_type") or "")
+                ev_p = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+                narr_text = str(ev_p.get("narration") or tx.get("narration") or "")
+                narr_u = narr_text.upper()
+                tx_type = str(ev_p.get("transaction_type") or "").upper()
+                fee_type = str(ev_p.get("fee_type") or "")
+
+                if code == "4100":
+                    gl_salary += net_debit
+                elif code == "4000":
+                    gl_office_expenses += net_debit
+                elif code == "3200":
+                    gl_cash_and_carry += net_credit
+                elif code == "2030":
+                    if event_type == "LapsPaidOut" and side_l == "debit":
+                        gl_lapse_ret += amt
+                    elif event_type == "LapsPaidOutReversed" and side_l == "credit":
+                        gl_lapse_ret -= amt
+                elif code == "1050":
+                    if event_type == "BankDeposited" and side_l == "debit":
+                        gl_bank_deposits += amt
+                    elif event_type == "BankDepositReversed" and side_l == "credit":
+                        gl_bank_deposits -= amt
+                    elif event_type == "BankWithdrawn" and side_l == "credit":
+                        gl_bank_withdrawals += amt
+                    elif event_type == "BankWithdrawalReversed" and side_l == "debit":
+                        gl_bank_withdrawals -= amt
+                elif code == "3000":
+                    b_key = CoCashbookProjectionBuilder.classify_fee_bucket(narr_text, fee_type)
+                    CoCashbookProjectionBuilder.apply_fee_bucket(totals, b_key, net_credit)
+                elif code == "3100":
+                    # Exclude inception B/F Equity credits/debits from operational transfer receipts/payments
+                    if event_type in (
+                        "OpeningVaultCashBF",
+                        "OpeningVaultCashBF_Reversed",
+                        "OpeningBankCashBF",
+                        "OpeningBankCashBF_Reversed",
+                    ):
+                        continue
+                    if event_type in ("CashTransferred_HO_In", "CashTransferred_HO_In_Reversed") or (
+                        not event_type and side_l == "credit" and "HO_IN" in str(tx.get("reference") or "").upper()
+                    ):
+                        if "INTER_BRANCH" in tx_type:
+                            gl_f_rec_br += net_credit
+                        elif "INTER_AREA" in tx_type:
+                            gl_f_rec_area += net_credit
+                        elif "ASSET" in tx_type or "ASSET PROGRAM" in narr_u or "ASSET" in str(tx.get("reference") or "").upper():
+                            gl_f_asset_rec += net_credit
+                        else:
+                            gl_f_rec_ho += net_credit
+                    elif event_type in ("CashTransferred_HO_Out", "CashTransferred_HO_Out_Reversed") or (
+                        not event_type and side_l == "debit" and "HO_OUT" in str(tx.get("reference") or "").upper()
+                    ):
+                        if "INTER_BRANCH" in tx_type:
+                            gl_f_pay_br += net_debit
+                        elif "INTER_AREA" in tx_type:
+                            gl_f_pay_area += net_debit
+                        elif "ASSET" in tx_type or "ASSET PROGRAM" in narr_u or "ASSET" in str(tx.get("reference") or "").upper():
+                            gl_f_asset_pay += net_debit
+                        else:
+                            gl_f_pay_ho += net_debit
+        except Exception:
+            pass
+
+        gl_markup = (
+            totals["daily_11_pct"]
+            + totals["daily_20_pct"]
+            + totals["weekly_11_pct"]
+            + totals["weekly_20_pct"]
+        )
+        if gl_markup == 0.0:
+            try:
+                res_loans = (
+                    uow.client.table("loans")
+                    .select("loan_amount, total_due")
+                    .eq("branch_id", branch_id)
+                    .gte("date", start_date_str)
+                    .lte("date", end_date_str)
+                    .execute()
+                )
+                gl_markup = sum(
+                    max(0.0, float(L.get("total_due") or 0.0) - float(L.get("loan_amount") or 0.0))
+                    for L in (getattr(res_loans, "data", None) or [])
+                )
+            except Exception:
+                pass
+
+        live_overdue_cf = 0.0
+        try:
+            today_wat = BusinessDateService.get_nigeria_today()
+            eval_d = min(date.fromisoformat(end_date_str), today_wat)
+            snap = OverdueMetricsService.compute_overdue_and_par_snapshot(
+                uow,
+                branch_id=branch_id,
+                evaluation_date=eval_d.isoformat(),
+            )
+            live_overdue_cf = round(float(snap.get("total_overdue_amount") or 0.0), 2)
+        except Exception:
+            live_overdue_cf = 0.0
+
+        return {
+            "has_gl_entries": has_gl_entries,
+            "cb_cc": round(gl_cash_and_carry, 2),
+            "cb_lapse_ret": round(max(0.0, gl_lapse_ret), 2),
+            "cb_passbook": round(totals["passbook"], 2),
+            "cb_app_fee": round(totals["app_fee"], 2),
+            "cb_bonus": round(totals["bonus"], 2),
+            "cb_damage": round(totals["credit_form_damage"], 2),
+            "cb_f_asset_rec": round(gl_f_asset_rec, 2),
+            "cb_f_asset_pay": round(gl_f_asset_pay, 2),
+            "cb_f_rec_ho": round(gl_f_rec_ho, 2),
+            "cb_f_rec_br": round(gl_f_rec_br, 2),
+            "cb_f_rec_area": round(gl_f_rec_area, 2),
+            "cb_f_pay_ho": round(gl_f_pay_ho, 2),
+            "cb_f_pay_br": round(gl_f_pay_br, 2),
+            "cb_f_pay_area": round(gl_f_pay_area, 2),
+            "sales_profit_markup_auto": round(gl_markup, 2),
+            "gl_salary": round(gl_salary, 2),
+            "gl_office_expenses": round(gl_office_expenses, 2),
+            "gl_bank_deposits": round(max(0.0, gl_bank_deposits), 2),
+            "gl_bank_withdrawals": round(max(0.0, gl_bank_withdrawals), 2),
+            "book_bank_balance": round(book_bank_balance, 2),
+            "book_vault_balance": round(book_vault_balance, 2),
+            "live_overdue_cf": live_overdue_cf,
+        }
+
+    @staticmethod
     def get_monthly_statement_reconciliation(
         uow: UnitOfWork,
         branch_id: str,
@@ -1116,9 +1416,9 @@ class ReportService:
         month: int
     ) -> Dict[str, Any]:
         """
-        Retrieves user-entered monthly bank statement reconciliation and treasury adjustments.
-        Automatically carries forward Brought Forward (B/F) balances from prior month (Month M-1).
-        Syncs automated remittances and cash movements from the Master Cashbook.
+        Retrieves monthly bank statement reconciliation and B/F positions.
+        SOT-001: Financial feeds derive directly from General Ledger (financial_ledger_entries)
+        and live OverdueMetricsService — never from derived cashbook projections.
         """
         # Determine prior month
         prev_year = year if month > 1 else year - 1
@@ -1154,67 +1454,25 @@ class ReportService:
         lapse_reserve_auto = float(prev_data.get("lapse_deposit_reserve") or 0.0)
         internal_fund_auto = float(prev_data.get("tb_fund_internal") or 0.0)
 
-        # 2. Query Master Cashbook aggregations and Loans contract markup for the current month
-        start_date_str = f"{year:04d}-{month:02d}-01"
-        import calendar
-        last_day = calendar.monthrange(year, month)[1]
-        end_date_str = f"{year:04d}-{month:02d}-{last_day:02d}"
-
-        cb_cc = 0.0
-        cb_lapse_ret = 0.0
-        cb_passbook = 0.0
-        cb_app_fee = 0.0
-        cb_bonus = 0.0
-        cb_damage = 0.0
-        cb_f_asset_rec = 0.0
-        cb_f_asset_pay = 0.0
-        cb_f_rec_ho = 0.0
-        cb_f_rec_br = 0.0
-        cb_f_rec_area = 0.0
-        cb_f_pay_ho = 0.0
-        cb_f_pay_br = 0.0
-        cb_f_pay_area = 0.0
-        cb_markup = 0.0
-
-        try:
-            res_cb = uow.client.table("master_cashbook") \
-                .select("cash_and_carry, laps_returns, passbook, app_fee, bonus, credit_form_damage, fund_to_asset_program, loan_received_asset, funds_received_ho, funds_received_other_branch, funds_received_other_area, fund_transferred_ho, fund_transferred_other_branch, fund_to_other_area, daily_11_pct, daily_20_pct, weekly_11_pct, weekly_20_pct") \
-                .eq("branch_id", branch_id) \
-                .gte("date", start_date_str) \
-                .lte("date", end_date_str) \
-                .execute()
-            for row in (res_cb.data or []):
-                cb_cc += float(row.get("cash_and_carry") or 0.0)
-                cb_lapse_ret += float(row.get("laps_returns") or 0.0)
-                cb_passbook += float(row.get("passbook") or 0.0)
-                cb_app_fee += float(row.get("app_fee") or 0.0)
-                cb_bonus += float(row.get("bonus") or 0.0)
-                cb_damage += float(row.get("credit_form_damage") or 0.0)
-                cb_f_asset_rec += float(row.get("loan_received_asset") or 0.0)
-                cb_f_asset_pay += float(row.get("fund_to_asset_program") or 0.0)
-                cb_f_rec_ho += float(row.get("funds_received_ho") or 0.0)
-                cb_f_rec_br += float(row.get("funds_received_other_branch") or 0.0)
-                cb_f_rec_area += float(row.get("funds_received_other_area") or 0.0)
-                cb_f_pay_ho += float(row.get("fund_transferred_ho") or 0.0)
-                cb_f_pay_br += float(row.get("fund_transferred_other_branch") or 0.0)
-                cb_f_pay_area += float(row.get("fund_to_other_area") or 0.0)
-                cb_markup += float(row.get("daily_11_pct") or 0.0) + float(row.get("daily_20_pct") or 0.0) + float(row.get("weekly_11_pct") or 0.0) + float(row.get("weekly_20_pct") or 0.0)
-        except Exception:
-            pass
-
-        # Calculate sales profit markup: cashbook markup (Finance_book_automated.xlsx Sheet 5) or loans contract margin
-        sales_profit_markup_auto = cb_markup
-        if sales_profit_markup_auto == 0.0:
-            try:
-                res_loans = uow.client.table("loans") \
-                    .select("loan_amount, total_due") \
-                    .eq("branch_id", branch_id) \
-                    .gte("date", start_date_str) \
-                    .lte("date", end_date_str) \
-                    .execute()
-                sales_profit_markup_auto = sum(max(0.0, float(L.get("total_due") or 0.0) - float(L.get("loan_amount") or 0.0)) for L in (res_loans.data or []))
-            except Exception:
-                pass
+        # 2. Query General Ledger (financial_ledger_entries) & Live Overdue Engine (Single Source of Truth)
+        gl = ReportService._compute_gl_monthly_reconciliation_feeds(uow, branch_id, year, month)
+        cb_cc = gl["cb_cc"]
+        cb_lapse_ret = gl["cb_lapse_ret"]
+        cb_passbook = gl["cb_passbook"]
+        cb_app_fee = gl["cb_app_fee"]
+        cb_bonus = gl["cb_bonus"]
+        cb_damage = gl["cb_damage"]
+        cb_f_asset_rec = gl["cb_f_asset_rec"]
+        cb_f_asset_pay = gl["cb_f_asset_pay"]
+        cb_f_rec_ho = gl["cb_f_rec_ho"]
+        cb_f_rec_br = gl["cb_f_rec_br"]
+        cb_f_rec_area = gl["cb_f_rec_area"]
+        cb_f_pay_ho = gl["cb_f_pay_ho"]
+        cb_f_pay_br = gl["cb_f_pay_br"]
+        sales_profit_markup_auto = gl["sales_profit_markup_auto"]
+        book_bank_balance = gl["book_bank_balance"]
+        book_vault_balance = gl["book_vault_balance"]
+        live_overdue_cf = gl["live_overdue_cf"]
 
         # 3. Check if current month record exists in monthly_statement_reconciliations
         curr_data = None
@@ -1226,7 +1484,7 @@ class ReportService:
                 .eq("month", month) \
                 .execute()
             if res.data and isinstance(res.data[0].get("data"), dict):
-                curr_data = res.data[0]["data"]
+                curr_data = dict(res.data[0]["data"])
         except Exception:
             pass
 
@@ -1244,8 +1502,10 @@ class ReportService:
 
             if float(curr_data.get("overdue_bf") or 0.0) == 0.0 and overdue_bf_auto > 0:
                 curr_data["overdue_bf"] = overdue_bf_auto
+            if live_overdue_cf > 0 or float(curr_data.get("overdue_cf") or 0.0) == 0.0:
+                curr_data["overdue_cf"] = live_overdue_cf
 
-            # Populate cashbook & loan defaults if user hasn't overridden
+            # Populate GL & loan feeds when not explicitly overridden by sealed AM/Admin baseline
             if float(curr_data.get("sales_cash_and_carry") or 0.0) == 0.0 and cb_cc > 0:
                 curr_data["sales_cash_and_carry"] = cb_cc
             if float(curr_data.get("lapse_deposit_return") or 0.0) == 0.0 and cb_lapse_ret > 0:
@@ -1264,6 +1524,16 @@ class ReportService:
                 curr_data["fund_cash_ho_asset_receipt"] = cb_f_asset_rec
             if float(curr_data.get("fund_cash_ho_asset_payment") or 0.0) == 0.0 and cb_f_asset_pay > 0:
                 curr_data["fund_cash_ho_asset_payment"] = cb_f_asset_pay
+            if float(curr_data.get("fund_cash_ho_main_receipt") or 0.0) == 0.0 and cb_f_rec_ho > 0:
+                curr_data["fund_cash_ho_main_receipt"] = cb_f_rec_ho
+            if float(curr_data.get("fund_cash_other_area_receipt") or 0.0) == 0.0 and cb_f_rec_area > 0:
+                curr_data["fund_cash_other_area_receipt"] = cb_f_rec_area
+            if float(curr_data.get("fund_cash_branch_receipt") or 0.0) == 0.0 and cb_f_rec_br > 0:
+                curr_data["fund_cash_branch_receipt"] = cb_f_rec_br
+            if float(curr_data.get("fund_cash_ho_main_payment") or 0.0) == 0.0 and cb_f_pay_ho > 0:
+                curr_data["fund_cash_ho_main_payment"] = cb_f_pay_ho
+            if float(curr_data.get("fund_cash_branch_payment") or 0.0) == 0.0 and cb_f_pay_br > 0:
+                curr_data["fund_cash_branch_payment"] = cb_f_pay_br
             if float(curr_data.get("retained_earnings") or 0.0) == 0.0 and retained_earnings_auto > 0:
                 curr_data["retained_earnings"] = retained_earnings_auto
             if float(curr_data.get("head_office_asset_allocation") or 0.0) == 0.0 and ho_asset_alloc_auto > 0:
@@ -1273,10 +1543,22 @@ class ReportService:
             if float(curr_data.get("tb_fund_internal") or 0.0) == 0.0 and internal_fund_auto > 0:
                 curr_data["tb_fund_internal"] = internal_fund_auto
 
+            tot_entered_bank = sum(float(b.get("closing_balance") or 0.0) for b in (curr_banks or []) if isinstance(b, dict))
+            curr_data["book_bank_balance"] = book_bank_balance
+            curr_data["book_vault_balance"] = book_vault_balance
+            curr_data["bank_variance"] = round(tot_entered_bank - book_bank_balance, 2)
+            curr_data["live_overdue_cf"] = live_overdue_cf
+            curr_data["ledger_salaries_month"] = gl["gl_salary"]
+            curr_data["ledger_expenses_month"] = gl["gl_office_expenses"]
+            curr_data["ledger_bank_deposits_month"] = gl["gl_bank_deposits"]
+            curr_data["ledger_bank_withdrawals_month"] = gl["gl_bank_withdrawals"]
+            curr_data.setdefault("statement_reference", "")
+            curr_data.setdefault("reconciliation_notes", "")
+            curr_data["data_source"] = "financial_ledger_entries"
             curr_data["prior_recon"] = prev_data
             return curr_data
 
-        # 4. If current month has no record, build template with B/F pre-filled from prior month & cashbook
+        # 4. If current month has no record, build template with B/F & live GL feeds
         return {
             "banks": [
                 {
@@ -1298,7 +1580,7 @@ class ReportService:
             ],
             "cash_in_hand_bf": 0.0,
             "overdue_bf": overdue_bf_auto,
-            "overdue_cf": 0.0,
+            "overdue_cf": live_overdue_cf,
             "sales_profit_markup": sales_profit_markup_auto,
             "sales_cash_and_carry": cb_cc,
             "fund_cash_ho_asset_receipt": cb_f_asset_rec,
@@ -1317,7 +1599,7 @@ class ReportService:
             "head_office_asset_allocation": ho_asset_alloc_auto,
 
             # Cumulative Trial Balance Expenses (Year-To-Date)
-            "tb_salary": 0.0,
+            "tb_salary": gl["gl_salary"],
             "tb_rent": 0.0,
             "tb_electricity": 0.0,
             "tb_stationery": 0.0,
@@ -1332,6 +1614,7 @@ class ReportService:
             "tb_trainee": 0.0,
             "tb_training": 0.0,
             "tb_charity": 0.0,
+            "tb_other_expenses": gl["gl_office_expenses"],
 
             # Cumulative Trial Balance Income (Year-To-Date)
             "tb_sales_profit": 0.0,
@@ -1346,8 +1629,20 @@ class ReportService:
             "tb_fund_other_area": 0.0,
             "tb_fund_internal": internal_fund_auto,
             "tb_contingency": 0.0,
-            "tb_overdue": 0.0,
+            "tb_overdue": live_overdue_cf,
 
+            # Live General Ledger Reconciliation Metadata
+            "book_bank_balance": book_bank_balance,
+            "book_vault_balance": book_vault_balance,
+            "bank_variance": round(0.0 - book_bank_balance, 2),
+            "live_overdue_cf": live_overdue_cf,
+            "ledger_salaries_month": gl["gl_salary"],
+            "ledger_expenses_month": gl["gl_office_expenses"],
+            "ledger_bank_deposits_month": gl["gl_bank_deposits"],
+            "ledger_bank_withdrawals_month": gl["gl_bank_withdrawals"],
+            "statement_reference": "",
+            "reconciliation_notes": "",
+            "data_source": "financial_ledger_entries",
             "prior_recon": prev_data
         }
 
@@ -1426,7 +1721,11 @@ class ReportService:
 
         cash_in_hand_bf = float(recon_data.get("cash_in_hand_bf") or 0.0)
         overdue_bf = float(recon_data.get("overdue_bf") or 0.0)
-        overdue_cf = float(recon_data.get("overdue_cf") or recon_data.get("tb_overdue") or 0.0)
+        overdue_cf = float(
+            recon_data.get("live_overdue_cf")
+            if float(recon_data.get("live_overdue_cf") or 0.0) > 0
+            else (recon_data.get("overdue_cf") or recon_data.get("tb_overdue") or 0.0)
+        )
 
         row1_amount = tot_bank_opening + cash_in_hand_bf + overdue_bf
         row1_sub = bank_bf_sub or "No commercial banks registered"
@@ -1496,8 +1795,10 @@ class ReportService:
                 monthly = 0.0
             return round(ytd, 2), round(monthly, 2)
 
-        # Operating Expenses (Section B & Annex-1)
-        tb_salary, m_salary = resolve_ytd_and_monthly(float(recon_data.get("tb_salary") or 0.0), float(prev_data.get("tb_salary") or 0.0))
+        # Operating Expenses (Section B & Annex-1 — auto-fed from GL 4100/4000 when no manual voucher breakdown saved)
+        raw_tb_salary = float(recon_data.get("tb_salary") or recon_data.get("ledger_salaries_month") or 0.0)
+        raw_tb_other_exp = float(recon_data.get("tb_other_expenses") or recon_data.get("ledger_expenses_month") or 0.0)
+        tb_salary, m_salary = resolve_ytd_and_monthly(raw_tb_salary, float(prev_data.get("tb_salary") or 0.0))
         tb_rent, m_rent = resolve_ytd_and_monthly(float(recon_data.get("tb_rent") or 0.0), float(prev_data.get("tb_rent") or 0.0))
         tb_electricity, m_elec = resolve_ytd_and_monthly(float(recon_data.get("tb_electricity") or 0.0), float(prev_data.get("tb_electricity") or 0.0))
         tb_stationery, m_stat = resolve_ytd_and_monthly(float(recon_data.get("tb_stationery") or 0.0), float(prev_data.get("tb_stationery") or 0.0))
@@ -1506,7 +1807,7 @@ class ReportService:
         tb_repair_office, m_rep = resolve_ytd_and_monthly(float(recon_data.get("tb_repair_office") or 0.0), float(prev_data.get("tb_repair_office") or 0.0))
         tb_transport, m_trans = resolve_ytd_and_monthly(float(recon_data.get("tb_transport") or 0.0), float(prev_data.get("tb_transport") or 0.0))
         tb_training, m_train = resolve_ytd_and_monthly(float(recon_data.get("tb_training") or 0.0), float(prev_data.get("tb_training") or 0.0))
-        tb_other_exp, m_other_exp = resolve_ytd_and_monthly(float(recon_data.get("tb_other_expenses") or 0.0), float(prev_data.get("tb_other_expenses") or 0.0))
+        tb_other_exp, m_other_exp = resolve_ytd_and_monthly(raw_tb_other_exp, float(prev_data.get("tb_other_expenses") or 0.0))
 
         # Bank charges dynamic YTD accumulation
         prev_bk_charges = float(prev_data.get("tb_bank_charges") or 0.0)

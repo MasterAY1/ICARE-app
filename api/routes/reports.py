@@ -92,6 +92,119 @@ def _check_reports_write_permission(current_user: CurrentUser):
         )
 
 
+def _check_bf_reconciliation_write_permission(
+    current_user: CurrentUser,
+    *,
+    allow_bm_bank_statement: bool = False,
+):
+    """
+    Anti-tampering B/F lockdown:
+    - Brought Forward (B/F) & capital/equity fields are strictly restricted to AM & Admin.
+    - Per Decision 1A, Branch Managers may ONLY save external commercial bank statement
+      closing balance, charges, and interest in DRAFT/RETURNED status.
+    - All other roles (CO, Director, Auditor, Account Manager, HR, Procurement) -> HTTP 403.
+    """
+    _check_reports_write_permission(current_user)
+    norm_role = RBACScopeService.normalize_role(current_user.role)
+    allowed = ("Area Manager", "Admin", "Branch Manager") if allow_bm_bank_statement else ("Area Manager", "Admin")
+    if norm_role not in allowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Access Denied: Brought Forward (B/F) balances and monthly statement reconciliations "
+                "are controlled exclusively by Area Managers and Head Office Management."
+            ),
+        )
+
+
+def _sanitize_bm_bank_statement_payload(
+    uow: SupabaseUnitOfWork,
+    branch_id: str,
+    year: int,
+    month: int,
+    raw_data: Dict[str, Any],
+    wf_status: str,
+) -> Dict[str, Any]:
+    """
+    Decision 1A: Validates & extracts strictly external Commercial Bank Statement inputs
+    when submitted by a Branch Manager. Any attempt to touch B/F balances, overdue,
+    expenses, operational totals, or equity reserves raises HTTP 403.
+    """
+    norm_st = (wf_status or "DRAFT").strip().upper()
+    if norm_st not in ("DRAFT", "RETURNED", ""):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Monthly statement is '{norm_st}' and locked from Branch Manager edits.",
+        )
+
+    allowed_top_keys = {"banks", "statement_reference", "reconciliation_notes"}
+    forbidden_top = [k for k in (raw_data or {}).keys() if k not in allowed_top_keys]
+    if forbidden_top:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Access Denied: Branch Managers may only enter monthly Bank Statement closing "
+                "balances, bank charges, and bank interest. B/F balances, overdue, and equity "
+                f"fields are controlled by Area Management and Head Office ({', '.join(forbidden_top)})."
+            ),
+        )
+
+    current_recon = ReportService.get_monthly_statement_reconciliation(
+        uow, branch_id=branch_id, year=year, month=month
+    )
+    server_banks = current_recon.get("banks") or []
+    submitted_banks = raw_data.get("banks")
+    if not isinstance(submitted_banks, list) or not submitted_banks:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="At least one commercial bank statement entry is required.",
+        )
+
+    allowed_bank_keys = {
+        "bank_name",
+        "account_number",
+        "opening_balance",
+        "closing_balance",
+        "bank_charges",
+        "bank_interest",
+    }
+    clean_banks: List[Dict[str, Any]] = []
+    for idx, entry in enumerate(submitted_banks[:2]):
+        if not isinstance(entry, dict):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid bank entry format.")
+        extra_b = [k for k in entry.keys() if k not in allowed_bank_keys]
+        if extra_b:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Unsupported bank statement field(s): {', '.join(extra_b)}.",
+            )
+        srv_open = (
+            float(server_banks[idx].get("opening_balance") or 0.0)
+            if idx < len(server_banks) and isinstance(server_banks[idx], dict)
+            else 0.0
+        )
+        if "opening_balance" in entry and entry["opening_balance"] is not None:
+            if abs(float(entry["opening_balance"]) - srv_open) >= 0.01:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Access Denied: Bank Opening Balance (B/F) cannot be modified by Branch Managers.",
+                )
+        clean_banks.append({
+            "bank_name": str(entry.get("bank_name") or "").strip(),
+            "account_number": str(entry.get("account_number") or "").strip(),
+            "opening_balance": srv_open,
+            "closing_balance": round(float(entry.get("closing_balance") or 0.0), 2),
+            "bank_charges": round(float(entry.get("bank_charges") or 0.0), 2),
+            "bank_interest": round(float(entry.get("bank_interest") or 0.0), 2),
+        })
+
+    return {
+        "banks": clean_banks,
+        "statement_reference": str(raw_data.get("statement_reference") or "").strip(),
+        "reconciliation_notes": str(raw_data.get("reconciliation_notes") or "").strip(),
+    }
+
+
 def _is_executive_admin(current_user: CurrentUser) -> bool:
     role = (current_user.role or "").strip().lower()
     return role in ["admin", "super admin", "superadmin"]
@@ -117,34 +230,36 @@ def _resolve_admin_branch_for_period(
     year: int,
     month: int,
 ) -> str:
+    """
+    Resolves target operational branch for monthly statement endpoints.
+    Head Office Admin/Executive users have full visibility across all operational branches
+    without being blocked when Area Manager endorsement has not yet occurred.
+    """
     if not _is_executive_admin(current_user):
         bid = _resolve_single_branch_id(resolved_branch_id, uow)
         if not bid:
             raise HTTPException(status_code=400, detail="Unable to resolve a valid Branch.")
         return bid
 
-    signed_bids = MonthlyReportWorkflowService.get_admin_signed_branch_ids(uow, year, month)
+    bid = _resolve_single_branch_id(resolved_branch_id, uow)
+    if bid:
+        return bid
+
     is_consolidated = (
         not requested_branch_name
         or requested_branch_name in ["All Branches (Consolidated)", "All Assigned Branches (Consolidated Area View)", "All Branches", "All"]
     )
     if is_consolidated:
-        if not signed_bids:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="No Area Manager-signed monthly reports are available for this period."
-            )
-        return signed_bids[0]
+        signed_bids = MonthlyReportWorkflowService.get_admin_signed_branch_ids(uow, year, month)
+        if signed_bids:
+            return signed_bids[0]
+        from config.roles import is_operational_branch_row
+        res_b = uow.client.table("branches").select("branch_id, name, code, is_operational").eq("is_active", True).order("name").execute()
+        ops = [b["branch_id"] for b in (res_b.data or []) if b.get("branch_id") and is_operational_branch_row(b)]
+        if ops:
+            return ops[0]
 
-    bid = _resolve_single_branch_id(resolved_branch_id, uow)
-    if not bid:
-        raise HTTPException(status_code=400, detail="Unable to resolve a valid Branch.")
-    if bid not in signed_bids:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access Restricted: Only monthly reports reviewed and signed by the Area Manager are visible to Admin."
-        )
-    return bid
+    raise HTTPException(status_code=400, detail="Unable to resolve a valid operational Branch.")
 
 
 def _resolve_validated_branch_id(
@@ -237,17 +352,36 @@ def _load_loans_df(uow: SupabaseUnitOfWork) -> pd.DataFrame:
 
 def _load_repayments_df(uow: SupabaseUnitOfWork) -> pd.DataFrame:
     try:
-        filters = RepaymentFilter()
-        filters.size = 2000
-        reps = uow.repayments.find_recent(filters)
-        if not reps:
+        from database.query_utils import fetch_all_paginated
+        rows = fetch_all_paginated(
+            uow.client.table("repayments").select(
+                "date, loan_id, client_id, branch_id, officer_id, amount_paid, note, transaction_type, "
+                "branches(name), clients(client_code, name), app_users(full_name)"
+            )
+        )
+        if not rows:
             return pd.DataFrame(columns=list(DB_TO_UI_REP.values()))
-        from mappers.base_mappers import RepaymentMapper
-        df = pd.DataFrame([RepaymentMapper.to_database(R) for R in reps]).rename(columns=DB_TO_UI_REP)
-        if not df.empty:
-            if 'date' in df.columns and 'Date' not in df.columns:
-                df['Date'] = df['date']
-        return df
+        records = []
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            b_obj = r.get("branches") if isinstance(r.get("branches"), dict) else {}
+            c_obj = r.get("clients") if isinstance(r.get("clients"), dict) else {}
+            u_obj = r.get("app_users") if isinstance(r.get("app_users"), dict) else {}
+            d_raw = str(r.get("date") or "")[:10]
+            records.append({
+                "Date": d_raw,
+                "Branch": b_obj.get("name") or "",
+                "Client ID": r.get("client_id") or "",
+                "Client Code": c_obj.get("client_code") or "",
+                "Client Name": c_obj.get("name") or "",
+                "Amount Paid": float(r.get("amount_paid") or 0.0),
+                "Officer": u_obj.get("full_name") or "",
+                "Note": r.get("note") or "",
+                "Transaction Type": r.get("transaction_type") or "",
+                "loan_id": r.get("loan_id") or "",
+            })
+        return pd.DataFrame(records)
     except Exception:
         return pd.DataFrame(columns=list(DB_TO_UI_REP.values()))
 
@@ -516,7 +650,7 @@ def get_repayment_summary(
     current_user: CurrentUser = Depends(get_current_user),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
-    """Repayments, collections efficiency, full early payoffs, and excess payments."""
+    """Repayments, collections efficiency, full loan completions, and excess payments."""
     _check_reports_permission(current_user)
     _, resolved_branch_id, _, _ = _resolve_scope_and_branches(current_user, uow, branch_name)
 
@@ -667,8 +801,15 @@ def get_portfolio_performance(
                 status=str(r.get("Status", "Active"))
             ))
 
-    # Risk Rating distribution
-    risk_target_branch = resolved_branch_id if isinstance(resolved_branch_id, str) else (current_user.branch_id or (list(branch_name_to_id.values())[0] if branch_name_to_id else None))
+    # Risk Rating distribution across the full authorized branch/area/institution scope (no FP-001 arbitrary branch fallback)
+    if isinstance(resolved_branch_id, str) and resolved_branch_id:
+        risk_target_branch: Any = resolved_branch_id
+    elif isinstance(resolved_branch_id, list):
+        risk_target_branch = resolved_branch_id
+    elif scope_level == "BRANCH" and current_user.branch_id:
+        risk_target_branch = current_user.branch_id
+    else:
+        risk_target_branch = list(branch_name_to_id.values()) or None
     try:
         risk_dist = ClientRiskRatingService.get_branch_risk_distribution(uow, risk_target_branch)
     except Exception:
@@ -718,10 +859,7 @@ def get_area_comparison(
         res_b = uow.client.table("branches").select("branch_id, name, code, is_operational").eq("is_active", True).execute()
         assigned_branch_ids = [b["branch_id"] for b in (res_b.data or []) if b.get("branch_id") and is_operational_branch_row(b)]
 
-    if _is_executive_admin(current_user):
-        ref_year, ref_month = _resolve_period_year_month(year, month, as_of_date, end_date)
-        signed_set = set(MonthlyReportWorkflowService.get_admin_signed_branch_ids(uow, ref_year, ref_month))
-        assigned_branch_ids = [bid for bid in assigned_branch_ids if bid in signed_set]
+    # Head Office roles inspect all operational branches directly without blocking on AM sign-off
 
     area_dict = ReportService.get_area_branch_comparison(
         uow=uow,
@@ -803,25 +941,6 @@ def export_excel(
     """Generates and streams multi-tab consolidated Excel workbook."""
     _check_reports_permission(current_user)
     scope_level, resolved_branch_id, branch_names, branch_name_to_id = _resolve_scope_and_branches(current_user, uow, branch_name)
-
-    if _is_executive_admin(current_user):
-        ref_year, ref_month = _resolve_period_year_month(year, month, as_of_date, end_date)
-        signed_bids = MonthlyReportWorkflowService.get_admin_signed_branch_ids(uow, ref_year, ref_month)
-        signed_set = set(signed_bids)
-        if isinstance(resolved_branch_id, str) and resolved_branch_id:
-            if resolved_branch_id not in signed_set:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Access Restricted: Only monthly reports reviewed and signed by the Area Manager can be exported by Admin."
-                )
-        else:
-            if not signed_bids:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="No Area Manager-signed branch reports are available to export for this period."
-                )
-            resolved_branch_id = signed_bids
-            branch_names = [name for name, bid in branch_name_to_id.items() if bid in signed_set]
 
     tb_dict = ReportService.get_trial_balance(uow, branch_id=resolved_branch_id, as_of_date=as_of_date, start_date=start_date, end_date=end_date)
     sav_dict = ReportService.get_savings_summary(uow, branch_id=resolved_branch_id, start_date=start_date, end_date=end_date, as_of_date=as_of_date, officer_name=officer_name if officer_name != "All Officers" else None, product_name=product_name if product_name != "All Products" else None)
@@ -907,25 +1026,6 @@ def export_csv(
     """Generates and streams individual CSV reports."""
     _check_reports_permission(current_user)
     scope_level, resolved_branch_id, branch_names, branch_name_to_id = _resolve_scope_and_branches(current_user, uow, branch_name)
-
-    if _is_executive_admin(current_user):
-        ref_year, ref_month = _resolve_period_year_month(year, month, as_of_date, end_date)
-        signed_bids = MonthlyReportWorkflowService.get_admin_signed_branch_ids(uow, ref_year, ref_month)
-        signed_set = set(signed_bids)
-        if isinstance(resolved_branch_id, str) and resolved_branch_id:
-            if resolved_branch_id not in signed_set:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Access Restricted: Only monthly reports reviewed and signed by the Area Manager can be exported by Admin."
-                )
-        else:
-            if not signed_bids:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="No Area Manager-signed branch reports are available to export for this period."
-                )
-            resolved_branch_id = signed_bids
-            branch_names = [name for name, bid in branch_name_to_id.items() if bid in signed_set]
 
     if report_type == "trial_balance":
         tb_dict = ReportService.get_trial_balance(uow, branch_id=resolved_branch_id, as_of_date=as_of_date, start_date=start_date, end_date=end_date)
@@ -1154,29 +1254,73 @@ def save_monthly_reconciliation(
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
-    Saves user-entered bank statement reconciliation and treasury adjustments.
+    Saves monthly bank statement reconciliation.
+    - Branch Manager (1A): MAY ONLY enter external commercial bank statement fields
+      (closing balance, bank charges, bank interest) during DRAFT/RETURNED. Any B/F,
+      overdue, expense, or equity field returns HTTP 403.
+    - Area Manager (unless ADMIN_LOCKED) & Admin / Super Admin: full reconciliation authority.
+    - Operational override fields are always stripped so live GL & operational tables stay untampered.
     """
-    _check_reports_write_permission(current_user)
+    _check_bf_reconciliation_write_permission(current_user, allow_bm_bank_statement=True)
     scope_level, resolved_branch_id, branch_names, _ = _resolve_scope_and_branches(current_user, uow, payload.branch_name)
 
     bid = _resolve_validated_branch_id(scope_level, resolved_branch_id, payload.branch_id, uow)
     if not bid:
         raise HTTPException(status_code=400, detail="Valid branch_id required.")
 
+    # Lock & Role-Granularity Check
+    norm_role = RBACScopeService.normalize_role(current_user.role)
+    sub_state = MonthlyReportWorkflowService.get_submission_status(uow, bid, payload.year, payload.month)
+    wf_status = str(sub_state.get("status") or "DRAFT").upper()
+    if wf_status == "ADMIN_LOCKED" and norm_role != "Admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Period is locked by Head Office Administration and cannot be modified."
+        )
+
+    if norm_role == "Branch Manager":
+        sanitized_data = _sanitize_bm_bank_statement_payload(
+            uow,
+            bid,
+            payload.year,
+            payload.month,
+            dict(payload.data or {}),
+            wf_status,
+        )
+    else:
+        # Strip operational override fields so live ledger/operational tables remain untampered
+        sanitized_data = dict(payload.data or {})
+        for forbidden_key in (
+            "disbursed_principal", "upfront_fees", "savings_deposits",
+            "collections", "total_collections", "total_disbursed",
+        ):
+            sanitized_data.pop(forbidden_key, None)
+
     success = ReportService.save_monthly_statement_reconciliation(
-        uow, branch_id=bid, year=payload.year, month=payload.month, data=payload.data
+        uow, branch_id=bid, year=payload.year, month=payload.month, data=sanitized_data
     )
     if not success:
         raise HTTPException(status_code=500, detail="Failed to save statement reconciliation.")
 
-    # Return updated statements immediately
+    # Return updated statements immediately (drop raw DataFrames / non-finite floats before JSON encoding)
+    import math as _math
     updated_stmts = ReportService.get_official_trial_balance_and_receipts_payments(
         uow, branch_id=bid, year=payload.year, month=payload.month
     )
+
+    def _json_safe(node: Any) -> Any:
+        if isinstance(node, dict):
+            return {k: _json_safe(v) for k, v in node.items() if k != "dataframe"}
+        if isinstance(node, list):
+            return [_json_safe(v) for v in node]
+        if isinstance(node, float) and (_math.isnan(node) or _math.isinf(node)):
+            return 0.0
+        return node
+
     return {
         "status": "success",
         "message": "Monthly reconciliation saved successfully.",
-        "statements": updated_stmts
+        "statements": _json_safe(updated_stmts)
     }
 
 
@@ -1505,15 +1649,15 @@ def get_pending_am_monthly_submissions(
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
-    Fetches branch monthly submission statuses.
-    For Executive Admin callers, filters strictly to reports reviewed and signed by an Area Manager.
+    Fetches branch monthly submission statuses across all supervised branches.
+    Head Office Admin/Executive users see all operational branches with live metrics and status badges.
     """
     year = year or datetime.now().year
     month = month or datetime.now().month
 
     role = (current_user.role or "").strip()
-    if role not in ["AM", "Area Manager", "Admin", "Super Admin", "Director"]:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access Denied: Only Area Managers or Admins can access supervised submissions.")
+    if role not in ["AM", "Area Manager", "Admin", "Super Admin", "ADMIN", "Director", "Auditor"]:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access Denied: Only Area Managers or Head Office roles can access supervised submissions.")
 
     try:
         items = MonthlyReportWorkflowService.get_pending_am_submissions(
@@ -1521,7 +1665,7 @@ def get_pending_am_monthly_submissions(
             am_user_id=current_user.id,
             year=year,
             month=month,
-            only_am_signed=_is_executive_admin(current_user),
+            only_am_signed=False,
         )
         return [MonthlyWorkflowPendingBranchItem(**item) for item in items]
     except Exception as e:
@@ -1536,17 +1680,17 @@ def get_admin_signed_monthly_submissions(
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
-    Executive Admin queue: returns ONLY branch monthly reports reviewed and signed by an Area Manager
-    (AM_VERIFIED, AREA_SEALED, or ADMIN_LOCKED).
+    Head Office Executive Reports queue: returns all operational branches for the period
+    (both workflow-submitted/signed and live DRAFT previews) so HO controls all branch reporting.
     """
     year = year or datetime.now().year
     month = month or datetime.now().month
 
     role = (current_user.role or "").strip()
-    if role not in ["Admin", "Super Admin", "ADMIN", "Director"]:
+    if role not in ["Admin", "Super Admin", "ADMIN", "Director", "Auditor"]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access Denied: Executive role required to inspect AM-signed submissions.",
+            detail="Access Denied: Executive role required to inspect Head Office submissions.",
         )
 
     try:

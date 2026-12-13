@@ -180,6 +180,8 @@ class BranchStockOverviewModel {
   final BranchStockPendingCountsModel pendingCounts;
   final BranchStockSummaryModel summary;
   final List<BranchStockItemModel> items;
+  final Map<String, dynamic> hoAvailableSummary;
+  final List<Map<String, dynamic>> hoAvailableItems;
 
   const BranchStockOverviewModel({
     this.branchId,
@@ -191,6 +193,8 @@ class BranchStockOverviewModel {
     this.pendingCounts = const BranchStockPendingCountsModel(),
     this.summary = const BranchStockSummaryModel(),
     this.items = const [],
+    this.hoAvailableSummary = const {},
+    this.hoAvailableItems = const [],
   });
 
   factory BranchStockOverviewModel.fromJson(Map<String, dynamic> j) => BranchStockOverviewModel(
@@ -219,6 +223,177 @@ class BranchStockOverviewModel {
         items: (j['items'] as List<dynamic>? ?? const [])
             .whereType<Map>()
             .map((e) => BranchStockItemModel.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        hoAvailableSummary: Map<String, dynamic>.from((j['ho_available_summary'] as Map?) ?? const {}),
+        hoAvailableItems: (j['ho_available_items'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList(),
+      );
+}
+
+class ConsolidatedBranchStockRowModel {
+  final String branchId;
+  final String branchName;
+  final String branchCode;
+  final int stockedSkus;
+  final int unitsOnHand;
+  final int unitsReserved;
+  final int unitsPendingTransfer;
+  final int unitsAvailable;
+  final int incomingDispatches;
+  final double inventoryCashValue;
+  final double? inventoryCostValue;
+
+  const ConsolidatedBranchStockRowModel({
+    required this.branchId,
+    required this.branchName,
+    this.branchCode = '',
+    this.stockedSkus = 0,
+    this.unitsOnHand = 0,
+    this.unitsReserved = 0,
+    this.unitsPendingTransfer = 0,
+    this.unitsAvailable = 0,
+    this.incomingDispatches = 0,
+    this.inventoryCashValue = 0.0,
+    this.inventoryCostValue,
+  });
+
+  factory ConsolidatedBranchStockRowModel.fromJson(Map<String, dynamic> j) =>
+      ConsolidatedBranchStockRowModel(
+        branchId: j['branch_id']?.toString() ?? '',
+        branchName: j['branch_name']?.toString() ?? 'Branch',
+        branchCode: j['branch_code']?.toString() ?? '',
+        stockedSkus: (j['stocked_skus'] as num?)?.toInt() ?? 0,
+        unitsOnHand: (j['units_on_hand'] as num?)?.toInt() ?? 0,
+        unitsReserved: (j['units_reserved'] as num?)?.toInt() ?? 0,
+        unitsPendingTransfer: (j['units_pending_transfer'] as num?)?.toInt() ?? 0,
+        unitsAvailable: (j['units_available'] as num?)?.toInt() ?? 0,
+        incomingDispatches: (j['incoming_dispatches'] as num?)?.toInt() ?? 0,
+        inventoryCashValue: (j['inventory_cash_value'] as num?)?.toDouble() ?? 0.0,
+        inventoryCostValue: (j['inventory_cost_value'] as num?)?.toDouble(),
+      );
+}
+
+class ConsolidatedStockOverviewModel {
+  final Map<String, dynamic> hoSummary;
+  final List<Map<String, dynamic>> hoItems;
+  final List<ConsolidatedBranchStockRowModel> branches;
+  final Map<String, dynamic> institutionTotals;
+  final bool canSeeCost;
+
+  const ConsolidatedStockOverviewModel({
+    this.hoSummary = const {},
+    this.hoItems = const [],
+    this.branches = const [],
+    this.institutionTotals = const {},
+    this.canSeeCost = false,
+  });
+
+  factory ConsolidatedStockOverviewModel.fromJson(Map<String, dynamic> j) {
+    final hoW = Map<String, dynamic>.from((j['ho_warehouse'] as Map?) ?? const {});
+    final perms = Map<String, dynamic>.from((j['permissions'] as Map?) ?? const {});
+    return ConsolidatedStockOverviewModel(
+      hoSummary: Map<String, dynamic>.from((hoW['summary'] as Map?) ?? const {}),
+      hoItems: (hoW['items'] as List<dynamic>? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList(),
+      branches: (j['branches'] as List<dynamic>? ?? const [])
+          .whereType<Map>()
+          .map((e) => ConsolidatedBranchStockRowModel.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+      institutionTotals: Map<String, dynamic>.from((j['institution_totals'] as Map?) ?? const {}),
+      canSeeCost: perms['can_see_cost'] == true,
+    );
+  }
+}
+
+class InstitutionMonthlyStockBranchRowModel {
+  final String branchId;
+  final String branchName;
+  final String status;
+  final int openingUnits;
+  final int receivedHoUnits;
+  final int receivedBranchUnits;
+  final int transferredOutUnits;
+  final int soldAssetLoanUnits;
+  final double soldAssetLoanRetailValue;
+  final int soldCashAndCarryUnits;
+  final double soldCashAndCarryRetailValue;
+  final int writeOffAndLossUnits;
+  final int countSurplusUnits;
+  final int closingUnitsOnHand;
+  final int closingUnitsAvailable;
+  final double closingRetailValue;
+
+  const InstitutionMonthlyStockBranchRowModel({
+    required this.branchId,
+    required this.branchName,
+    this.status = 'DRAFT',
+    this.openingUnits = 0,
+    this.receivedHoUnits = 0,
+    this.receivedBranchUnits = 0,
+    this.transferredOutUnits = 0,
+    this.soldAssetLoanUnits = 0,
+    this.soldAssetLoanRetailValue = 0.0,
+    this.soldCashAndCarryUnits = 0,
+    this.soldCashAndCarryRetailValue = 0.0,
+    this.writeOffAndLossUnits = 0,
+    this.countSurplusUnits = 0,
+    this.closingUnitsOnHand = 0,
+    this.closingUnitsAvailable = 0,
+    this.closingRetailValue = 0.0,
+  });
+
+  factory InstitutionMonthlyStockBranchRowModel.fromJson(Map<String, dynamic> j) =>
+      InstitutionMonthlyStockBranchRowModel(
+        branchId: j['branch_id']?.toString() ?? '',
+        branchName: j['branch_name']?.toString() ?? 'Branch',
+        status: j['status']?.toString() ?? 'DRAFT',
+        openingUnits: (j['opening_units'] as num?)?.toInt() ?? 0,
+        receivedHoUnits: (j['received_ho_units'] as num?)?.toInt() ?? 0,
+        receivedBranchUnits: (j['received_branch_units'] as num?)?.toInt() ?? 0,
+        transferredOutUnits: (j['transferred_out_units'] as num?)?.toInt() ?? 0,
+        soldAssetLoanUnits: (j['sold_asset_loan_units'] as num?)?.toInt() ?? 0,
+        soldAssetLoanRetailValue: (j['sold_asset_loan_retail_value'] as num?)?.toDouble() ?? 0.0,
+        soldCashAndCarryUnits: (j['sold_cash_and_carry_units'] as num?)?.toInt() ?? 0,
+        soldCashAndCarryRetailValue: (j['sold_cash_and_carry_retail_value'] as num?)?.toDouble() ?? 0.0,
+        writeOffAndLossUnits: (j['write_off_and_loss_units'] as num?)?.toInt() ?? 0,
+        countSurplusUnits: (j['count_surplus_units'] as num?)?.toInt() ?? 0,
+        closingUnitsOnHand: (j['closing_units_on_hand'] as num?)?.toInt() ?? 0,
+        closingUnitsAvailable: (j['closing_units_available'] as num?)?.toInt() ?? 0,
+        closingRetailValue: (j['closing_retail_value'] as num?)?.toDouble() ?? 0.0,
+      );
+}
+
+class InstitutionMonthlyStockSummaryModel {
+  final int year;
+  final int month;
+  final String periodLabel;
+  final Map<String, dynamic> totals;
+  final Map<String, dynamic> hoWarehouse;
+  final List<InstitutionMonthlyStockBranchRowModel> branches;
+
+  const InstitutionMonthlyStockSummaryModel({
+    this.year = 2026,
+    this.month = 1,
+    this.periodLabel = '',
+    this.totals = const {},
+    this.hoWarehouse = const {},
+    this.branches = const [],
+  });
+
+  factory InstitutionMonthlyStockSummaryModel.fromJson(Map<String, dynamic> j) =>
+      InstitutionMonthlyStockSummaryModel(
+        year: (j['year'] as num?)?.toInt() ?? 2026,
+        month: (j['month'] as num?)?.toInt() ?? 1,
+        periodLabel: j['period_label']?.toString() ?? '',
+        totals: Map<String, dynamic>.from((j['totals'] as Map?) ?? const {}),
+        hoWarehouse: Map<String, dynamic>.from((j['ho_warehouse'] as Map?) ?? const {}),
+        branches: (j['branches'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map((e) => InstitutionMonthlyStockBranchRowModel.fromJson(Map<String, dynamic>.from(e)))
             .toList(),
       );
 }

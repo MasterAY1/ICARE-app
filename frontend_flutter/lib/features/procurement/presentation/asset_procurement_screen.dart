@@ -13,6 +13,7 @@ import '../../../core/widgets/icare_skeleton_loader.dart';
 import '../data/datasources/procurement_api_service.dart';
 import 'widgets/ho_stock_operations_tab.dart';
 import 'widgets/procurement_analytics_charts.dart';
+import '../../admin/presentation/widgets/sc_procurement_inventory_tabs.dart';
 
 /// Shared navigation & filter coordination providers so quick actions on
 /// ProcurementDashboardScreen can land directly on any Asset & Procurement tab.
@@ -206,7 +207,7 @@ class _AssetProcurementScreenState
     final authState = ref.watch(authControllerProvider);
     final user = authState is AuthStateAuthenticated ? authState.user : null;
     final canEdit = isProcurementOperatorRole(user);
-    final activeTab = ref.watch(activeProcurementTabProvider).clamp(0, 3);
+    final activeTab = ref.watch(activeProcurementTabProvider).clamp(0, canEdit ? 4 : 3);
 
     ref.listen<int>(procurementRefreshSignalProvider, (prev, next) {
       if (prev != next) {
@@ -625,6 +626,8 @@ class _AssetProcurementScreenState
       else
         (2, 'Branch Valuation & Movement Log', Icons.history_edu_outlined),
       (3, 'HO Warehouse & Approvals', Icons.warehouse_outlined),
+      if (canEdit)
+        (4, 'Valuation & Movement Log', Icons.history_edu_outlined),
     ];
 
     return Container(
@@ -767,6 +770,8 @@ class _AssetProcurementScreenState
           onParentReload: () => _loadData(silent: true),
           onFlash: ({String? success, String? error}) => _setFlash(success: success, error: error),
         );
+      case 4:
+        return _buildAdminAuditAndValuationTab(tokens, isMobile: isMobile);
       default:
         return const SizedBox.shrink();
     }
@@ -880,7 +885,25 @@ class _AssetProcurementScreenState
                       },
                     ),
                   ),
-                  if (canEdit)
+                  if (canEdit) ...[
+                    OutlinedButton.icon(
+                      onPressed: _matrixItems.isEmpty
+                          ? null
+                          : () async {
+                              final saved = await showDialog<bool>(
+                                context: context,
+                                builder: (_) => BulkCostPricingDialog(
+                                  catalogRows: filtered,
+                                  allCatalogRows: _matrixItems,
+                                  api: ref.read(procurementApiServiceProvider),
+                                  onSaved: (msg) => _setFlash(success: msg),
+                                ),
+                              );
+                              if (saved == true) await _loadData(silent: true);
+                            },
+                      icon: const Icon(Icons.price_change_outlined, size: 17),
+                      label: const Text('Bulk Cost Price Setup'),
+                    ),
                     ElevatedButton.icon(
                       onPressed: () => _openCatalogItemModal(tokens),
                       icon: const Icon(Icons.add, size: 17),
@@ -890,6 +913,7 @@ class _AssetProcurementScreenState
                         foregroundColor: Colors.white,
                       ),
                     ),
+                  ],
                 ],
               ),
               const SizedBox(height: 12),
@@ -930,7 +954,22 @@ class _AssetProcurementScreenState
           subtitle: canEdit
               ? 'Edit wholesale cost prices and approved Cash & Carry retail tiers across all catalog SKUs'
               : 'Read-only directory of approved wholesale cost prices, retail tiers, and available stock',
-          trailing: _paginationSummaryPill(tokens, startIdx, endIdx, totalCount),
+          trailing: Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (canEdit)
+                OutlinedButton.icon(
+                  onPressed: () {
+                    ref.read(activeProcurementTabProvider.notifier).state = 3;
+                  },
+                  icon: const Icon(Icons.local_shipping_outlined, size: 16),
+                  label: const Text('Dispatch from HO Warehouse'),
+                ),
+              _paginationSummaryPill(tokens, startIdx, endIdx, totalCount),
+            ],
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -1268,7 +1307,22 @@ class _AssetProcurementScreenState
           subtitle: canEdit
               ? 'Available physical units across all active ICARE branches with inter-branch dispatch controls'
               : 'Read-only view of available and reserved physical units across all active branches',
-          trailing: _paginationSummaryPill(tokens, startIdx, endIdx, totalCount),
+          trailing: Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (canEdit)
+                OutlinedButton.icon(
+                  onPressed: () {
+                    ref.read(activeProcurementTabProvider.notifier).state = 3;
+                  },
+                  icon: const Icon(Icons.local_shipping_outlined, size: 16),
+                  label: const Text('Dispatch from HO Warehouse'),
+                ),
+              _paginationSummaryPill(tokens, startIdx, endIdx, totalCount),
+            ],
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -1676,7 +1730,7 @@ class _AssetProcurementScreenState
                       ),
                     ),
                   Text(
-                    'Transfer Stock Between Branches',
+                    'Dispatch Inter-Branch Transfer Waybill',
                     style: TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w800,
@@ -1856,7 +1910,7 @@ class _AssetProcurementScreenState
                                   if (ctx.mounted) Navigator.of(ctx).pop();
                                   _setFlash(
                                     success:
-                                        'Transferred ${res['quantity']}x ${res['item_name']} from ${res['from_branch_name']} to ${res['to_branch_name']} (Ref: ${res['reference_code']}).',
+                                        'Dispatched ${res['quantity']}x ${res['item_name']} from ${res['from_branch_name']} to ${res['to_branch_name']} (Waybill: ${res['reference_code']} · In-Transit awaiting BM confirmation).',
                                   );
                                   await _loadData(silent: true);
                                 } catch (e) {
@@ -1898,7 +1952,6 @@ class _AssetProcurementScreenState
   }
 
   Widget _buildGrnForm(IcareSurfaceTokens tokens) {
-    final branches = _branches;
     final allSkus = _matrixItems;
     final totalUnits = _grnLines.fold<int>(
         0, (s, l) => s + ((l['quantity_received'] as num?)?.toInt() ?? 0));
@@ -1912,7 +1965,7 @@ class _AssetProcurementScreenState
       tokens: tokens,
       title: 'Goods Received Note (New Stock Entry)',
       subtitle:
-          'Log supplier deliveries to any branch. Enter supplier unit cost when known, or leave blank until cost sheet is ready.',
+          'Log supplier deliveries strictly into Head Office Central Warehouse. Enter supplier unit cost when known or update in Bulk Cost Price Setup.',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1921,27 +1974,24 @@ class _AssetProcurementScreenState
             runSpacing: 12,
             children: [
               SizedBox(
-                width: 260,
+                width: 280,
                 child: DropdownButtonFormField<String>(
-                  key: ValueKey('grn_dest_$_grnBranchId'),
-                  initialValue: _grnBranchId ?? 'HO_WAREHOUSE',
+                  key: const ValueKey('grn_dest_HO_WAREHOUSE'),
+                  initialValue: 'HO_WAREHOUSE',
                   isExpanded: true,
                   dropdownColor: tokens.surfaceElevated,
                   decoration: const InputDecoration(
-                    labelText: 'Receiving Location',
+                    labelText: 'Receiving Location (HO Central Intake)',
+                    helperText: 'All supplier deliveries enter HO Central Warehouse first',
                     border: OutlineInputBorder(),
                   ),
-                  items: [
-                    const DropdownMenuItem(
+                  items: const [
+                    DropdownMenuItem(
                       value: 'HO_WAREHOUSE',
                       child: Text('Head Office Central Warehouse'),
                     ),
-                    ...branches.map((b) => DropdownMenuItem(
-                          value: b['branch_id'].toString(),
-                          child: Text(b['name'].toString()),
-                        )),
                   ],
-                  onChanged: (v) => setState(() => _grnBranchId = v),
+                  onChanged: (_) => setState(() => _grnBranchId = 'HO_WAREHOUSE'),
                 ),
               ),
               SizedBox(

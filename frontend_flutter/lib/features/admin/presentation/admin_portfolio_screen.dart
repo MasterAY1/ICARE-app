@@ -22,13 +22,14 @@ class AdminPortfolioScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final year = ref.watch(adminPortfolioYearProvider);
+    final perfQuery = AdminPerfQuery(period: 'ytd', year: year);
     ref.listen<int>(globalRefreshSignalProvider, (prev, next) {
       if (next != prev) {
-        ref.invalidate(institutionPerformanceProvider(year));
+        ref.invalidate(institutionPerformanceProvider(perfQuery));
       }
     });
 
-    final perfAsync = ref.watch(institutionPerformanceProvider(year));
+    final perfAsync = ref.watch(institutionPerformanceProvider(perfQuery));
     final screenWidth = MediaQuery.of(context).size.width;
     final isMobile = screenWidth < 768;
     final tokens = IcareSurfaceTokens.of(context);
@@ -39,7 +40,7 @@ class AdminPortfolioScreen extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // 1. Executive Screen Header
-          _buildScreenHeader(context, ref, tokens, year, isMobile),
+          _buildScreenHeader(context, ref, tokens, year, perfQuery, isMobile),
           const SizedBox(height: 18),
 
           perfAsync.when(
@@ -50,7 +51,7 @@ class AdminPortfolioScreen extends ConsumerWidget {
                 tokens,
                 details.title,
                 details.message,
-                () => ref.invalidate(institutionPerformanceProvider(year)),
+                () => ref.invalidate(institutionPerformanceProvider(perfQuery)),
               );
             },
             data: (data) {
@@ -95,7 +96,12 @@ class AdminPortfolioScreen extends ConsumerWidget {
   // 1. SCREEN HEADER
   // =========================================================================
   Widget _buildScreenHeader(
-      BuildContext context, WidgetRef ref, IcareSurfaceTokens tokens, int year, bool isMobile) {
+      BuildContext context,
+      WidgetRef ref,
+      IcareSurfaceTokens tokens,
+      int year,
+      AdminPerfQuery perfQuery,
+      bool isMobile) {
     final controls = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -144,7 +150,7 @@ class AdminPortfolioScreen extends ConsumerWidget {
         ),
         const SizedBox(width: 8),
         IconButton(
-          onPressed: () => ref.invalidate(institutionPerformanceProvider(year)),
+          onPressed: () => ref.invalidate(institutionPerformanceProvider(perfQuery)),
           icon: Icon(Icons.refresh, size: 18, color: tokens.textSecondary),
           tooltip: 'Refresh Portfolio',
           visualDensity: VisualDensity.compact,
@@ -231,9 +237,9 @@ class AdminPortfolioScreen extends ConsumerWidget {
             ),
             _buildMetricCard(
               tokens: tokens,
-              title: 'EARLY FULL PAYOFFS',
-              value: CurrencyFormatter.formatNaira(summary.totalFullPayoffsAmount),
-              subtitle: '${summary.totalFullPayoffsCount} Accounts Settled',
+              title: 'FULL LOAN COMPLETIONS',
+              value: CurrencyFormatter.formatNaira(summary.totalFullCompletionsAmount),
+              subtitle: '${summary.totalFullCompletionsCount} Accounts Settled',
               icon: Icons.check_circle_outline,
               iconColor: tokens.successDot,
               width: w,
@@ -494,7 +500,7 @@ class AdminPortfolioScreen extends ConsumerWidget {
                 DataColumn(label: Text('Rank', style: colStyle)),
                 DataColumn(label: Text('Branch', style: colStyle)),
                 DataColumn(label: Text('Disbursed', style: colStyle)),
-                DataColumn(label: Text('Active vs Payoffs', style: colStyle)),
+                DataColumn(label: Text('Active vs Completions', style: colStyle)),
                 DataColumn(label: Text('Overdue Arrears', style: colStyle)),
                 DataColumn(label: Text('Overdue Recovered', style: colStyle)),
                 DataColumn(label: Text('Net Savings', style: colStyle)),
@@ -550,7 +556,7 @@ class AdminPortfolioScreen extends ConsumerWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '${b.activeMembers} Active · ${b.fullPayoffsCount} Settled',
+                            '${b.activeMembers} Active · ${b.fullCompletionsCount} Settled',
                             style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: tokens.textPrimary),
                           ),
                           Text(

@@ -161,26 +161,24 @@ def receive_stock_batch(
     current_user: CurrentUser = Depends(require_role_with_super_admin(_WRITE_ROLES)),
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ) -> Dict[str, Any]:
-    """Records supplier GRN stock receipts (into HO Warehouse or branch) and updates Weighted Average Cost."""
-    eff_dest = (
-        "HO_WAREHOUSE"
-        if (
-            str(payload.destination_type or "").strip().upper() == "HO_WAREHOUSE"
-            or not payload.branch_id
-            or str(payload.branch_id).strip().upper() == "HO_WAREHOUSE"
+    """Records supplier GRN stock receipts strictly into Head Office Central Warehouse and updates Weighted Average Cost."""
+    dest_raw = str(payload.destination_type or "").strip().upper()
+    branch_raw = str(payload.branch_id or "").strip()
+    if dest_raw == "BRANCH" or (branch_raw and branch_raw.upper() != "HO_WAREHOUSE"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Supplier GRN receipts must enter Head Office Central Warehouse first; dispatch to branches via approved HO waybills.",
         )
-        else "BRANCH"
-    )
     try:
         res = AssetInventoryService.receive_stock_batch(
             uow=uow,
-            branch_id=payload.branch_id,
+            branch_id=None,
             items=[ln.model_dump() for ln in payload.items],
             reference_code=payload.reference_code or "",
             supplier_name=payload.supplier_name or "",
             remarks=payload.remarks or "",
             performed_by=current_user.username,
-            destination_type=eff_dest,
+            destination_type="HO_WAREHOUSE",
         )
     except ValueError as ve:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
@@ -191,8 +189,13 @@ def receive_stock_batch(
         uow,
         current_user,
         "PROCUREMENT_RECEIVE_STOCK",
-        f"Received {res['total_units_received']} unit(s) across {res['total_lines']} SKU(s) at {res['branch_name']} (Ref: {res.get('reference_code') or 'N/A'})",
-        "ho_warehouse_inventory" if eff_dest == "HO_WAREHOUSE" else "branch_asset_inventory",
+        (
+            f"Received {res.get('total_units_received', 0)} unit(s) across "
+            f"{res.get('total_lines') or res.get('items_count') or 1} SKU(s) at "
+            f"{res.get('branch_name') or res.get('location_name') or 'Head Office Central Warehouse'} "
+            f"(Ref: {res.get('reference_code') or 'N/A'})"
+        ),
+        "ho_warehouse_inventory",
         str(res.get("branch_id") or "HO_WAREHOUSE"),
     )
     return res
@@ -204,30 +207,50 @@ def transfer_stock_between_branches(
     current_user: CurrentUser = Depends(require_role_with_super_admin(_WRITE_ROLES)),
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ) -> Dict[str, Any]:
-    """Transfers available physical stock from one branch to another."""
+    """Dispatches available physical stock from one branch to another via an auditable IN_TRANSIT waybill."""
     try:
-        res = AssetInventoryService.transfer_stock_between_branches(
+        note_text = str(payload.remarks or "").strip() or "HO inter-branch stock transfer dispatch"
+        if len(note_text) < 3:
+            note_text = f"Inter-branch dispatch: {note_text}"
+        dispatch_res = BranchStockService.request_inter_branch_transfer(
             uow=uow,
-            from_branch_id=payload.from_branch_id,
-            to_branch_id=payload.to_branch_id,
-            item_id=payload.item_id,
-            quantity=payload.quantity,
-            reference_code=payload.reference_code or "",
-            remarks=payload.remarks or "",
-            performed_by=current_user.username,
+            current_user=current_user,
+            payload={
+                "source_branch_id": payload.from_branch_id,
+                "destination_branch_id": payload.to_branch_id,
+                "waybill_code": (payload.reference_code or "").strip() or None,
+                "notes": note_text,
+                "auto_dispatch": True,
+                "items": [{"item_id": payload.item_id, "quantity": payload.quantity}],
+            },
         )
+    except PermissionError as pe:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(pe))
     except ValueError as ve:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
     except RuntimeError as re_err:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(re_err))
 
+    lines = dispatch_res.get("lines") or []
+    first_line = lines[0] if lines else {}
+    res = {
+        **dispatch_res,
+        "item_id": str(first_line.get("item_id") or payload.item_id),
+        "sku_code": str(first_line.get("sku_code") or ""),
+        "item_name": str(first_line.get("item_name") or ""),
+        "quantity": int(first_line.get("quantity") or payload.quantity),
+        "from_branch_name": str(dispatch_res.get("source_branch_name") or ""),
+        "to_branch_name": str(dispatch_res.get("destination_branch_name") or ""),
+        "reference_code": str(dispatch_res.get("waybill_code") or payload.reference_code or ""),
+    }
+
     _record_audit(
         uow,
         current_user,
         "PROCUREMENT_TRANSFER_STOCK",
-        f"Transferred {res['quantity']}x {res['item_name']} ({res['sku_code']}) from {res['from_branch_name']} to {res['to_branch_name']} (Ref: {res['reference_code']})",
-        "asset_stock_movements",
-        res["item_id"],
+        f"Dispatched {res['quantity']}x {res['item_name']} ({res['sku_code']}) from {res['from_branch_name']} to {res['to_branch_name']} (Waybill: {res['reference_code']}, status IN_TRANSIT)",
+        "stock_dispatches",
+        str(dispatch_res.get("dispatch_id") or res["item_id"]),
     )
     return res
 
@@ -238,7 +261,7 @@ def record_stock_write_off(
     current_user: CurrentUser = Depends(require_role_with_super_admin(_WRITE_ROLES)),
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ) -> Dict[str, Any]:
-    """Records damaged or lost physical stock write-offs for P&L loss tracking."""
+    """Records damaged or lost physical stock write-offs for P&L loss tracking and audit logging."""
     try:
         res = AssetInventoryService.record_stock_write_off(
             uow=uow,
@@ -253,6 +276,37 @@ def record_stock_write_off(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
     except RuntimeError as re_err:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(re_err))
+
+    try:
+        import uuid as _uuid
+        from datetime import datetime, timezone
+
+        qty = int(res.get("quantity_written_off") or payload.quantity or 0)
+        new_oh = int(res.get("new_on_hand") or 0)
+        sys_qty = new_oh + qty
+        now_iso = datetime.now(timezone.utc).isoformat()
+        uow.client.table("stock_adjustment_requests").insert(
+            {
+                "request_id": str(_uuid.uuid4()),
+                "request_code": str(res.get("reference_code") or f"WO-{_uuid.uuid4().hex[:6].upper()}"),
+                "branch_id": str(res.get("branch_id") or payload.branch_id),
+                "item_id": str(res.get("item_id") or payload.item_id),
+                "request_type": "DAMAGE_WRITE_OFF",
+                "system_quantity": sys_qty,
+                "counted_quantity": new_oh,
+                "quantity_delta": -qty,
+                "reason": str(payload.reason or "").strip(),
+                "evidence_note": f"Posted directly by {current_user.username}",
+                "status": "APPROVED",
+                "requested_by_name": getattr(current_user, "full_name", None) or current_user.username,
+                "reviewed_by_name": getattr(current_user, "full_name", None) or current_user.username,
+                "reviewed_at": now_iso,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            }
+        ).execute()
+    except Exception:
+        pass
 
     _record_audit(
         uow,

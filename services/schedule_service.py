@@ -257,8 +257,12 @@ class ScheduleService:
                 current_due_date = current_anchor
             elif cycle == "Weekly":
                 current_anchor += timedelta(weeks=1)
-                # Preserve group meeting weekday anchor; only shift due date to next working day if holiday/closure
-                current_due_date = get_next_working_day(current_anchor)
+                # Shift closed Weekly meeting days to the next open occurrence of that same weekday
+                guard = 0
+                while not is_working_day(current_anchor) and guard < 52:
+                    current_anchor += timedelta(weeks=1)
+                    guard += 1
+                current_due_date = current_anchor
             elif cycle == "Monthly":
                 current_anchor = add_months(base_date, i)
                 # For monthly, push forward to nearest valid working day
@@ -568,7 +572,11 @@ class ScheduleService:
                     d_gen = anchor
                 elif cycle == "Weekly":
                     anchor = anchor + timedelta(weeks=1)
-                    d_gen = ScheduleService._get_next_working_day_date(anchor, holiday_map, closures)
+                    guard = 0
+                    while not ScheduleService._is_working_day_date(anchor, holiday_map, closures) and guard < 52:
+                        anchor = anchor + timedelta(weeks=1)
+                        guard += 1
+                    d_gen = anchor
                 else:  # Monthly
                     if sorted_rows and max_sch_date:
                         raw_m = ScheduleService.add_months(max_sch_date, idx - existing_count)
@@ -963,8 +971,12 @@ class ScheduleService:
                         cand = last_due_date + timedelta(weeks=1)
                     else:
                         cand = old_due
-                    new_due = get_next_working_day(cand)
-                    last_due_date = cand
+                    guard = 0
+                    while not is_working_day(cand) and guard < 52:
+                        cand = cand + timedelta(weeks=1)
+                        guard += 1
+                    new_due = cand
+                    last_due_date = new_due
                 elif cycle_type == "Monthly":
                     if not is_working_day(old_due):
                         new_due = get_next_working_day(old_due)

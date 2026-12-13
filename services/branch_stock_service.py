@@ -482,6 +482,38 @@ class BranchStockService:
             summary_out["total_inventory_cost_value"] = round(val_cost, 2)
 
         all_dests = sorted(scope["all_ops_map"].values(), key=lambda x: x["name"].lower())
+        # Read-only Head Office Central Warehouse availability for dual-tier visibility
+        ho_items_out: List[Dict[str, Any]] = []
+        ho_tot_oh = 0
+        ho_stocked = 0
+        ho_val_cash = 0.0
+        try:
+            cats_ho, _, _ = cls._load_catalog_maps(uow)
+            ho_map = cls._fetch_ho_inv_map(uow)
+            for c in cats_ho:
+                iid = str(c["item_id"])
+                hv = ho_map.get(iid, {})
+                oh = int(hv.get("quantity_on_hand") or 0)
+                ho_tot_oh += oh
+                if oh > 0:
+                    ho_stocked += 1
+                    cash_p = float(c.get("cash_and_carry_price") or 0.0)
+                    ho_val_cash += oh * cash_p
+                    ho_items_out.append({
+                        "item_id": iid,
+                        "sku_code": str(c.get("sku_code") or ""),
+                        "category": str(c.get("category") or "UNCATEGORIZED"),
+                        "item_name": str(c.get("item_name") or ""),
+                        "quantity_on_hand": oh,
+                        "quantity_available": oh,
+                        "cash_and_carry_price": cash_p,
+                        "easy_buy_60d_price": float(c.get("easy_buy_60d_price") or 0.0),
+                        "easy_buy_120d_price": float(c.get("easy_buy_120d_price") or 0.0),
+                    })
+            ho_items_out.sort(key=lambda x: (-x["quantity_on_hand"], x["category"], x["item_name"]))
+        except Exception:
+            pass
+
         result = {
             "branch_id": bid,
             "branch_name": scope["selected_branch_name"],
@@ -502,6 +534,13 @@ class BranchStockService:
             },
             "summary": summary_out,
             "items": filtered_items,
+            "ho_available_summary": {
+                "unit_name": "Head Office Central Warehouse",
+                "stocked_skus": ho_stocked,
+                "units_available": ho_tot_oh,
+                "inventory_cash_value": round(ho_val_cash, 2),
+            },
+            "ho_available_items": ho_items_out,
         }
         return result if scope["can_see_cost"] else _strip_cost_recursive(result)
 
@@ -664,6 +703,189 @@ class BranchStockService:
             },
             "items": items_out,
         }
+
+    @classmethod
+    def get_consolidated_overview(
+        cls,
+        uow: SupabaseUnitOfWork,
+        current_user: CurrentUser,
+        category: Optional[str] = None,
+        search: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Consolidated Head Office + Multi-Branch Stock Inventory overview.
+        Accessible by Admin, Procurement Officer, Director, Auditor, Account Manager, and AM (supervised area).
+        """
+        scope = cls._resolve_scope(uow, current_user)
+        if scope["role"] not in ("Admin", "Procurement Officer", "Director", "Auditor", "Account Manager", "Area Manager"):
+            raise PermissionError("Only multi-branch or Head Office roles can inspect consolidated stock inventory.")
+
+        cats, by_id, _ = cls._load_catalog_maps(uow)
+        ho_map = cls._fetch_ho_inv_map(uow)
+        cat_filter = str(category or "").strip().upper()
+        q_filter = str(search or "").strip().lower()
+
+        # 1. HO Central Warehouse items & summary
+        ho_items: List[Dict[str, Any]] = []
+        ho_oh = 0
+        ho_transit = 0
+        ho_stocked = 0
+        ho_val_cash = 0.0
+        ho_val_cost = 0.0
+        for c in cats:
+            iid = str(c["item_id"])
+            hv = ho_map.get(iid, {})
+            oh = int(hv.get("quantity_on_hand") or 0)
+            tr = int(hv.get("quantity_in_transit_out") or 0)
+            pricing = _compute_pricing_metrics(
+                c.get("unit_cost_price"),
+                c.get("cash_and_carry_price"),
+                c.get("easy_buy_60d_price"),
+                c.get("easy_buy_120d_price"),
+            )
+            if oh > 0:
+                ho_stocked += 1
+            ho_oh += oh
+            ho_transit += tr
+            ho_val_cost += oh * pricing["unit_cost_price"]
+            ho_val_cash += oh * pricing["cash_and_carry_price"]
+
+            cat_name = str(c.get("category") or "UNCATEGORIZED")
+            if cat_filter and cat_filter != "ALL" and cat_name.upper() != cat_filter:
+                continue
+            if q_filter and q_filter not in f"{c.get('item_name', '')} {c.get('sku_code', '')} {cat_name}".lower():
+                continue
+            ho_items.append({
+                "item_id": iid,
+                "sku_code": str(c.get("sku_code") or ""),
+                "category": cat_name,
+                "item_name": str(c.get("item_name") or ""),
+                **pricing,
+                "quantity_on_hand": oh,
+                "quantity_in_transit_out": tr,
+                "quantity_available": oh,
+                "reorder_level": int(hv.get("reorder_level") or 0),
+            })
+        ho_items.sort(key=lambda x: (-x["quantity_on_hand"], x["category"], x["item_name"]))
+
+        # 2. Per-Branch Stock Summaries (batch query over branch_asset_inventory)
+        permitted = scope["permitted_branches"]
+        permitted_ids = {b["branch_id"] for b in permitted}
+        all_branch_inv = AssetInventoryService._safe_optional_rows(uow, "branch_asset_inventory")
+        by_branch_inv: Dict[str, List[dict]] = {bid: [] for bid in permitted_ids}
+        for row in all_branch_inv:
+            bid_r = str(row.get("branch_id") or "")
+            if bid_r in by_branch_inv:
+                by_branch_inv[bid_r].append(row)
+
+        dispatches = AssetInventoryService._safe_optional_rows(uow, "stock_dispatches")
+        incoming_by_branch: Dict[str, int] = {}
+        for d in dispatches:
+            if str(d.get("status") or "") == "IN_TRANSIT":
+                dest = str(d.get("destination_branch_id") or "")
+                if dest in permitted_ids:
+                    incoming_by_branch[dest] = incoming_by_branch.get(dest, 0) + 1
+
+        branches_out: List[Dict[str, Any]] = []
+        tot_br_oh = 0
+        tot_br_resv = 0
+        tot_br_avail = 0
+        tot_br_cash_val = 0.0
+        tot_br_cost_val = 0.0
+
+        for b in permitted:
+            bid = b["branch_id"]
+            b_rows = by_branch_inv.get(bid, [])
+            b_oh = 0
+            b_resv = 0
+            b_ptrf = 0
+            b_avail = 0
+            b_stocked = 0
+            b_cash_v = 0.0
+            b_cost_v = 0.0
+            for r in b_rows:
+                iid = str(r.get("item_id") or "")
+                cat = by_id.get(iid, {})
+                cat_name = str(cat.get("category") or "")
+                if cat_filter and cat_filter != "ALL" and cat_name.upper() != cat_filter:
+                    continue
+                if q_filter and q_filter not in f"{cat.get('item_name', '')} {cat.get('sku_code', '')} {cat_name}".lower():
+                    continue
+                oh = int(r.get("quantity_on_hand") or 0)
+                rsv = int(r.get("quantity_reserved") or 0)
+                ptrf = int(r.get("quantity_pending_transfer") or 0)
+                av = max(0, oh - rsv - ptrf)
+                b_oh += oh
+                b_resv += rsv
+                b_ptrf += ptrf
+                b_avail += av
+                if av > 0:
+                    b_stocked += 1
+                cash_p = float(cat.get("cash_and_carry_price") or 0.0)
+                cost_p = float(cat.get("unit_cost_price") or 0.0)
+                b_cash_v += av * cash_p
+                b_cost_v += oh * cost_p
+
+            tot_br_oh += b_oh
+            tot_br_resv += b_resv
+            tot_br_avail += b_avail
+            tot_br_cash_val += b_cash_v
+            tot_br_cost_val += b_cost_v
+
+            b_entry = {
+                "branch_id": bid,
+                "branch_name": b["name"],
+                "branch_code": b["code"],
+                "stocked_skus": b_stocked,
+                "units_on_hand": b_oh,
+                "units_reserved": b_resv,
+                "units_pending_transfer": b_ptrf,
+                "units_available": b_avail,
+                "incoming_dispatches": incoming_by_branch.get(bid, 0),
+                "inventory_cash_value": round(b_cash_v, 2),
+            }
+            if scope["can_see_cost"]:
+                b_entry["inventory_cost_value"] = round(b_cost_v, 2)
+            branches_out.append(b_entry)
+
+        branches_out.sort(key=lambda x: (-x["units_on_hand"], x["branch_name"].lower()))
+
+        ho_summary = {
+            "head_office_unit_id": HO_PROC_UNIT_ID,
+            "unit_name": "Procurement & Assets",
+            "total_catalog_skus": len(cats),
+            "stocked_skus": ho_stocked,
+            "units_on_hand": ho_oh,
+            "units_in_transit_out": ho_transit,
+            "units_available": ho_oh,
+            "inventory_cash_value": round(ho_val_cash, 2),
+        }
+        inst_totals = {
+            "branches_count": len(branches_out),
+            "ho_units_on_hand": ho_oh,
+            "branches_units_on_hand": tot_br_oh,
+            "branches_units_reserved": tot_br_resv,
+            "branches_units_available": tot_br_avail,
+            "combined_units_on_hand": ho_oh + tot_br_oh,
+            "combined_cash_value": round(ho_val_cash + tot_br_cash_val, 2),
+        }
+        if scope["can_see_cost"]:
+            ho_summary["inventory_cost_value"] = round(ho_val_cost, 2)
+            inst_totals["combined_cost_value"] = round(ho_val_cost + tot_br_cost_val, 2)
+
+        payload = {
+            "ho_warehouse": {
+                "summary": ho_summary,
+                "items": ho_items,
+            },
+            "branches": branches_out,
+            "institution_totals": inst_totals,
+            "permissions": {
+                "can_ho_approve": scope["can_ho_approve"],
+                "can_see_cost": scope["can_see_cost"],
+            },
+        }
+        return payload if scope["can_see_cost"] else _strip_cost_recursive(payload)
 
     @classmethod
     def update_ho_reorder_level(
@@ -2759,6 +2981,130 @@ class BranchStockService:
             )
         out.sort(key=lambda x: (x["year"], x["month"], x["branch_name"]), reverse=True)
         return {"items": out, "total": len(out)}
+
+    @classmethod
+    def get_institution_monthly_stock_summary(
+        cls,
+        uow: SupabaseUnitOfWork,
+        current_user: CurrentUser,
+        year: int,
+        month: int,
+    ) -> Dict[str, Any]:
+        """
+        Head Office Consolidated Monthly Asset Stock Report across all scoped operational
+        branches (merging persisted verified/locked reports with live DRAFT snapshots) + HO totals.
+        """
+        scope = cls._resolve_scope(uow, current_user)
+        if scope["role"] not in ("Admin", "Procurement Officer", "Director", "Auditor", "Account Manager", "Area Manager"):
+            raise PermissionError("Only multi-branch or Head Office roles can access the consolidated monthly stock report.")
+
+        existing_rows = AssetInventoryService._safe_optional_rows(uow, "branch_monthly_stock_reports")
+        rec_by_branch = {
+            str(r.get("branch_id") or ""): r
+            for r in existing_rows
+            if int(r.get("year") or 0) == year and int(r.get("month") or 0) == month
+        }
+
+        branch_reports: List[Dict[str, Any]] = []
+        totals = {
+            "opening_units": 0,
+            "received_ho_units": 0,
+            "received_branch_units": 0,
+            "transferred_out_units": 0,
+            "sold_asset_loan_units": 0,
+            "sold_asset_loan_retail_value": 0.0,
+            "sold_cash_and_carry_units": 0,
+            "sold_cash_and_carry_retail_value": 0.0,
+            "write_off_and_loss_units": 0,
+            "count_surplus_units": 0,
+            "closing_units_on_hand": 0,
+            "closing_units_reserved": 0,
+            "closing_units_available": 0,
+            "closing_retail_value": 0.0,
+        }
+
+        for b in scope["permitted_branches"]:
+            bid = b["branch_id"]
+            bname = b["name"]
+            rec = rec_by_branch.get(bid)
+            if rec and str(rec.get("status") or "") in ("BM_SUBMITTED", "PROCUREMENT_VERIFIED", "LOCKED"):
+                entry = {
+                    "report_id": str(rec.get("report_id") or ""),
+                    "branch_id": bid,
+                    "branch_name": bname,
+                    "status": str(rec.get("status") or "DRAFT"),
+                    "opening_units": int(rec.get("opening_units") or 0),
+                    "received_ho_units": int(rec.get("received_ho_units") or 0),
+                    "received_branch_units": int(rec.get("received_branch_units") or 0),
+                    "transferred_out_units": int(rec.get("transferred_out_units") or 0),
+                    "sold_asset_loan_units": int(rec.get("sold_asset_loan_units") or 0),
+                    "sold_asset_loan_retail_value": float(rec.get("sold_asset_loan_retail_value") or 0.0),
+                    "sold_cash_and_carry_units": int(rec.get("sold_cash_and_carry_units") or 0),
+                    "sold_cash_and_carry_retail_value": float(rec.get("sold_cash_and_carry_retail_value") or 0.0),
+                    "write_off_and_loss_units": int(rec.get("write_off_and_loss_units") or 0),
+                    "count_surplus_units": int(rec.get("count_surplus_units") or 0),
+                    "closing_units_on_hand": int(rec.get("closing_units_on_hand") or 0),
+                    "closing_units_reserved": int(rec.get("closing_units_reserved") or 0),
+                    "closing_units_available": int(rec.get("closing_units_available") or 0),
+                    "closing_retail_value": float(rec.get("closing_retail_value") or 0.0),
+                    "bm_submitted_by_name": rec.get("bm_submitted_by_name"),
+                    "verified_by_name": rec.get("verified_by_name"),
+                    "can_ho_review": bool(scope["can_ho_approve"] and str(rec.get("status") or "") in ("BM_SUBMITTED", "PROCUREMENT_VERIFIED")),
+                }
+            else:
+                snap = cls._compute_monthly_snapshot(uow, bid, bname, year, month)
+                entry = {
+                    "report_id": str(rec.get("report_id") or "") if rec else "",
+                    "branch_id": bid,
+                    "branch_name": bname,
+                    "status": str(rec.get("status") or "DRAFT") if rec else "DRAFT",
+                    "opening_units": int(snap.get("opening_units") or 0),
+                    "received_ho_units": int(snap.get("received_ho_units") or 0),
+                    "received_branch_units": int(snap.get("received_branch_units") or 0),
+                    "transferred_out_units": int(snap.get("transferred_out_units") or 0),
+                    "sold_asset_loan_units": int(snap.get("sold_asset_loan_units") or 0),
+                    "sold_asset_loan_retail_value": float(snap.get("sold_asset_loan_retail_value") or 0.0),
+                    "sold_cash_and_carry_units": int(snap.get("sold_cash_and_carry_units") or 0),
+                    "sold_cash_and_carry_retail_value": float(snap.get("sold_cash_and_carry_retail_value") or 0.0),
+                    "write_off_and_loss_units": int(snap.get("write_off_and_loss_units") or 0),
+                    "count_surplus_units": int(snap.get("count_surplus_units") or 0),
+                    "closing_units_on_hand": int(snap.get("closing_units_on_hand") or 0),
+                    "closing_units_reserved": int(snap.get("closing_units_reserved") or 0),
+                    "closing_units_available": int(snap.get("closing_units_available") or 0),
+                    "closing_retail_value": float(snap.get("closing_retail_value") or 0.0),
+                    "bm_submitted_by_name": rec.get("bm_submitted_by_name") if rec else None,
+                    "verified_by_name": rec.get("verified_by_name") if rec else None,
+                    "can_ho_review": False,
+                }
+            branch_reports.append(entry)
+            for k in totals:
+                totals[k] += entry[k]
+
+        for k in ("sold_asset_loan_retail_value", "sold_cash_and_carry_retail_value", "closing_retail_value"):
+            totals[k] = round(totals[k], 2)
+
+        # Include HO Central Warehouse stock position
+        ho_map = cls._fetch_ho_inv_map(uow)
+        _, by_id, _ = cls._load_catalog_maps(uow)
+        ho_units = 0
+        ho_cash_val = 0.0
+        for iid, hv in ho_map.items():
+            oh = int(hv.get("quantity_on_hand") or 0)
+            ho_units += oh
+            ho_cash_val += oh * float((by_id.get(iid) or {}).get("cash_and_carry_price") or 0.0)
+
+        out = {
+            "year": year,
+            "month": month,
+            "period_label": f"{calendar.month_name[month]} {year}",
+            "totals": totals,
+            "ho_warehouse": {
+                "units_on_hand": ho_units,
+                "closing_retail_value": round(ho_cash_val, 2),
+            },
+            "branches": sorted(branch_reports, key=lambda x: x["branch_name"].lower()),
+        }
+        return out if scope["can_see_cost"] else _strip_cost_recursive(out)
 
     @classmethod
     def submit_monthly_stock_report(

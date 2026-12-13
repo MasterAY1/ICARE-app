@@ -11,6 +11,7 @@ import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_metric_card.dart';
 import '../../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../../core/widgets/icare_status_badge.dart';
+import '../../../shared/presentation/co_app_scaffold.dart';
 import '../../data/datasources/reports_api_service.dart';
 import '../../data/models/report_models.dart';
 import 'am_regional_analytics_charts.dart';
@@ -19,6 +20,7 @@ import 'report_export_actions.dart';
 
 /// Filter options within Area Manager's BM-Submitted Review & Sign-Off Queue.
 enum AmSubmissionQueueFilter {
+  allAssigned,
   submittedOnly,
   awaitingSignOff,
   endorsedAndSealed,
@@ -129,7 +131,7 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
   final NumberFormat _intFmt = NumberFormat('#,##0');
   final DateFormat _dateFmt = DateFormat('yyyy-MM-dd');
 
-  AmSubmissionQueueFilter _queueFilter = AmSubmissionQueueFilter.submittedOnly;
+  AmSubmissionQueueFilter _queueFilter = AmSubmissionQueueFilter.allAssigned;
   bool _showMoreRegionalMetrics = false;
   bool _showMoreBranchMetrics = false;
   bool _showRawMatrixTableOnMobile = false;
@@ -353,38 +355,69 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final bool isCompact = constraints.maxWidth < 680;
-          final Widget scopeChip = Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: const Color(0xFF6EE7B7).withValues(alpha: 0.35),
-              ),
-            ),
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
+          final Widget scopeChip = Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () {
+                  ref.read(activeCoPageProvider.notifier).state =
+                      'B/F Cutover Workbench';
+                },
+                icon: const Icon(
                   Icons.verified_user_outlined,
-                  size: 16,
-                  color: Color(0xFF6EE7B7),
+                  size: 15,
+                  color: Color(0xFFECFDF5),
                 ),
-                SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    'BM-SUBMITTED REVIEW & DISTRICT SCOPE',
-                    softWrap: true,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.6,
-                      color: Color(0xFFECFDF5),
-                    ),
+                label: const Text(
+                  'B/F Cutover Workbench',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFECFDF5),
                   ),
                 ),
-              ],
-            ),
+                style: OutlinedButton.styleFrom(
+                  side: BorderSide(
+                    color: const Color(0xFF6EE7B7).withValues(alpha: 0.45),
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: const Color(0xFF6EE7B7).withValues(alpha: 0.35),
+                  ),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.verified_user_outlined,
+                      size: 16,
+                      color: Color(0xFF6EE7B7),
+                    ),
+                    SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        'REGIONAL SUPERVISION & B/F CONTROL',
+                        softWrap: true,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.6,
+                          color: Color(0xFFECFDF5),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           );
 
           const Widget headerText = Column(
@@ -989,6 +1022,8 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
     final List<MonthlyWorkflowPendingBranchModel> filtered =
         allSubmissions.where((item) {
       switch (_queueFilter) {
+        case AmSubmissionQueueFilter.allAssigned:
+          break;
         case AmSubmissionQueueFilter.submittedOnly:
           if (item.status == 'DRAFT') return false;
           break;
@@ -1063,6 +1098,16 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
                     spacing: 6,
                     runSpacing: 6,
                     children: [
+                      _QueueFilterPill(
+                        label: 'All Assigned (${allSubmissions.length})',
+                        selected: _queueFilter ==
+                            AmSubmissionQueueFilter.allAssigned,
+                        tokens: tokens,
+                        onTap: () => setState(
+                          () => _queueFilter =
+                              AmSubmissionQueueFilter.allAssigned,
+                        ),
+                      ),
                       _QueueFilterPill(
                         label: 'Submitted Queue ($submittedCount)',
                         selected: _queueFilter ==

@@ -11,23 +11,25 @@ import '../../../../core/widgets/icare_status_badge.dart';
 import '../../data/datasources/admin_api_service.dart';
 import '../../data/models/admin_dashboard_models.dart';
 import '../admin_branch_detail_sheet.dart';
-import '../admin_dashboard_screen.dart';
 import 'admin_responsive.dart';
 import 'admin_risk_charts.dart';
 
 class AdminRiskTab extends ConsumerWidget {
   final AdminSize size;
+  final AdminRiskQuery riskQuery;
+  final AdminPerfQuery perfQuery;
 
   const AdminRiskTab({
     super.key,
     required this.size,
+    required this.riskQuery,
+    required this.perfQuery,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final riskAsync = ref.watch(adminRiskHealthProvider);
-    final year = ref.watch(adminPerformanceYearProvider);
-    final perfAsync = ref.watch(institutionPerformanceProvider(year));
+    final riskAsync = ref.watch(adminRiskHealthProvider(riskQuery));
+    final perfAsync = ref.watch(institutionPerformanceProvider(perfQuery));
     final tokens = IcareSurfaceTokens.of(context);
 
     return riskAsync.when(
@@ -50,27 +52,17 @@ class AdminRiskTab extends ConsumerWidget {
           ),
           child: Row(
             children: [
-              Icon(
-                Icons.error_outline,
-                color: tokens.dangerDot,
-                size: 20,
-              ),
+              Icon(Icons.error_outline, color: tokens.dangerDot, size: 20),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
                   '${errorDetails.title}: ${errorDetails.message}',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: tokens.dangerText,
-                  ),
+                  style: TextStyle(fontSize: 12.5, color: tokens.dangerText),
                 ),
               ),
               TextButton(
-                onPressed: () => ref.invalidate(adminRiskHealthProvider),
-                child: const Text(
-                  'Retry',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
+                onPressed: () => ref.invalidate(adminRiskHealthProvider(riskQuery)),
+                child: const Text('Retry', style: TextStyle(fontWeight: FontWeight.w700)),
               ),
             ],
           ),
@@ -88,6 +80,8 @@ class AdminRiskTab extends ConsumerWidget {
             const SizedBox(height: 16),
             _buildRiskMetricsGrid(tokens, risk, size),
             const SizedBox(height: 16),
+            _buildAgingBucketsCard(tokens, risk, size),
+            const SizedBox(height: 16),
             AdminRiskAnalyticsCharts(
               risk: risk,
               branches: branches,
@@ -100,12 +94,7 @@ class AdminRiskTab extends ConsumerWidget {
             ),
             if (branches.isNotEmpty) ...[
               const SizedBox(height: 16),
-              _buildBranchRiskBreakdown(
-                context,
-                tokens,
-                branches,
-                size,
-              ),
+              _buildBranchRiskBreakdown(context, tokens, branches, size),
             ],
           ],
         );
@@ -113,7 +102,8 @@ class AdminRiskTab extends ConsumerWidget {
     );
   }
 
-  Widget _buildHeroRiskCard(IcareSurfaceTokens tokens, AdminRiskHealthModel risk, AdminSize size) {
+  Widget _buildHeroRiskCard(
+      IcareSurfaceTokens tokens, AdminRiskHealthModel risk, AdminSize size) {
     final parBand = classifyParHealth(risk.parPct);
     final accentColor = parBand.dotColor(tokens);
     final statusLabel = '${parBand.label} • ${parBand.rangeHint}';
@@ -134,7 +124,7 @@ class AdminRiskTab extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Loan Health & Risk Indicators',
+                    'Loan Health & Overdue Risk Indicators',
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w800,
@@ -143,18 +133,36 @@ class AdminRiskTab extends ConsumerWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    'Share of active loans with late repayments across all branches',
+                    'Live arrears exposure, recovery rate, and branch standing ${risk.periodMeta.label.isNotEmpty ? '(${risk.periodMeta.label})' : ''}',
                     style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
                   ),
                 ],
               ),
-              IcareStatusBadge(
-                label: statusLabel,
-                variant: parBand.isHealthy
-                    ? IcareBadgeVariant.success
-                    : (parBand.isWatch
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  IcareStatusBadge(
+                    label: '${risk.zeroOverdueBranchesCount} Zero-Overdue Branch(es)',
+                    variant: IcareBadgeVariant.success,
+                    showDot: false,
+                  ),
+                  IcareStatusBadge(
+                    label: '${risk.atRiskBranchesCount} At-Risk Branch(es)',
+                    variant: risk.atRiskBranchesCount > 0
                         ? IcareBadgeVariant.warning
-                        : IcareBadgeVariant.danger),
+                        : IcareBadgeVariant.success,
+                    showDot: false,
+                  ),
+                  IcareStatusBadge(
+                    label: statusLabel,
+                    variant: parBand.isHealthy
+                        ? IcareBadgeVariant.success
+                        : (parBand.isWatch
+                            ? IcareBadgeVariant.warning
+                            : IcareBadgeVariant.danger),
+                  ),
+                ],
               ),
             ],
           ),
@@ -176,9 +184,7 @@ class AdminRiskTab extends ConsumerWidget {
                 child: Padding(
                   padding: const EdgeInsets.only(bottom: 4),
                   child: Text(
-                    (risk.totalOverdueAmount > 0 || risk.totalOverdueRecovered > 0)
-                        ? 'At-Risk Loans • Book: ${CurrencyFormatter.format(risk.totalActiveCredit)} • Overdue Exposure: ${CurrencyFormatter.format(risk.totalOverdueAmount)} • Recovery Rate: ${risk.recoveryRatePct.toStringAsFixed(1)}%'
-                        : 'At-Risk Loans (Late Payments) • Active Loan Book: ${CurrencyFormatter.format(risk.totalActiveCredit)}',
+                    'Book: ${CurrencyFormatter.format(risk.totalActiveCredit)} • Overdue Exposure: ${CurrencyFormatter.format(risk.totalOverdueAmount)} (${risk.overdueLoansCount} loans, ${risk.defaultersCount} defaulters) • Recovery Rate: ${risk.recoveryRatePct.toStringAsFixed(1)}%',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -204,40 +210,37 @@ class AdminRiskTab extends ConsumerWidget {
     );
   }
 
-  Widget _buildRiskMetricsGrid(IcareSurfaceTokens tokens, AdminRiskHealthModel risk, AdminSize size) {
-    final columns = size.isCompact
-        ? 1
-        : size.isMedium
-            ? 2
-            : 4;
+  Widget _buildRiskMetricsGrid(
+      IcareSurfaceTokens tokens, AdminRiskHealthModel risk, AdminSize size) {
+    final columns = size.isCompact ? 1 : (size.isMedium ? 2 : 4);
 
     final items = [
       _RiskMetricCardData(
         icon: Icons.restore_outlined,
-        label: 'Late Repayments Recovered',
+        label: 'Overdue Repayments Recovered',
         value: CurrencyFormatter.format(risk.totalOverdueRecovered),
         subtitle: '${risk.recoveryEventsCount} recovery payments recorded',
         color: tokens.infoText,
       ),
       _RiskMetricCardData(
         icon: Icons.task_alt_outlined,
-        label: 'Early Full Payoffs',
-        value: CurrencyFormatter.format(risk.fullPayoffsSettledAmount),
-        subtitle: '${risk.fullPayoffCount} loans paid off early',
+        label: 'Full Loan Completions',
+        value: CurrencyFormatter.format(risk.fullCompletionsAmount),
+        subtitle: '${risk.fullCompletionsCount} loans settled in full',
         color: tokens.successText,
       ),
       _RiskMetricCardData(
         icon: Icons.add_chart_outlined,
-        label: 'Extra Cash Collected',
+        label: 'Excess Cash Collected',
         value: CurrencyFormatter.format(risk.excessCashCollected),
-        subtitle: 'Surplus paid above scheduled instalments',
+        subtitle: '${risk.excessEventsCount} surplus payments above installment',
         color: tokens.brandPrimary,
       ),
       _RiskMetricCardData(
         icon: Icons.verified_user_outlined,
-        label: 'Clients Fully Cleared',
+        label: 'Clients Restored',
         value: '${risk.fullClientRestorations} Borrowers',
-        subtitle: 'Moved from overdue back to good standing',
+        subtitle: 'Cleared from overdue back to good standing',
         color: tokens.textPrimary,
       ),
     ];
@@ -250,7 +253,112 @@ class AdminRiskTab extends ConsumerWidget {
     );
   }
 
-  Widget _buildRiskMetricTile(IcareSurfaceTokens tokens, _RiskMetricCardData item) {
+  Widget _buildAgingBucketsCard(
+      IcareSurfaceTokens tokens, AdminRiskHealthModel risk, AdminSize size) {
+    final ab = risk.agingBuckets;
+    final total = ab.days1To7 + ab.days8To30 + ab.over30Days;
+
+    return IcareCard(
+      padding: EdgeInsets.all(size.isCompact ? 14 : 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.hourglass_bottom_outlined, size: 18, color: tokens.warningDot),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Overdue Exposure Aging Profile',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: tokens.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      'Unpaid overdue installments grouped by days past scheduled due date',
+                      style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          AdminResponsiveGrid(
+            columns: size.isCompact ? 1 : 3,
+            crossAxisSpacing: 12,
+            mainAxisSpacing: 10,
+            children: [
+              _agingTile(tokens, '1–7 Days Past Due', ab.days1To7, total, tokens.infoDot, tokens.infoText),
+              _agingTile(tokens, '8–30 Days Past Due', ab.days8To30, total, tokens.warningDot, tokens.warningText),
+              _agingTile(tokens, '30+ Days Critical', ab.over30Days, total, tokens.dangerDot, tokens.dangerText),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _agingTile(
+    IcareSurfaceTokens tokens,
+    String title,
+    double amount,
+    double total,
+    Color dotColor,
+    Color textColor,
+  ) {
+    final share = total > 0 ? (amount / total).clamp(0.0, 1.0) : 0.0;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: tokens.surfaceSubtle,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: tokens.borderSubtle),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: tokens.textSecondary),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            CurrencyFormatter.format(amount),
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: amount > 0 ? textColor : tokens.textMuted,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: share,
+              minHeight: 5,
+              backgroundColor: tokens.borderSubtle,
+              valueColor: AlwaysStoppedAnimation<Color>(dotColor),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${(share * 100).toStringAsFixed(0)}% of overdue pool',
+            style: TextStyle(fontSize: 10.5, color: tokens.textMuted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRiskMetricTile(
+      IcareSurfaceTokens tokens, _RiskMetricCardData item) {
     return IcareCard(
       padding: const EdgeInsets.all(14),
       topAccentColor: item.color,
@@ -336,7 +444,7 @@ class AdminRiskTab extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Which Branches Need Attention',
+                      'Branch Overdue & Recovery Risk Breakdown',
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
@@ -345,7 +453,7 @@ class AdminRiskTab extends ConsumerWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Branches ordered by late-payment percentage (highest first)',
+                      'Branches ordered by PAR exposure (highest first)',
                       style: TextStyle(fontSize: 11, color: tokens.textMuted),
                     ),
                   ],
@@ -363,9 +471,8 @@ class AdminRiskTab extends ConsumerWidget {
             columns: columns,
             crossAxisSpacing: 12,
             mainAxisSpacing: 10,
-            children: sorted
-                .map((b) => _buildBranchRiskRow(context, tokens, b))
-                .toList(),
+            children:
+                sorted.map((b) => _buildBranchRiskRow(context, tokens, b)).toList(),
           ),
         ],
       ),
@@ -399,7 +506,6 @@ class AdminRiskTab extends ConsumerWidget {
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -418,11 +524,8 @@ class AdminRiskTab extends ConsumerWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                       Text(
-                        'Manager: ${b.bmName} • ${b.defaultersCount} late borrowers',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: tokens.textMuted,
-                        ),
+                        '${b.areaName} • Manager: ${b.bmName} • ${b.defaultersCount} defaulters',
+                        style: TextStyle(fontSize: 11, color: tokens.textMuted),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ],
@@ -430,14 +533,13 @@ class AdminRiskTab extends ConsumerWidget {
                 ),
                 const SizedBox(width: 8),
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
                     color: parBand.backgroundColor(tokens),
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(
-                    'Late ${b.parPct.toStringAsFixed(1)}%',
+                    'PAR ${b.parPct.toStringAsFixed(1)}%',
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w800,
@@ -447,11 +549,7 @@ class AdminRiskTab extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(width: 4),
-                Icon(
-                  Icons.chevron_right,
-                  size: 16,
-                  color: tokens.textLight,
-                ),
+                Icon(Icons.chevron_right, size: 16, color: tokens.textLight),
               ],
             ),
             const SizedBox(height: 8),
@@ -479,7 +577,7 @@ class AdminRiskTab extends ConsumerWidget {
                   ),
                 ),
                 Text(
-                  'Active loans: ${CurrencyFormatter.format(b.activeCreditBook)}',
+                  'Active Book: ${CurrencyFormatter.format(b.activeCreditBook)}',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,

@@ -3,6 +3,8 @@ import '../../data/datasources/branch_stock_api_service.dart';
 import '../../data/models/branch_stock_models.dart';
 
 final bsSelectedBranchProvider = StateProvider<String?>((ref) => null);
+final bsShowHoConsolidatedStockProvider = StateProvider<bool>((ref) => false);
+final bsShowConsolidatedReportProvider = StateProvider<bool>((ref) => true);
 final bsCategoryFilterProvider = StateProvider<String>((ref) => 'ALL');
 final bsStockStatusFilterProvider = StateProvider<String>((ref) => 'ALL');
 final bsSearchProvider = StateProvider<String>((ref) => '');
@@ -73,6 +75,24 @@ final branchStockMovementsProvider = FutureProvider<List<StockMovementModel>>((r
   );
 });
 
+final consolidatedStockOverviewProvider =
+    FutureProvider<ConsolidatedStockOverviewModel>((ref) async {
+  final api = ref.watch(branchStockApiServiceProvider);
+  return api.getConsolidatedOverview(
+    category: ref.watch(bsCategoryFilterProvider),
+    search: ref.watch(bsSearchProvider),
+  );
+});
+
+final institutionMonthlyStockSummaryProvider =
+    FutureProvider<InstitutionMonthlyStockSummaryModel>((ref) async {
+  final api = ref.watch(branchStockApiServiceProvider);
+  return api.getInstitutionMonthlySummary(
+    year: ref.watch(bsReportYearProvider),
+    month: ref.watch(bsReportMonthProvider),
+  );
+});
+
 void invalidateBranchStockProviders(WidgetRef ref) {
   ref.invalidate(branchStockOverviewProvider);
   ref.invalidate(branchStockDispatchesProvider);
@@ -80,4 +100,6 @@ void invalidateBranchStockProviders(WidgetRef ref) {
   ref.invalidate(branchStockAdjustmentsProvider);
   ref.invalidate(branchMonthlyStockReportProvider);
   ref.invalidate(branchStockMovementsProvider);
+  ref.invalidate(consolidatedStockOverviewProvider);
+  ref.invalidate(institutionMonthlyStockSummaryProvider);
 }

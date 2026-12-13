@@ -47,24 +47,37 @@ class AdminSignedBranchCard extends StatelessWidget {
     final tokens = IcareSurfaceTokens.of(context);
     final bool isLocked = submission.status == 'ADMIN_LOCKED';
     final bool isSealed = submission.status == 'AREA_SEALED';
+    final bool isAmVerified = submission.status == 'AM_VERIFIED';
+    final bool isBmSub = submission.status == 'BM_SUBMITTED';
+    final bool isDraft = !isLocked && !isSealed && !isAmVerified && !isBmSub;
 
     final String statusLabel = isLocked
         ? 'LOCKED & ARCHIVED'
-        : (isSealed ? 'REGIONALLY SEALED' : 'AM SIGNED & REVIEWED');
+        : (isSealed
+            ? 'REGIONALLY SEALED'
+            : (isAmVerified
+                ? 'AM SIGNED & REVIEWED'
+                : (isBmSub ? 'BM SUBMITTED' : 'LIVE PREVIEW (UNSEALED)')));
     final IcareBadgeVariant statusVariant = isLocked
         ? IcareBadgeVariant.neutral
-        : (isSealed ? IcareBadgeVariant.info : IcareBadgeVariant.success);
+        : (isSealed
+            ? IcareBadgeVariant.info
+            : (isAmVerified ? IcareBadgeVariant.success : IcareBadgeVariant.warning));
 
     final Color topAccent = isLocked
         ? tokens.textPrimary
-        : (isSealed ? tokens.infoDot : tokens.successDot);
+        : (isSealed
+            ? tokens.infoDot
+            : (isAmVerified ? tokens.successDot : tokens.warningDot));
 
     final String signerName = (submission.amName?.trim().isNotEmpty ?? false)
         ? submission.amName!.trim()
-        : 'Area Manager';
+        : (isDraft || isBmSub ? 'Pending AM Review' : 'Area Manager');
     final String reviewNote = (submission.amNotes?.trim().isNotEmpty ?? false)
         ? submission.amNotes!.trim()
-        : 'Reviewed and signed by Area Manager with verified Trial Balance and Vault Cash.';
+        : (isDraft || isBmSub
+            ? 'Live operational preview controlled directly from Head Office without awaiting branch lock.'
+            : 'Reviewed and signed by Area Manager with verified Trial Balance and Vault Cash.');
 
     return IcareCard(
       topAccentColor: topAccent,

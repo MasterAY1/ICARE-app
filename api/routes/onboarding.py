@@ -20,11 +20,21 @@ router = APIRouter(prefix="/api/v1/onboarding", tags=["Branch Onboarding"])
 # Pydantic Request / Response Schemas
 # ============================================================================
 
+class AmLockedBfInput(BaseModel):
+    vault_cash_bf: float = Field(0.0, description="Locked branch physical Vault Cash B/F (negative allowed for excess-banked)")
+    bank_cash_bf: float = Field(0.0, description="Locked branch commercial Bank Cash B/F")
+    laps_savings_bf: float = Field(0.0, ge=0.0, description="Locked branch LAPS risk reserve B/F")
+    misc_savings_bf: float = Field(0.0, ge=0.0, description="Locked branch Misc savings reserve B/F")
+    overdue_bf: float = Field(0.0, ge=0.0, description="Locked branch Overdue loan B/F")
+    cutover_date: Optional[str] = Field(None, description="Optional ISO cutover date (YYYY-MM-DD)")
+
+
 class CreateSessionRequest(BaseModel):
     branch_name: str = Field(..., description="Full branch name, e.g. 'Sagamu Branch'")
     branch_code: str = Field(..., description="Short 2-4 letter branch code, e.g. 'SAG'")
     contact_person: Optional[str] = Field(None, description="Branch Manager or coordinator name")
     contact_phone: Optional[str] = Field(None, description="Contact phone number")
+    am_locked_bf: Optional[AmLockedBfInput] = Field(None, description="AM/HO locked branch opening B/F figures")
 
 
 class SaveDraftRequest(BaseModel):
@@ -39,10 +49,18 @@ class BmSubmitRequest(BaseModel):
     contact_phone: Optional[str] = Field(None, description="Branch Manager phone number")
 
 
+class CoOpeningAllocationInput(BaseModel):
+    officer_id: Optional[str] = None
+    officer_name: Optional[str] = None
+    opening_balance: float = 0.0
+
+
 class ApproveSessionRequest(BaseModel):
     approval_notes: Optional[str] = Field(None, description="Optional sign-off notes or audit comment")
     contact_person: Optional[str] = Field(None, description="Optional Branch Manager full name override for legacy drafts")
     contact_phone: Optional[str] = Field(None, description="Optional Branch Manager phone number override")
+    co_opening_balances: Optional[List[CoOpeningAllocationInput]] = Field(None, description="AM/Admin per-CO opening cash B/F allocation")
+    cutover_date: Optional[str] = Field(None, description="Optional ISO cutover date for opening ledger postings")
 
 
 class RejectSessionRequest(BaseModel):
@@ -82,19 +100,42 @@ def get_onboarding_session(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=err_msg)
 
 
-@router.put("/session/{token}/save-draft", summary="Auto-save onboarding draft progress")
-@router.post("/session/{token}/save-draft", summary="Auto-save onboarding draft progress (POST alias)")
+@router.put("/session/{token}/am-bf", summary="Update AM/Admin locked Branch Opening Balances (B/F)")
+def update_am_locked_bf(
+    token: str,
+    req: AmLockedBfInput,
+    current_user: CurrentUser = Depends(require_role(["Area Manager", "Admin", "Super Admin"])),
+    uow: SupabaseUnitOfWork = Depends(get_uow)
+):
+    """AM/Admin endpoint to set or revise locked branch opening B/F figures before go-live."""
+    try:
+        sess_data = OnboardingService.get_session_by_token(uow, token)
+        sess_rec = sess_data.get("session") if isinstance(sess_data, dict) and "session" in sess_data else sess_data
+        _verify_am_onboarding_access(uow, current_user, sess_rec, action_desc="update branch B/F balances")
+        actor_name = getattr(current_user, "full_name", None) or current_user.username
+        return OnboardingService.update_am_locked_bf(uow, token, req.model_dump(), actor_name=actor_name)
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@router.put("/session/{token}/save-draft", summary="Auto-save onboarding draft progress (AM/Admin Only)")
+@router.post("/session/{token}/save-draft", summary="Auto-save onboarding draft progress (AM/Admin Only)")
 def save_onboarding_draft(
     token: str,
     req: SaveDraftRequest,
+    current_user: CurrentUser = Depends(require_role(["Area Manager", "Admin", "Super Admin"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
-    Saves intermediate progress from the interactive grid or excel uploader.
-    If scoped_officer is supplied, merges without overwriting other officers' data.
-    Automatically extends link validity by 14 days from active edit time.
+    Anti-tampering B/F lockdown: saving migration/B/F drafts is restricted strictly to
+    authenticated Area Managers (within their assigned area) and Head Office Admin / Super Admin.
     """
     try:
+        sess_data = OnboardingService.get_session_by_token(uow, token)
+        sess_rec = sess_data.get("session") if isinstance(sess_data, dict) and "session" in sess_data else sess_data
+        _verify_am_onboarding_access(uow, current_user, sess_rec, action_desc="modify onboarding B/F draft")
         return OnboardingService.save_draft(
             uow,
             token,
@@ -103,20 +144,23 @@ def save_onboarding_draft(
             contact_person=req.contact_person,
             contact_phone=req.contact_phone,
         )
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
-@router.post("/session/{token}/upload-excel", summary="Upload and parse onboarding Excel template")
+@router.post("/session/{token}/upload-excel", summary="Upload and parse onboarding Excel template (AM/Admin Only)")
 async def upload_onboarding_excel(
     token: str,
     scoped_officer: Optional[str] = Query(None, description="Optional credit officer scope"),
     file: UploadFile = File(...),
+    current_user: CurrentUser = Depends(require_role(["Area Manager", "Admin", "Super Admin"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
-    Direct in-browser Excel parser for icare-group-member-onboarding-template.xlsx.
-    Parses Groups and Members sheets into structured JSON and auto-saves to draft staging.
+    Anti-tampering B/F lockdown: uploading migration Excel sheets containing opening B/F balances
+    is restricted strictly to authenticated Area Managers and Head Office Admin / Super Admin.
     """
     if not file.filename.endswith((".xlsx", ".xls")):
         raise HTTPException(
@@ -125,6 +169,9 @@ async def upload_onboarding_excel(
         )
 
     try:
+        sess_data = OnboardingService.get_session_by_token(uow, token)
+        sess_rec = sess_data.get("session") if isinstance(sess_data, dict) and "session" in sess_data else sess_data
+        _verify_am_onboarding_access(uow, current_user, sess_rec, action_desc="upload onboarding B/F Excel")
         contents = await file.read()
         parsed_payload = OnboardingService.parse_excel_bytes(contents, uow, scoped_officer=scoped_officer)
         # Automatically persist as draft with scoped merge
@@ -136,6 +183,8 @@ async def upload_onboarding_excel(
             "aggregates": draft_res["aggregates"],
             "validation_summary": draft_res["validation_summary"]
         }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Failed to parse Excel file: {str(e)}")
 
@@ -178,32 +227,62 @@ def get_officer_workspace(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=err_msg)
 
 
-@router.put("/officer/{co_token}/save-draft", summary="Save Credit Officer draft groups and members")
-@router.post("/officer/{co_token}/save-draft", summary="Save Credit Officer draft groups and members (POST alias)")
+_FORBIDDEN_CO_BF_KEYS = frozenset({
+    "am_locked_bf",
+    "vault_cash_bf",
+    "bank_cash_bf",
+    "overdue_bf",
+    "misc_savings",
+    "misc_savings_bf",
+    "laps_savings",
+    "laps_savings_bf",
+    "co_opening_balances",
+    "opening_balance",
+})
+
+
+def _assert_no_co_bf_keys(raw_payload: Dict[str, Any]) -> None:
+    if not isinstance(raw_payload, dict):
+        return
+    present = sorted(k for k in _FORBIDDEN_CO_BF_KEYS if k in raw_payload and raw_payload[k] is not None)
+    if present:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Forbidden: Credit Officers cannot set or modify Branch/CO B/F balances ({', '.join(present)}).",
+        )
+
+
+@router.put("/officer/{co_token}/save-draft", summary="Save Credit Officer draft groups and members (CO Token Isolated)")
+@router.post("/officer/{co_token}/save-draft", summary="Save Credit Officer draft groups and members (CO Token Isolated)")
 def save_officer_draft(
     co_token: str,
     req: SaveOfficerDraftRequest,
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
-    Saves intermediate groups and members for a specific Credit Officer.
-    Preserves all other officers' data intact.
+    Stage 3 isolated CO draft endpoint: scoped strictly by unique co_token (onb_co_...).
+    Strictly forbids any Branch or CO Cash B/F mutations (HTTP 403).
     """
+    _assert_no_co_bf_keys(req.payload)
     try:
         return OnboardingService.save_officer_draft(uow, co_token, req.payload)
+    except PermissionError as pe:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(pe))
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
-@router.post("/officer/{co_token}/upload-excel", summary="Upload and parse Credit Officer Excel template")
+@router.post("/officer/{co_token}/upload-excel", summary="Upload and parse Credit Officer Excel template (CO Token Isolated)")
 async def upload_officer_excel(
     co_token: str,
     file: UploadFile = File(...),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
-    Direct in-browser Excel parser for Credit Officer's template.
-    Auto-tags groups and members to this officer and persists draft.
+    Stage 3 isolated CO Excel upload: parses strictly the officer's own Groups & Members
+    and strips pooled Branch reserves/B/F so COs can never modify Branch or CO Cash B/F.
     """
     if not file.filename.endswith((".xlsx", ".xls")):
         raise HTTPException(
@@ -212,15 +291,18 @@ async def upload_officer_excel(
         )
 
     try:
-        session, target_officer = OnboardingService.find_session_by_co_token(uow, co_token)
+        _, target_officer = OnboardingService.find_session_by_co_token(uow, co_token)
         off_name = target_officer.get("name")
         contents = await file.read()
         parsed_payload = OnboardingService.parse_excel_bytes(contents, uow, scoped_officer=off_name)
-        # Filter for this officer's groups and members
         my_groups = [g for g in parsed_payload.get("groups", []) if (g.get("officer_name") or "").strip().lower() == off_name.lower()]
         my_members = [m for m in parsed_payload.get("members", []) if (m.get("officer_name") or "").strip().lower() == off_name.lower()]
         officer_payload = {"groups": my_groups, "members": my_members}
         return OnboardingService.save_officer_draft(uow, co_token, officer_payload)
+    except PermissionError as pe:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(pe))
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Failed to parse Excel file: {str(e)}")
 
@@ -393,6 +475,7 @@ def am_approve_session(
     _verify_am_onboarding_access(uow, current_user, session, action_desc="approve")
 
     try:
+        co_allocs = [c.model_dump() for c in req.co_opening_balances] if req.co_opening_balances is not None else None
         return OnboardingService.am_approve_session(
             uow=uow,
             branch_token=token,
@@ -400,6 +483,9 @@ def am_approve_session(
             approval_notes=req.approval_notes,
             contact_person=req.contact_person,
             contact_phone=req.contact_phone,
+            co_opening_balances=co_allocs,
+            cutover_date=req.cutover_date,
+            approved_by_name=getattr(current_user, "full_name", None) or current_user.username,
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -411,7 +497,7 @@ def create_onboarding_session(
     current_user: CurrentUser = Depends(get_current_user),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
-    """Generates a secure onboarding session link for a new branch."""
+    """Generates a secure onboarding session link for a new branch with optional AM/HO locked Branch B/F."""
     if current_user.role not in ("Admin", "Director", "Super Admin", "Area Manager"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only Admins and Area Managers can generate onboarding links.")
 
@@ -421,7 +507,9 @@ def create_onboarding_session(
         branch_code=req.branch_code,
         contact_person=req.contact_person,
         contact_phone=req.contact_phone,
-        created_by_id=current_user.id
+        created_by_id=current_user.id,
+        am_locked_bf=req.am_locked_bf.model_dump() if req.am_locked_bf is not None else None,
+        created_by_name=getattr(current_user, "full_name", None) or current_user.username,
     )
     return {
         "status": "success",
@@ -436,19 +524,48 @@ def list_onboarding_sessions(
     current_user: CurrentUser = Depends(get_current_user),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
-    """Lists pending, draft, or approved branch onboarding sessions."""
+    """Lists pending, draft, or approved branch onboarding sessions with B/F lock & officer summaries."""
     if current_user.role not in ("Admin", "Director", "Super Admin", "Area Manager", "Auditor"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
 
     query = uow.client.table("branch_onboarding_sessions").select(
-        "id, branch_id, branch_name, branch_code, token, status, contact_person, contact_phone, total_groups, total_members, total_savings, total_active_credit, total_current_balance, expires_at, created_at, submitted_at, approved_at, approval_notes"
+        "id, branch_id, branch_name, branch_code, token, status, contact_person, contact_phone, total_groups, total_members, total_savings, total_active_credit, total_current_balance, expires_at, created_at, submitted_at, approved_at, approval_notes, payload"
     ).order("created_at", desc=True)
 
     if status_filter:
         query = query.eq("status", status_filter)
 
     res = query.execute()
-    return {"sessions": res.data or []}
+    sessions_out: List[Dict[str, Any]] = []
+    for row in (res.data or []):
+        item = dict(row)
+        pl = item.pop("payload", None) or {}
+        am_bf = pl.get("am_locked_bf")
+        if not isinstance(am_bf, dict):
+            am_bf = {
+                "vault_cash_bf": 0.0,
+                "bank_cash_bf": 0.0,
+                "laps_savings_bf": float(pl.get("laps_savings") or 0.0),
+                "misc_savings_bf": float(pl.get("misc_savings") or 0.0),
+                "overdue_bf": 0.0,
+            }
+        raw_officers = pl.get("officers") if isinstance(pl.get("officers"), list) else []
+        officers_summary = [
+            {
+                "id": o.get("id") or o.get("officer_id") or "",
+                "name": o.get("name") or o.get("officer_name") or "",
+                "phone": o.get("phone") or o.get("phone_number") or "",
+                "status": o.get("status") or "drafting",
+                "is_misc_savings_manager": bool(o.get("is_misc_savings_manager", False)),
+            }
+            for o in raw_officers
+            if isinstance(o, dict) and (o.get("name") or o.get("officer_name"))
+        ]
+        item["am_locked_bf"] = am_bf
+        item["officers"] = officers_summary
+        item["co_opening_balances"] = pl.get("co_opening_balances") or []
+        sessions_out.append(item)
+    return {"sessions": sessions_out}
 
 
 @router.post("/admin/sessions/{session_id}/approve", summary="Approve and atomically commit branch into core banking")
@@ -466,6 +583,7 @@ def approve_onboarding_session(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only Admins and Directors can execute final onboarding activation.")
 
     try:
+        co_allocs = [c.model_dump() for c in req.co_opening_balances] if req.co_opening_balances is not None else None
         return OnboardingService.commit_session(
             uow=uow,
             session_id=session_id,
@@ -473,6 +591,9 @@ def approve_onboarding_session(
             approval_notes=req.approval_notes,
             contact_person=req.contact_person,
             contact_phone=req.contact_phone,
+            co_opening_balances=co_allocs,
+            cutover_date=req.cutover_date,
+            approved_by_name=getattr(current_user, "full_name", None) or current_user.username,
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))

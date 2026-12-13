@@ -30,9 +30,16 @@ Future<void> showGenerateOnboardingLinkDialog(
   final codeCtrl = TextEditingController();
   final personCtrl = TextEditingController();
   final phoneCtrl = TextEditingController();
+  final vaultBfCtrl = TextEditingController(text: '0');
+  final bankBfCtrl = TextEditingController(text: '0');
+  final lapsBfCtrl = TextEditingController(text: '0');
+  final miscBfCtrl = TextEditingController(text: '0');
+  final overdueBfCtrl = TextEditingController(text: '0');
+  final cutoverDateCtrl = TextEditingController();
 
   final formKey = GlobalKey<FormState>();
   bool isCreating = false;
+  bool showBfFields = true;
   String? generatedUrl;
   String? generatedToken;
   String? errorMessage;
@@ -82,11 +89,21 @@ Future<void> showGenerateOnboardingLinkDialog(
                       codeCtrl: codeCtrl,
                       personCtrl: personCtrl,
                       phoneCtrl: phoneCtrl,
+                      vaultBfCtrl: vaultBfCtrl,
+                      bankBfCtrl: bankBfCtrl,
+                      lapsBfCtrl: lapsBfCtrl,
+                      miscBfCtrl: miscBfCtrl,
+                      overdueBfCtrl: overdueBfCtrl,
+                      cutoverDateCtrl: cutoverDateCtrl,
+                      showBfFields: showBfFields,
+                      onToggleBfFields: () => setDialogState(() => showBfFields = !showBfFields),
                       isCreating: isCreating,
                       errorMessage: errorMessage,
                       onCancel: () => Navigator.of(ctx).pop(),
                       onSubmit: () async {
                         if (!formKey.currentState!.validate()) return;
+                        double parseBf(TextEditingController c) =>
+                            double.tryParse(c.text.replaceAll(',', '').trim()) ?? 0.0;
                         setDialogState(() {
                           isCreating = true;
                           errorMessage = null;
@@ -94,11 +111,20 @@ Future<void> showGenerateOnboardingLinkDialog(
 
                         try {
                           final api = ref.read(onboardingApiServiceProvider);
+                          final cutText = cutoverDateCtrl.text.trim();
                           final res = await api.createAdminSession(
                             branchName: nameCtrl.text.trim(),
                             branchCode: codeCtrl.text.trim().toUpperCase(),
                             contactPerson: personCtrl.text.trim().isEmpty ? null : personCtrl.text.trim(),
                             contactPhone: phoneCtrl.text.trim().isEmpty ? null : phoneCtrl.text.trim(),
+                            amLockedBf: {
+                              'vault_cash_bf': parseBf(vaultBfCtrl),
+                              'bank_cash_bf': parseBf(bankBfCtrl),
+                              'laps_savings_bf': parseBf(lapsBfCtrl).clamp(0.0, double.infinity),
+                              'misc_savings_bf': parseBf(miscBfCtrl).clamp(0.0, double.infinity),
+                              'overdue_bf': parseBf(overdueBfCtrl).clamp(0.0, double.infinity),
+                              if (cutText.isNotEmpty) 'cutover_date': cutText,
+                            },
                           );
 
                           final session = res['session'] as Map<String, dynamic>? ?? {};
@@ -130,6 +156,12 @@ Future<void> showGenerateOnboardingLinkDialog(
       codeCtrl.dispose();
       personCtrl.dispose();
       phoneCtrl.dispose();
+      vaultBfCtrl.dispose();
+      bankBfCtrl.dispose();
+      lapsBfCtrl.dispose();
+      miscBfCtrl.dispose();
+      overdueBfCtrl.dispose();
+      cutoverDateCtrl.dispose();
     });
   });
 }
@@ -141,6 +173,14 @@ Widget _buildFormView({
   required TextEditingController codeCtrl,
   required TextEditingController personCtrl,
   required TextEditingController phoneCtrl,
+  required TextEditingController vaultBfCtrl,
+  required TextEditingController bankBfCtrl,
+  required TextEditingController lapsBfCtrl,
+  required TextEditingController miscBfCtrl,
+  required TextEditingController overdueBfCtrl,
+  required TextEditingController cutoverDateCtrl,
+  required bool showBfFields,
+  required VoidCallback onToggleBfFields,
   required bool isCreating,
   required String? errorMessage,
   required VoidCallback onCancel,
@@ -271,6 +311,135 @@ Widget _buildFormView({
           ),
         ),
         const SizedBox(height: 16),
+
+        // AM / HO Locked Branch Opening Balances (B/F) Section
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: tokens.surfaceSubtle,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: tokens.infoBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              InkWell(
+                onTap: onToggleBfFields,
+                child: Row(
+                  children: [
+                    Icon(Icons.lock_outline, size: 16, color: tokens.infoDot),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Locked Branch Opening Balances (B/F)',
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                      ),
+                    ),
+                    Icon(showBfFields ? Icons.expand_less : Icons.expand_more, size: 18, color: tokens.textMuted),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Set by Area Manager / Head Office only. Branch Managers and Credit Officers view these read-only.',
+                style: TextStyle(fontSize: 11, color: tokens.textSecondary),
+              ),
+              if (showBfFields) ...[
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: vaultBfCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                        style: TextStyle(color: tokens.textPrimary, fontSize: 13),
+                        decoration: const InputDecoration(
+                          labelText: 'Vault Cash B/F (₦)',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextFormField(
+                        controller: bankBfCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                        style: TextStyle(color: tokens.textPrimary, fontSize: 13),
+                        decoration: const InputDecoration(
+                          labelText: 'Bank Cash B/F (₦)',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: miscBfCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        style: TextStyle(color: tokens.textPrimary, fontSize: 13),
+                        decoration: const InputDecoration(
+                          labelText: 'Misc Savings B/F (₦)',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextFormField(
+                        controller: lapsBfCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        style: TextStyle(color: tokens.textPrimary, fontSize: 13),
+                        decoration: const InputDecoration(
+                          labelText: 'LAPS Reserve B/F (₦)',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: overdueBfCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        style: TextStyle(color: tokens.textPrimary, fontSize: 13),
+                        decoration: const InputDecoration(
+                          labelText: 'Opening Overdue B/F (₦)',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextFormField(
+                        controller: cutoverDateCtrl,
+                        style: TextStyle(color: tokens.textPrimary, fontSize: 13),
+                        decoration: const InputDecoration(
+                          labelText: 'Cutover Date (YYYY-MM-DD)',
+                          hintText: 'Optional',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
 
         // Policy Note
         Container(
@@ -505,89 +674,184 @@ class _BranchOnboardingAdminScreenState extends ConsumerState<BranchOnboardingAd
     final bmPhoneCtrl = TextEditingController(text: existingBmPhone);
     final notesCtrl = TextEditingController();
 
+    final amLockedBf = (session['am_locked_bf'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{};
+    final vaultBf = (amLockedBf['vault_cash_bf'] as num?)?.toDouble() ?? 0.0;
+    final bankBf = (amLockedBf['bank_cash_bf'] as num?)?.toDouble() ?? 0.0;
+    final overdueBf = (amLockedBf['overdue_bf'] as num?)?.toDouble() ?? 0.0;
+    final cutoverDateStr = amLockedBf['cutover_date']?.toString().trim();
+
+    final officers = (session['officers'] as List<dynamic>? ?? const [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final Map<String, TextEditingController> coCtrls = {};
+    for (var i = 0; i < officers.length; i++) {
+      final off = officers[i];
+      final key = (off['id']?.toString().isNotEmpty == true)
+          ? off['id'].toString()
+          : '${off['name']}_$i';
+      coCtrls[key] = TextEditingController(text: '0');
+    }
+
     final confirmed = await showIcareAdaptiveSheet<bool>(
       context: context,
       fitContent: true,
       builder: (ctx, isDialog) {
         final dialogTokens = IcareSurfaceTokens.of(ctx);
         final bottomInset = isDialog ? 0.0 : MediaQuery.viewInsetsOf(ctx).bottom;
-        return SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(20, isDialog ? 24 : 12, 20, 24 + bottomInset),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Approve & Activate $branchName',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w800,
-                  color: dialogTokens.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'This action will permanently activate all staged solidarity groups, members, savings balances, loans, schedules, Branch Manager account, and Credit Officer logins into live branch operations.',
-                style: TextStyle(fontSize: 13, height: 1.4, color: dialogTokens.textSecondary),
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: bmNameCtrl,
-                textCapitalization: TextCapitalization.words,
-                style: TextStyle(color: dialogTokens.textPrimary),
-                decoration: InputDecoration(
-                  labelText: 'Branch Manager Full Name',
-                  hintText: 'e.g. Mrs Oritoke Adebayo',
-                  helperText: existingBmName.isEmpty
-                      ? 'Confirm manager name to provision the Branch Manager login (fallback name used if left blank).'
-                      : null,
-                  border: const OutlineInputBorder(),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: bmPhoneCtrl,
-                keyboardType: TextInputType.phone,
-                style: TextStyle(color: dialogTokens.textPrimary),
-                decoration: const InputDecoration(
-                  labelText: 'Branch Manager Phone Number (Optional)',
-                  border: OutlineInputBorder(),
-                  contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: notesCtrl,
-                style: TextStyle(color: dialogTokens.textPrimary),
-                decoration: const InputDecoration(
-                  labelText: 'Approval Notes / Audit Remark (Optional)',
-                  border: OutlineInputBorder(),
-                  contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                ),
-              ),
-              const SizedBox(height: 20),
-              Wrap(
-                alignment: WrapAlignment.end,
-                spacing: 10,
-                runSpacing: 8,
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            double allocatedSum = 0.0;
+            for (final c in coCtrls.values) {
+              allocatedSum += double.tryParse(c.text.replaceAll(',', '').trim()) ?? 0.0;
+            }
+            final double variance = vaultBf - allocatedSum;
+            final bool varianceBalanced =
+                (officers.isEmpty && vaultBf.abs() < 0.01) || variance.abs() < 0.01 || (vaultBf.abs() < 0.01 && allocatedSum.abs() < 0.01);
+
+            return SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(20, isDialog ? 24 : 12, 20, 24 + bottomInset),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  TextButton(
-                    onPressed: () => Navigator.of(ctx).pop(false),
-                    child: const Text('Cancel'),
-                  ),
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: dialogTokens.brandPrimaryDark,
-                      foregroundColor: Colors.white,
+                  Text(
+                    'Approve & Activate $branchName',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: dialogTokens.textPrimary,
                     ),
-                    onPressed: () => Navigator.of(ctx).pop(true),
-                    child: const Text('Approve & Activate Branch'),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Activates all solidarity groups, members, savings, loans, schedules, BM & CO accounts, and seals opening Vault/Bank B/F journals.',
+                    style: TextStyle(fontSize: 13, height: 1.4, color: dialogTokens.textSecondary),
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: dialogTokens.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: dialogTokens.borderSubtle),
+                    ),
+                    child: Wrap(
+                      spacing: 14,
+                      runSpacing: 6,
+                      children: [
+                        Text('Vault Cash B/F: ${CurrencyFormatter.formatNaira(vaultBf)}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: dialogTokens.textPrimary)),
+                        Text('Bank Cash B/F: ${CurrencyFormatter.formatNaira(bankBf)}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: dialogTokens.textPrimary)),
+                        Text('Overdue B/F: ${CurrencyFormatter.formatNaira(overdueBf)}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: dialogTokens.textSecondary)),
+                      ],
+                    ),
+                  ),
+                  if (officers.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'CO Opening Cash B/F Allocation',
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: dialogTokens.textPrimary),
+                          ),
+                        ),
+                        IcareStatusBadge(
+                          label: varianceBalanced
+                              ? 'Balanced (Var: ₦0.00)'
+                              : 'Variance: ${CurrencyFormatter.formatNaira(variance)}',
+                          variant: varianceBalanced ? IcareBadgeVariant.success : IcareBadgeVariant.danger,
+                          showDot: false,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    ...officers.asMap().entries.map((entry) {
+                      final i = entry.key;
+                      final off = entry.value;
+                      final key = (off['id']?.toString().isNotEmpty == true)
+                          ? off['id'].toString()
+                          : '${off['name']}_$i';
+                      final offName = off['name']?.toString() ?? 'Officer ${i + 1}';
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: TextField(
+                          controller: coCtrls[key],
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                          onChanged: (_) => setSheetState(() {}),
+                          style: TextStyle(color: dialogTokens.textPrimary, fontSize: 13),
+                          decoration: InputDecoration(
+                            labelText: '$offName — Opening Cash (₦)',
+                            border: const OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      );
+                    }),
+                  ],
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: bmNameCtrl,
+                    textCapitalization: TextCapitalization.words,
+                    style: TextStyle(color: dialogTokens.textPrimary),
+                    decoration: InputDecoration(
+                      labelText: 'Branch Manager Full Name',
+                      hintText: 'e.g. Mrs Oritoke Adebayo',
+                      helperText: existingBmName.isEmpty
+                          ? 'Confirm manager name to provision the Branch Manager login (fallback name used if left blank).'
+                          : null,
+                      border: const OutlineInputBorder(),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: bmPhoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    style: TextStyle(color: dialogTokens.textPrimary),
+                    decoration: const InputDecoration(
+                      labelText: 'Branch Manager Phone Number (Optional)',
+                      border: OutlineInputBorder(),
+                      contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: notesCtrl,
+                    style: TextStyle(color: dialogTokens.textPrimary),
+                    decoration: const InputDecoration(
+                      labelText: 'Approval Notes / Audit Remark (Optional)',
+                      border: OutlineInputBorder(),
+                      contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.of(ctx).pop(false),
+                        child: const Text('Cancel'),
+                      ),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: dialogTokens.brandPrimaryDark,
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: (!varianceBalanced && officers.isNotEmpty)
+                            ? null
+                            : () => Navigator.of(ctx).pop(true),
+                        child: const Text('Approve & Activate Branch'),
+                      ),
+                    ],
                   ),
                 ],
               ),
-            ],
-          ),
+            );
+          },
         );
       },
     );
@@ -595,10 +859,30 @@ class _BranchOnboardingAdminScreenState extends ConsumerState<BranchOnboardingAd
     final bmNameText = bmNameCtrl.text.trim();
     final bmPhoneText = bmPhoneCtrl.text.trim();
     final notesText = notesCtrl.text.trim();
+    final List<Map<String, dynamic>> coAllocations = [
+      for (var i = 0; i < officers.length; i++)
+        {
+          'officer_id': officers[i]['id']?.toString(),
+          'officer_name': officers[i]['name']?.toString(),
+          'opening_balance': double.tryParse(
+                (coCtrls[(officers[i]['id']?.toString().isNotEmpty == true)
+                            ? officers[i]['id'].toString()
+                            : '${officers[i]['name']}_$i']
+                        ?.text
+                        .replaceAll(',', '')
+                        .trim() ??
+                    '0'),
+              ) ??
+              0.0,
+        },
+    ];
     WidgetsBinding.instance.addPostFrameCallback((_) {
       bmNameCtrl.dispose();
       bmPhoneCtrl.dispose();
       notesCtrl.dispose();
+      for (final c in coCtrls.values) {
+        c.dispose();
+      }
     });
 
     if (confirmed != true) return;
@@ -610,6 +894,8 @@ class _BranchOnboardingAdminScreenState extends ConsumerState<BranchOnboardingAd
         notes: notesText.isEmpty ? null : notesText,
         contactPerson: bmNameText.isEmpty ? null : bmNameText,
         contactPhone: bmPhoneText.isEmpty ? null : bmPhoneText,
+        coOpeningBalances: coAllocations.isNotEmpty ? coAllocations : null,
+        cutoverDate: (cutoverDateStr != null && cutoverDateStr.isNotEmpty) ? cutoverDateStr : null,
       );
       if (mounted) {
         final tokens = IcareSurfaceTokens.of(context);

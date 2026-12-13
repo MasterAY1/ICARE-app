@@ -25,6 +25,7 @@ import '../../../core/theme/icare_theme_tokens.dart';
 import '../../../core/errors/app_error_formatter.dart';
 
 import '../../shared/utils/file_download_helper.dart';
+import '../../shared/presentation/widgets/overdue_monitor_view.dart';
 
 import '../data/datasources/co_api_service.dart';
 
@@ -344,6 +345,8 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
           _buildPortfolioSummaryTab(portfolioAsync)
         else if (activeMainTab.startsWith('Incoming Transfers'))
           _buildIncomingTransfersTab()
+        else if (activeMainTab == 'Overdues & Recoveries')
+          const OverdueMonitorView(embedded: true)
         else
           _buildClientDossierTab(portfolioAsync),
       ],
@@ -359,6 +362,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
     final tabs = [
       'Portfolio Summary & Analytics',
       'Client Dossier & Inquiry',
+      'Overdues & Recoveries',
       if (!isOfficer) incomingLabel,
     ];
 

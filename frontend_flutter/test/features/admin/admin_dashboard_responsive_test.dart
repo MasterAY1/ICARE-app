@@ -143,8 +143,8 @@ InstitutionPerformanceModel _buildMockPerformance(int year) {
       totalActiveBorrowers: 1420,
       totalActiveCredit: 48500000.0,
       totalNetSavings: 12400000.0,
-      totalFullPayoffsCount: 38,
-      totalFullPayoffsAmount: 5700000.0,
+      totalFullCompletionsCount: 38,
+      totalFullCompletionsAmount: 5700000.0,
       totalOverdue: 1200000.0,
       averagePar: 2.5,
     ),
@@ -231,8 +231,8 @@ AdminRiskHealthModel _buildMockRiskHealth() {
     totalOverdueRecovered: 2450000.0,
     recoveryEventsCount: 42,
     fullClientRestorations: 15,
-    fullPayoffsSettledAmount: 5700000.0,
-    fullPayoffCount: 38,
+    fullCompletionsAmount: 5700000.0,
+    fullCompletionsCount: 38,
     excessCashCollected: 1890000.0,
     projectionEngineStatus: 'Synchronized',
     pendingEventBacklog: 0,
@@ -248,10 +248,10 @@ List<Override> _buildOverrides({bool includeProcurementPulse = false}) {
       (ref, dateStr) async => _buildMockOperations(),
     ),
     institutionPerformanceProvider.overrideWith(
-      (ref, year) async => _buildMockPerformance(year),
+      (ref, query) async => _buildMockPerformance(query.year),
     ),
     adminRiskHealthProvider.overrideWith(
-      (ref) async => _buildMockRiskHealth(),
+      (ref, query) async => _buildMockRiskHealth(),
     ),
     adminProcurementPulseProvider.overrideWith(
       (ref) async => includeProcurementPulse

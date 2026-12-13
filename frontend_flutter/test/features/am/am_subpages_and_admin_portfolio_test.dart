@@ -193,8 +193,8 @@ admin_models.InstitutionPerformanceModel _buildMockPortfolio(int year) {
       totalActiveBorrowers: 1120,
       totalActiveCredit: 38500000.0,
       totalNetSavings: 10800000.0,
-      totalFullPayoffsCount: 29,
-      totalFullPayoffsAmount: 4200000.0,
+      totalFullCompletionsCount: 29,
+      totalFullCompletionsAmount: 4200000.0,
       totalOverdue: 920000.0,
       averagePar: 2.4,
     ),
@@ -220,8 +220,8 @@ admin_models.InstitutionPerformanceModel _buildMockPortfolio(int year) {
         compliancePct: 96.8,
         vaultCash: 1350000.0,
         netSavingsBalance: 6200000.0,
-        fullPayoffsCount: 16,
-        fullPayoffsAmount: 2400000.0,
+        fullCompletionsCount: 16,
+        fullCompletionsAmount: 2400000.0,
         topOfficerName: 'Ada Obi',
         compositeScore: 90.0,
         scorecard: scorecard,
@@ -247,8 +247,8 @@ admin_models.InstitutionPerformanceModel _buildMockPortfolio(int year) {
         compliancePct: 91.5,
         vaultCash: 800000.0,
         netSavingsBalance: 4600000.0,
-        fullPayoffsCount: 13,
-        fullPayoffsAmount: 1800000.0,
+        fullCompletionsCount: 13,
+        fullCompletionsAmount: 1800000.0,
         topOfficerName: 'Tunde B.',
         compositeScore: 84.0,
         scorecard: scorecard,
@@ -468,11 +468,11 @@ List<Override> _buildOverrides({bool shouldFail = false}) {
     reportsApiServiceProvider.overrideWithValue(
       _FakeReportsApiService(apiClient, shouldFail: shouldFail),
     ),
-    institutionPerformanceProvider.overrideWith((ref, year) async {
+    institutionPerformanceProvider.overrideWith((ref, query) async {
       if (shouldFail) {
         throw Exception('Portfolio fetch timeout');
       }
-      return _buildMockPortfolio(year);
+      return _buildMockPortfolio(query.year);
     }),
     adminBranchDetailProvider.overrideWith((ref, branchId) async {
       if (shouldFail) {

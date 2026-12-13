@@ -10,22 +10,42 @@ final adminApiServiceProvider = Provider<AdminApiService>((ref) {
   return AdminApiService(apiClient);
 });
 
-final adminOperationsProvider = FutureProvider.family<AdminOperationsSnapshotModel, String>((ref, dateStr) async {
+final adminOperationsProvider =
+    FutureProvider.family<AdminOperationsSnapshotModel, AdminOpsQuery>((ref, query) async {
   final api = ref.watch(adminApiServiceProvider);
-  return api.getOperations(dateStr.isNotEmpty ? dateStr : null);
+  return api.getOperations(
+    period: query.period,
+    businessDate: query.businessDate,
+    year: query.year,
+    month: query.month,
+  );
 });
 
-final institutionPerformanceProvider = FutureProvider.family<InstitutionPerformanceModel, int>((ref, year) async {
+final institutionPerformanceProvider =
+    FutureProvider.family<InstitutionPerformanceModel, AdminPerfQuery>((ref, query) async {
   final api = ref.watch(adminApiServiceProvider);
-  return api.getPerformance(year: year);
+  return api.getPerformance(
+    period: query.period,
+    year: query.year,
+    month: query.month,
+    businessDate: query.businessDate,
+    branchId: query.branchId,
+  );
 });
 
-final adminRiskHealthProvider = FutureProvider<AdminRiskHealthModel>((ref) async {
+final adminRiskHealthProvider =
+    FutureProvider.family<AdminRiskHealthModel, AdminRiskQuery>((ref, query) async {
   final api = ref.watch(adminApiServiceProvider);
-  return api.getRiskHealth();
+  return api.getRiskHealth(
+    period: query.period,
+    year: query.year,
+    month: query.month,
+    businessDate: query.businessDate,
+  );
 });
 
-final adminBranchDetailProvider = FutureProvider.family<AdminBranchDetailModel, String>((ref, branchId) async {
+final adminBranchDetailProvider =
+    FutureProvider.family<AdminBranchDetailModel, String>((ref, branchId) async {
   final api = ref.watch(adminApiServiceProvider);
   return api.getBranchDetail(branchId);
 });
@@ -50,22 +70,42 @@ class AdminApiService {
 
   AdminApiService(this._apiClient);
 
-  Future<AdminOperationsSnapshotModel> getOperations(String? businessDate) async {
-    final queryParams = <String, dynamic>{};
+  Future<AdminOperationsSnapshotModel> getOperations({
+    String period = 'today',
+    String? businessDate,
+    int? year,
+    int? month,
+  }) async {
+    final queryParams = <String, dynamic>{'period': period};
     if (businessDate != null && businessDate.isNotEmpty) {
       queryParams['business_date'] = businessDate;
     }
+    if (year != null) queryParams['year'] = year;
+    if (month != null) queryParams['month'] = month;
 
     final response = await _apiClient.get(
       '/api/v1/admin/dashboard/operations',
-      queryParameters: queryParams.isNotEmpty ? queryParams : null,
+      queryParameters: queryParams,
     );
 
     return AdminOperationsSnapshotModel.fromJson(response.data as Map<String, dynamic>);
   }
 
-  Future<InstitutionPerformanceModel> getPerformance({int year = 2026, String? branchId}) async {
-    final queryParams = <String, dynamic>{'year': year};
+  Future<InstitutionPerformanceModel> getPerformance({
+    String period = 'ytd',
+    int year = 2026,
+    int? month,
+    String? businessDate,
+    String? branchId,
+  }) async {
+    final queryParams = <String, dynamic>{
+      'period': period,
+      'year': year,
+    };
+    if (month != null) queryParams['month'] = month;
+    if (businessDate != null && businessDate.isNotEmpty) {
+      queryParams['business_date'] = businessDate;
+    }
     if (branchId != null && branchId.isNotEmpty && branchId != 'all') {
       queryParams['branch_id'] = branchId;
     }
@@ -78,8 +118,22 @@ class AdminApiService {
     return InstitutionPerformanceModel.fromJson(response.data as Map<String, dynamic>);
   }
 
-  Future<AdminRiskHealthModel> getRiskHealth() async {
-    final response = await _apiClient.get('/api/v1/admin/dashboard/risk-health');
+  Future<AdminRiskHealthModel> getRiskHealth({
+    String period = 'ytd',
+    int? year,
+    int? month,
+    String? businessDate,
+  }) async {
+    final queryParams = <String, dynamic>{'period': period};
+    if (year != null) queryParams['year'] = year;
+    if (month != null) queryParams['month'] = month;
+    if (businessDate != null && businessDate.isNotEmpty) {
+      queryParams['business_date'] = businessDate;
+    }
+    final response = await _apiClient.get(
+      '/api/v1/admin/dashboard/risk-health',
+      queryParameters: queryParams,
+    );
     return AdminRiskHealthModel.fromJson(response.data as Map<String, dynamic>);
   }
 

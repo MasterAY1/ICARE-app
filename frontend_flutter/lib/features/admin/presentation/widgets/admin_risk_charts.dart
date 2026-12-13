@@ -264,12 +264,12 @@ class _AdminRiskAnalyticsChartsState extends State<AdminRiskAnalyticsCharts> {
         tokens.infoDot,
       ),
       (
-        'Early Full Payoffs',
-        widget.risk.fullPayoffsSettledAmount,
+        'Full Completions',
+        widget.risk.fullCompletionsAmount,
         tokens.successDot,
       ),
       (
-        'Extra Cash',
+        'Excess Cash',
         widget.risk.excessCashCollected,
         tokens.brandPrimary,
       ),
@@ -298,7 +298,7 @@ class _AdminRiskAnalyticsChartsState extends State<AdminRiskAnalyticsCharts> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Recovery, Early Settlement & Surplus Mix',
+                      'Recovery, Full Completions & Excess Mix',
                       style: TextStyle(
                         fontSize: 14.5,
                         fontWeight: FontWeight.w800,
@@ -306,7 +306,7 @@ class _AdminRiskAnalyticsChartsState extends State<AdminRiskAnalyticsCharts> {
                       ),
                     ),
                     Text(
-                      'Live recovered overdue amounts, full loan payoffs, and surplus cash',
+                      'Live recovered overdue amounts, full loan completions, and excess collections',
                       style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
                     ),
                   ],
@@ -326,7 +326,7 @@ class _AdminRiskAnalyticsChartsState extends State<AdminRiskAnalyticsCharts> {
                 border: Border.all(color: tokens.borderSubtle),
               ),
               child: Text(
-                'No overdue recovery, full payoff, or surplus collections recorded yet',
+                'No overdue recovery, full loan completion, or excess collections recorded yet',
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,

@@ -1159,6 +1159,19 @@ class MonthlyReconciliationData {
   final double tbFundInternal;
   final double tbContingency;
 
+  // Authoritative GL Feeds & Bank Reconciliation Variance (BIA-SYS-RPO-001)
+  final double bookBankBalance;
+  final double bookVaultBalance;
+  final double bankVariance;
+  final double liveOverdueCf;
+  final double ledgerSalariesMonth;
+  final double ledgerExpensesMonth;
+  final double ledgerBankDepositsMonth;
+  final double ledgerBankWithdrawalsMonth;
+  final String statementReference;
+  final String reconciliationNotes;
+  final String dataSource;
+
   const MonthlyReconciliationData({
     required this.banks,
     required this.cashInHandBf,
@@ -1204,6 +1217,17 @@ class MonthlyReconciliationData {
     this.tbFundOtherArea = 0.0,
     this.tbFundInternal = 0.0,
     this.tbContingency = 0.0,
+    this.bookBankBalance = 0.0,
+    this.bookVaultBalance = 0.0,
+    this.bankVariance = 0.0,
+    this.liveOverdueCf = 0.0,
+    this.ledgerSalariesMonth = 0.0,
+    this.ledgerExpensesMonth = 0.0,
+    this.ledgerBankDepositsMonth = 0.0,
+    this.ledgerBankWithdrawalsMonth = 0.0,
+    this.statementReference = '',
+    this.reconciliationNotes = '',
+    this.dataSource = 'GENERAL_LEDGER',
   });
 
   factory MonthlyReconciliationData.fromJson(Map<String, dynamic> json) {
@@ -1272,6 +1296,26 @@ class MonthlyReconciliationData {
       tbFundOtherArea: (json['tb_fund_other_area'] as num? ?? 0.0).toDouble(),
       tbFundInternal: (json['tb_fund_internal'] as num? ?? 0.0).toDouble(),
       tbContingency: (json['tb_contingency'] as num? ?? 0.0).toDouble(),
+      bookBankBalance: (json['book_bank_balance'] as num? ?? 0.0).toDouble(),
+      bookVaultBalance: (json['book_vault_balance'] as num? ?? 0.0).toDouble(),
+      bankVariance: (json['bank_variance'] as num? ?? 0.0).toDouble(),
+      liveOverdueCf:
+          (json['live_overdue_cf'] as num? ?? json['overdue_cf'] as num? ?? 0.0)
+              .toDouble(),
+      ledgerSalariesMonth:
+          (json['ledger_salaries_month'] as num? ?? 0.0).toDouble(),
+      ledgerExpensesMonth:
+          (json['ledger_expenses_month'] as num? ?? 0.0).toDouble(),
+      ledgerBankDepositsMonth:
+          (json['ledger_bank_deposits_month'] as num? ?? 0.0).toDouble(),
+      ledgerBankWithdrawalsMonth:
+          (json['ledger_bank_withdrawals_month'] as num? ?? 0.0).toDouble(),
+      statementReference:
+          (json['statement_reference'] ?? '').toString(),
+      reconciliationNotes:
+          (json['reconciliation_notes'] ?? '').toString(),
+      dataSource:
+          (json['data_source'] ?? 'GENERAL_LEDGER').toString(),
     );
   }
 
@@ -1324,6 +1368,8 @@ class MonthlyReconciliationData {
       'tb_fund_other_area': tbFundOtherArea,
       'tb_fund_internal': tbFundInternal,
       'tb_contingency': tbContingency,
+      'statement_reference': statementReference,
+      'reconciliation_notes': reconciliationNotes,
     };
   }
 }

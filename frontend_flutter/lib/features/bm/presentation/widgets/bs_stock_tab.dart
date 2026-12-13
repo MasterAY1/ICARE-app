@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/auth/auth_controller.dart';
+import '../../../../core/auth/auth_state.dart';
+import '../../../../core/auth/role_utils.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/icare_card.dart';
@@ -38,6 +41,22 @@ class _BsStockTabState extends ConsumerState<BsStockTab> {
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
+    final auth = ref.watch(authControllerProvider);
+    final role = auth is AuthStateAuthenticated ? auth.user.role : '';
+    final isHoOrAm = IcareRoleUtils.isAdmin(role) ||
+        IcareRoleUtils.isDirector(role) ||
+        IcareRoleUtils.isAuditor(role) ||
+        IcareRoleUtils.isAccountManager(role) ||
+        IcareRoleUtils.isProcurement(role) ||
+        IcareRoleUtils.isAm(role);
+    final selectedBranch = ref.watch(bsSelectedBranchProvider);
+    final isConsolidatedView =
+        isHoOrAm && (selectedBranch == null || selectedBranch == 'ALL_HO');
+
+    if (isConsolidatedView) {
+      return _buildConsolidatedView(context, tokens);
+    }
+
     final asyncData = ref.watch(branchStockOverviewProvider);
     final catFilter = ref.watch(bsCategoryFilterProvider);
     final stFilter = ref.watch(bsStockStatusFilterProvider);
@@ -100,6 +119,11 @@ class _BsStockTabState extends ConsumerState<BsStockTab> {
               ],
             ),
             const SizedBox(height: 14),
+
+            if (data.hoAvailableItems.isNotEmpty || data.hoAvailableSummary.isNotEmpty) ...[
+              _buildHoAvailabilityPanel(tokens, data),
+              const SizedBox(height: 14),
+            ],
 
             IcareCard(
               padding: const EdgeInsets.all(14),
@@ -176,6 +200,263 @@ class _BsStockTabState extends ConsumerState<BsStockTab> {
               )
             else
               _buildDesktopTable(context, data, canWrite, canSeeCost),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildHoAvailabilityPanel(
+    IcareSurfaceTokens tokens,
+    BranchStockOverviewModel data,
+  ) {
+    final hoSum = data.hoAvailableSummary;
+    final hoAvailUnits = (hoSum['units_available'] ?? hoSum['units_on_hand'] as num?)?.toInt() ?? 0;
+    final hoSkus = (hoSum['stocked_skus'] as num?)?.toInt() ?? data.hoAvailableItems.length;
+
+    return IcareCard(
+      padding: EdgeInsets.zero,
+      child: ExpansionTile(
+        tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+        childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+        leading: Icon(Icons.warehouse_outlined, color: tokens.brandPrimary, size: 20),
+        title: Text(
+          'Head Office Central Stock Availability (Read-Only)',
+          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: tokens.textPrimary),
+        ),
+        subtitle: Text(
+          '$hoAvailUnits unit(s) available across $hoSkus stocked model(s) at Head Office for branch requisition',
+          style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+        ),
+        children: [
+          if (data.hoAvailableItems.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                'No stocked items currently held at Head Office Central Warehouse.',
+                style: TextStyle(fontSize: 12, color: tokens.textMuted),
+              ),
+            )
+          else
+            IcareDataTable(
+              minWidth: 720,
+              columns: const [
+                DataColumn(label: Text('SKU')),
+                DataColumn(label: Text('Item Name')),
+                DataColumn(label: Text('Category')),
+                DataColumn(label: Text('Cash & Carry'), numeric: true),
+                DataColumn(label: Text('HO Available'), numeric: true),
+              ],
+              rows: data.hoAvailableItems.take(50).map((it) {
+                final avail = (it['quantity_available'] ?? it['quantity_on_hand'] as num?)?.toInt() ?? 0;
+                final cashP = (it['cash_and_carry_price'] as num?)?.toDouble() ?? 0.0;
+                return DataRow(
+                  cells: [
+                    DataCell(Text(it['sku_code']?.toString() ?? '', style: TextStyle(fontSize: 11.5, color: tokens.textMuted))),
+                    DataCell(Text(it['item_name']?.toString() ?? '', style: TextStyle(fontWeight: FontWeight.w700, color: tokens.textPrimary))),
+                    DataCell(Text(it['category']?.toString() ?? '', style: TextStyle(fontSize: 12, color: tokens.textSecondary))),
+                    DataCell(Text(CurrencyFormatter.formatNaira(cashP))),
+                    DataCell(
+                      IcareStatusBadge(
+                        label: '$avail units',
+                        variant: avail > 0 ? IcareBadgeVariant.success : IcareBadgeVariant.neutral,
+                        showDot: false,
+                      ),
+                    ),
+                  ],
+                );
+              }).toList(),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildConsolidatedView(BuildContext context, IcareSurfaceTokens tokens) {
+    final asyncCons = ref.watch(consolidatedStockOverviewProvider);
+    final isMobile = MediaQuery.sizeOf(context).width < 760;
+
+    return asyncCons.when(
+      loading: () => const IcareTableSkeleton(rowCount: 6, hasFilterBar: true),
+      error: (e, _) => buildUmErrorCard(context, e, onRetry: widget.onRefresh),
+      data: (cons) {
+        final tot = cons.institutionTotals;
+        final hoSum = cons.hoSummary;
+        final combinedOh = (tot['combined_units_on_hand'] as num?)?.toInt() ?? 0;
+        final hoAvail = (hoSum['units_available'] ?? tot['ho_units_on_hand'] as num?)?.toInt() ?? 0;
+        final brAvail = (tot['branches_units_available'] as num?)?.toInt() ?? 0;
+        final brReserved = (tot['branches_units_reserved'] as num?)?.toInt() ?? 0;
+        final combinedCash = (tot['combined_cash_value'] as num?)?.toDouble() ?? 0.0;
+        final brCount = (tot['branches_count'] as num?)?.toInt() ?? cons.branches.length;
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                SizedBox(
+                  width: isMobile ? double.infinity : 220,
+                  child: IcareMetricCard(
+                    label: 'Network Combined Stock',
+                    value: '$combinedOh units',
+                    delta: 'HO Central + $brCount branches',
+                    isFullEmerald: true,
+                    icon: Icons.warehouse_outlined,
+                  ),
+                ),
+                SizedBox(
+                  width: isMobile ? double.infinity : 220,
+                  child: IcareMetricCard(
+                    label: 'Head Office Warehouse',
+                    value: '$hoAvail avail',
+                    delta: '${hoSum['stocked_skus'] ?? 0} stocked models • In transit ${hoSum['units_in_transit_out'] ?? 0}',
+                    icon: Icons.account_balance_outlined,
+                  ),
+                ),
+                SizedBox(
+                  width: isMobile ? double.infinity : 220,
+                  child: IcareMetricCard(
+                    label: 'All Branches Stock',
+                    value: '$brAvail avail',
+                    delta: 'On hand ${tot['branches_units_on_hand'] ?? 0} • Reserved $brReserved',
+                    icon: Icons.storefront_outlined,
+                  ),
+                ),
+                SizedBox(
+                  width: isMobile ? double.infinity : 240,
+                  child: IcareMetricCard(
+                    label: 'Combined Retail Value',
+                    value: CurrencyFormatter.formatNaira(combinedCash),
+                    delta: cons.canSeeCost && tot['combined_cost_value'] != null
+                        ? 'Cost Basis ${CurrencyFormatter.formatNaira((tot['combined_cost_value'] as num).toDouble())}'
+                        : 'Cash & Carry valuation',
+                    icon: Icons.payments_outlined,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            IcareCard(
+              padding: const EdgeInsets.all(14),
+              child: TextField(
+                controller: _searchCtrl,
+                decoration: umInputDecoration(
+                  context,
+                  label: 'Search Head Office & Branch Inventory by SKU or Name',
+                  prefixIcon: const Icon(Icons.search, size: 18),
+                ),
+                onChanged: (v) => ref.read(bsSearchProvider.notifier).state = v,
+              ),
+            ),
+            const SizedBox(height: 14),
+            IcareCard(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Branch Stock Positions ($brCount Branches)',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: tokens.textPrimary),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Select any branch row or switch Operational Scope above to inspect item-by-item inventory.',
+                    style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                  ),
+                  const SizedBox(height: 12),
+                  IcareDataTable(
+                    minWidth: 920,
+                    emptyMessage: 'No branch inventory positions found.',
+                    columns: [
+                      const DataColumn(label: Text('Branch')),
+                      const DataColumn(label: Text('Stocked SKUs'), numeric: true),
+                      const DataColumn(label: Text('On Hand'), numeric: true),
+                      const DataColumn(label: Text('Reserved'), numeric: true),
+                      const DataColumn(label: Text('Available'), numeric: true),
+                      const DataColumn(label: Text('Incoming Waybills'), numeric: true),
+                      const DataColumn(label: Text('Retail Value'), numeric: true),
+                      const DataColumn(label: Text('Action')),
+                    ],
+                    rows: cons.branches.map((b) {
+                      return DataRow(
+                        cells: [
+                          DataCell(Text(b.branchName, style: TextStyle(fontWeight: FontWeight.w700, color: tokens.textPrimary))),
+                          DataCell(Text('${b.stockedSkus}')),
+                          DataCell(Text('${b.unitsOnHand}')),
+                          DataCell(Text('${b.unitsReserved}')),
+                          DataCell(Text('${b.unitsAvailable}', style: TextStyle(fontWeight: FontWeight.w800, color: b.unitsAvailable > 0 ? tokens.successText : tokens.textMuted))),
+                          DataCell(Text('${b.incomingDispatches}')),
+                          DataCell(Text(CurrencyFormatter.formatNaira(b.inventoryCashValue))),
+                          DataCell(
+                            TextButton(
+                              onPressed: () {
+                                ref.read(bsSelectedBranchProvider.notifier).state = b.branchId;
+                                widget.onRefresh();
+                              },
+                              child: const Text('Inspect Branch'),
+                            ),
+                          ),
+                        ],
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            IcareCard(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Head Office Central Warehouse Stock (${cons.hoItems.length} SKUs)',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: tokens.textPrimary),
+                  ),
+                  const SizedBox(height: 10),
+                  IcareDataTable(
+                    minWidth: 780,
+                    emptyMessage: 'No items match your search in Head Office Warehouse.',
+                    columns: [
+                      const DataColumn(label: Text('SKU & Item')),
+                      const DataColumn(label: Text('Category')),
+                      const DataColumn(label: Text('Cash Price'), numeric: true),
+                      if (cons.canSeeCost) const DataColumn(label: Text('Unit Cost'), numeric: true),
+                      const DataColumn(label: Text('In Transit Out'), numeric: true),
+                      const DataColumn(label: Text('Available'), numeric: true),
+                    ],
+                    rows: cons.hoItems.take(80).map((it) {
+                      final avail = (it['quantity_available'] ?? it['quantity_on_hand'] as num?)?.toInt() ?? 0;
+                      final trOut = (it['quantity_in_transit_out'] as num?)?.toInt() ?? 0;
+                      final cashP = (it['cash_and_carry_price'] as num?)?.toDouble() ?? 0.0;
+                      final costP = (it['unit_cost_price'] as num?)?.toDouble();
+                      return DataRow(
+                        cells: [
+                          DataCell(
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(it['item_name']?.toString() ?? '', style: TextStyle(fontWeight: FontWeight.w700, color: tokens.textPrimary)),
+                                Text(it['sku_code']?.toString() ?? '', style: TextStyle(fontSize: 11, color: tokens.textMuted)),
+                              ],
+                            ),
+                          ),
+                          DataCell(Text(it['category']?.toString() ?? '')),
+                          DataCell(Text(CurrencyFormatter.formatNaira(cashP))),
+                          if (cons.canSeeCost)
+                            DataCell(Text(costP != null && costP > 0 ? CurrencyFormatter.formatNaira(costP) : '—')),
+                          DataCell(Text('$trOut')),
+                          DataCell(Text('$avail', style: TextStyle(fontWeight: FontWeight.w800, color: avail > 0 ? tokens.successText : tokens.textMuted))),
+                        ],
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
+            ),
           ],
         );
       },

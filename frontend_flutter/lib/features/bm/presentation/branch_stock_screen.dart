@@ -98,6 +98,12 @@ class _BranchStockScreenState extends ConsumerState<BranchStockScreen> {
     final overview = ref.watch(branchStockOverviewProvider).valueOrNull;
     final selectedBranch = ref.watch(bsSelectedBranchProvider);
     final branches = overview?.branches ?? const <StockBranchOptionModel>[];
+    final isHoOrAm = IcareRoleUtils.isAdmin(role) ||
+        IcareRoleUtils.isDirector(role) ||
+        IcareRoleUtils.isAuditor(role) ||
+        IcareRoleUtils.isAccountManager(role) ||
+        IcareRoleUtils.isProcurement(role) ||
+        IcareRoleUtils.isAm(role);
     final isReadOnly = overview != null
         ? !overview.permissions.canBranchWrite
         : (IcareRoleUtils.isAuditor(role) ||
@@ -106,8 +112,14 @@ class _BranchStockScreenState extends ConsumerState<BranchStockScreen> {
             IcareRoleUtils.isAccountManager(role) ||
             IcareRoleUtils.isProcurement(role));
     final pending = overview?.pendingCounts ?? const BranchStockPendingCountsModel();
-    final showBranchSelector = branches.length > 1 ||
+    final showBranchSelector = isHoOrAm ||
+        branches.length > 1 ||
         (!IcareRoleUtils.isBm(role) && branches.isNotEmpty);
+    final effectiveDropdownValue = isHoOrAm && (selectedBranch == null || selectedBranch == 'ALL_HO')
+        ? 'ALL_HO'
+        : (branches.any((b) => b.branchId == (selectedBranch ?? overview?.branchId))
+            ? (selectedBranch ?? overview?.branchId)
+            : (branches.isNotEmpty ? branches.first.branchId : (isHoOrAm ? 'ALL_HO' : null)));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -149,20 +161,23 @@ class _BranchStockScreenState extends ConsumerState<BranchStockScreen> {
                 runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  if (showBranchSelector)
+                  if (showBranchSelector && effectiveDropdownValue != null)
                     SizedBox(
-                      width: 200,
+                      width: 230,
                       child: DropdownButtonFormField<String>(
-                        key: ValueKey('bs_br_${selectedBranch ?? overview?.branchId}'),
-                        initialValue: branches.any((b) => b.branchId == (selectedBranch ?? overview?.branchId))
-                            ? (selectedBranch ?? overview?.branchId)
-                            : branches.first.branchId,
+                        key: ValueKey('bs_br_$effectiveDropdownValue'),
+                        initialValue: effectiveDropdownValue,
                         isExpanded: true,
                         dropdownColor: tokens.surfaceElevated,
-                        decoration: umInputDecoration(context, label: 'Operational Branch'),
-                        items: branches
-                            .map((b) => DropdownMenuItem(value: b.branchId, child: Text(b.name)))
-                            .toList(),
+                        decoration: umInputDecoration(context, label: 'Operational Scope'),
+                        items: [
+                          if (isHoOrAm)
+                            const DropdownMenuItem(
+                              value: 'ALL_HO',
+                              child: Text('All Branches + Head Office'),
+                            ),
+                          ...branches.map((b) => DropdownMenuItem(value: b.branchId, child: Text(b.name))),
+                        ],
                         onChanged: (v) {
                           ref.read(bsSelectedBranchProvider.notifier).state = v;
                           _refreshAll();

@@ -12,16 +12,17 @@ import '../../../../core/widgets/icare_status_badge.dart';
 import '../../data/datasources/admin_api_service.dart';
 import '../../data/models/admin_dashboard_models.dart';
 import '../admin_branch_detail_sheet.dart';
-import '../admin_dashboard_screen.dart';
 import 'admin_rankings_charts.dart';
 import 'admin_responsive.dart';
 
 class AdminRankingsTab extends ConsumerStatefulWidget {
   final AdminSize size;
+  final AdminPerfQuery query;
 
   const AdminRankingsTab({
     super.key,
     required this.size,
+    required this.query,
   });
 
   @override
@@ -29,153 +30,273 @@ class AdminRankingsTab extends ConsumerStatefulWidget {
 }
 
 class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
-  /// 0 = Branches, 1 = Officers (used on compact screens to avoid long scrolling)
   int _compactSectionIndex = 0;
+  bool _showAllBranches = true;
   bool _showAllOfficers = false;
+  String _search = '';
+  String _areaFilter = 'ALL';
+  String _sortBy = 'score'; // score | disbursed | overdue | growth | assets
+  final _searchCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  List<BranchPerformanceItemModel> _filterAndSortBranches(
+      List<BranchPerformanceItemModel> items) {
+    final list = items.where((b) {
+      if (_areaFilter != 'ALL' && b.areaName != _areaFilter) return false;
+      if (_search.isEmpty) return true;
+      return b.branchName.toLowerCase().contains(_search) ||
+          b.branchCode.toLowerCase().contains(_search) ||
+          b.areaName.toLowerCase().contains(_search) ||
+          b.bmName.toLowerCase().contains(_search);
+    }).toList();
+
+    list.sort((a, b) {
+      switch (_sortBy) {
+        case 'disbursed':
+          return b.disbPrincipal.compareTo(a.disbPrincipal);
+        case 'overdue':
+          return b.overdueAmount.compareTo(a.overdueAmount);
+        case 'growth':
+          return b.netMemberGrowth.compareTo(a.netMemberGrowth);
+        case 'assets':
+          return b.assetsSoldValue.compareTo(a.assetsSoldValue);
+        default:
+          return b.compositeScore.compareTo(a.compositeScore);
+      }
+    });
+    return list;
+  }
+
+  List<OfficerPerformanceItemModel> _filterAndSortOfficers(
+      List<OfficerPerformanceItemModel> items) {
+    final list = items.where((o) {
+      if (_search.isEmpty) return true;
+      return o.officerName.toLowerCase().contains(_search) ||
+          o.branchName.toLowerCase().contains(_search) ||
+          o.officerUsername.toLowerCase().contains(_search);
+    }).toList();
+
+    list.sort((a, b) {
+      switch (_sortBy) {
+        case 'disbursed':
+          return b.disbPrincipal.compareTo(a.disbPrincipal);
+        case 'overdue':
+          return b.overdueAmount.compareTo(a.overdueAmount);
+        case 'growth':
+          return b.netMemberGrowth.compareTo(a.netMemberGrowth);
+        case 'assets':
+          return b.assetsSoldValue.compareTo(a.assetsSoldValue);
+        default:
+          return b.compositeScore.compareTo(a.compositeScore);
+      }
+    });
+    return list;
+  }
 
   @override
   Widget build(BuildContext context) {
-    final year = ref.watch(adminPerformanceYearProvider);
-    final perfAsync = ref.watch(institutionPerformanceProvider(year));
-    final currentYear = DateTime.now().year;
-    final availableYears = [currentYear, currentYear - 1, currentYear - 2];
+    final perfAsync = ref.watch(institutionPerformanceProvider(widget.query));
     final tokens = IcareSurfaceTokens.of(context);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _buildToolbar(tokens, year, availableYears),
-        const SizedBox(height: 14),
-        perfAsync.when(
-          loading: () => const Column(
+    return perfAsync.when(
+      loading: () => const Column(
+        children: [
+          IcareSkeletonLoader(height: 200),
+          SizedBox(height: 14),
+          IcareSkeletonLoader(height: 200),
+        ],
+      ),
+      error: (err, _) {
+        final errorDetails = AppErrorDetails.from(err);
+        return Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: tokens.dangerBg,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: tokens.dangerBorder),
+          ),
+          child: Row(
             children: [
-              IcareSkeletonLoader(height: 200),
-              SizedBox(height: 14),
-              IcareSkeletonLoader(height: 200),
+              Icon(Icons.error_outline, color: tokens.dangerDot, size: 20),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  '${errorDetails.title}: ${errorDetails.message}',
+                  style: TextStyle(fontSize: 12.5, color: tokens.dangerText),
+                ),
+              ),
+              TextButton(
+                onPressed: () =>
+                    ref.invalidate(institutionPerformanceProvider(widget.query)),
+                child: const Text('Retry',
+                    style: TextStyle(fontWeight: FontWeight.w700)),
+              ),
             ],
           ),
-          error: (err, _) {
-            final errorDetails = AppErrorDetails.from(err);
-            return Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: tokens.dangerBg,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: tokens.dangerBorder),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.error_outline,
-                    color: tokens.dangerDot,
-                    size: 20,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      '${errorDetails.title}: ${errorDetails.message}',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: tokens.dangerText,
-                      ),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () =>
-                        ref.invalidate(institutionPerformanceProvider(year)),
-                    child: const Text(
-                      'Retry',
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
-          data: (data) => _buildRankingsContent(context, tokens, data, widget.size),
-        ),
-      ],
+        );
+      },
+      data: (data) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildToolbar(tokens, data),
+          const SizedBox(height: 14),
+          _buildRankingsContent(context, tokens, data, widget.size),
+        ],
+      ),
     );
   }
 
   Widget _buildToolbar(
-      IcareSurfaceTokens tokens, int selectedYear, List<int> availableYears) {
+      IcareSurfaceTokens tokens, InstitutionPerformanceModel data) {
+    final areas = data.branchRankings
+        .map((b) => b.areaName)
+        .where((a) => a.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    final bt = data.targets;
+    final pLabel = data.periodMeta.label.isNotEmpty
+        ? data.periodMeta.label
+        : (data.period == 'today'
+            ? 'Today'
+            : (data.period == 'month' ? 'Monthly' : 'YTD'));
+
     return IcareCard(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 12,
-        runSpacing: 8,
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 8,
             children: [
-              Text(
-                'Branch & Officer League Rankings',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: tokens.textPrimary,
-                ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Branch & Officer League Rankings — $pLabel',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: tokens.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Zero-Overdue Champion priority (35 pts) • Disbursement Bonus Target (20 pts) • Schedule Compliance (20 pts) • Net Member Growth (15 pts) • Assets Sold (10 pts)',
+                    style: TextStyle(fontSize: 11, color: tokens.textMuted),
+                  ),
+                ],
               ),
-              const SizedBox(height: 2),
-              Text(
-                'Ranked by loans disbursed, on-time payments, and overdue recovery',
-                style: TextStyle(fontSize: 11, color: tokens.textMuted),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  IcareStatusBadge(
+                    label:
+                        'Branch Target: ${CurrencyFormatter.formatNaira(bt.branchPeriodTarget)} (${bt.branchesQualified}/${data.branchRankings.length} met)',
+                    variant: IcareBadgeVariant.success,
+                    showDot: false,
+                  ),
+                  IcareStatusBadge(
+                    label:
+                        'Officer Target: ${CurrencyFormatter.formatNaira(bt.coPeriodTarget)} (${bt.officersQualified}/${data.officerRankings.length} met)',
+                    variant: IcareBadgeVariant.info,
+                    showDot: false,
+                  ),
+                ],
               ),
             ],
           ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Text(
-                'Year:',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: tokens.textMuted,
+              SizedBox(
+                width: widget.size.isCompact ? double.infinity : 250,
+                child: TextField(
+                  controller: _searchCtrl,
+                  onChanged: (v) =>
+                      setState(() => _search = v.trim().toLowerCase()),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: 'Search branch, area, manager, or officer...',
+                    prefixIcon: const Icon(Icons.search, size: 16),
+                    filled: true,
+                    fillColor: tokens.surfaceSubtle,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: BorderSide(color: tokens.borderSubtle),
+                    ),
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  ),
                 ),
               ),
-              const SizedBox(width: 6),
-              for (final y in availableYears) ...[
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: InkWell(
-                    onTap: () => ref
-                        .read(adminPerformanceYearProvider.notifier)
-                        .state = y,
-                    borderRadius: BorderRadius.circular(6),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: y == selectedYear
-                            ? tokens.brandPrimaryDark
-                            : tokens.surfaceSubtle,
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(
-                          color: y == selectedYear
-                              ? tokens.brandPrimaryDark
-                              : tokens.borderSubtle,
-                        ),
-                      ),
-                      child: Text(
-                        '$y',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: y == selectedYear
-                              ? Colors.white
-                              : tokens.textSecondary,
-                        ),
-                      ),
+              if (areas.length > 1)
+                Container(
+                  height: 36,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: tokens.surfaceSubtle,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: tokens.borderSubtle),
+                  ),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      value: areas.contains(_areaFilter) ? _areaFilter : 'ALL',
+                      dropdownColor: tokens.surfaceElevated,
+                      items: [
+                        const DropdownMenuItem(
+                            value: 'ALL', child: Text('All Areas')),
+                        ...areas.map(
+                            (a) => DropdownMenuItem(value: a, child: Text(a))),
+                      ],
+                      onChanged: (v) =>
+                          setState(() => _areaFilter = v ?? 'ALL'),
                     ),
                   ),
                 ),
-              ],
+              Container(
+                height: 36,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: tokens.surfaceSubtle,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: tokens.borderSubtle),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    value: _sortBy,
+                    dropdownColor: tokens.surfaceElevated,
+                    items: const [
+                      DropdownMenuItem(
+                          value: 'score', child: Text('Sort: Composite Score')),
+                      DropdownMenuItem(
+                          value: 'disbursed',
+                          child: Text('Sort: Disbursements')),
+                      DropdownMenuItem(
+                          value: 'overdue',
+                          child: Text('Sort: Overdue Exposure')),
+                      DropdownMenuItem(
+                          value: 'growth',
+                          child: Text('Sort: Net Member Growth')),
+                      DropdownMenuItem(
+                          value: 'assets', child: Text('Sort: Assets Sold')),
+                    ],
+                    onChanged: (v) => setState(() => _sortBy = v ?? 'score'),
+                  ),
+                ),
+              ),
             ],
           ),
         ],
@@ -189,8 +310,8 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
     InstitutionPerformanceModel data,
     AdminSize size,
   ) {
-    final branches = data.branchRankings;
-    final officers = data.officerRankings;
+    final branches = _filterAndSortBranches(data.branchRankings);
+    final officers = _filterAndSortOfficers(data.officerRankings);
     final chartsSection = AdminRankingsAnalyticsSection(
       performance: data,
       size: size,
@@ -205,9 +326,11 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
           _buildCompactSubToggle(tokens, branches.length, officers.length),
           const SizedBox(height: 12),
           if (_compactSectionIndex == 0)
-            _buildBranchesCardSection(context, tokens, branches, columns: 1)
+            _buildBranchesCardSection(context, tokens, branches,
+                columns: 1, initialLimit: 12)
           else
-            _buildOfficersCardSection(tokens, officers, columns: 1, initialLimit: 5),
+            _buildOfficersCardSection(tokens, officers,
+                columns: 1, initialLimit: 10),
         ],
       );
     }
@@ -218,14 +341,15 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
         children: [
           chartsSection,
           const SizedBox(height: 18),
-          _buildBranchesCardSection(context, tokens, branches, columns: 2),
+          _buildBranchesCardSection(context, tokens, branches,
+              columns: 2, initialLimit: 16),
           const SizedBox(height: 18),
-          _buildOfficersCardSection(tokens, officers, columns: 2, initialLimit: 6),
+          _buildOfficersCardSection(tokens, officers,
+              columns: 2, initialLimit: 12),
         ],
       );
     }
 
-    // Expanded (>= 1024px): Charts ribbon above side-by-side 2-column leaderboards
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -235,16 +359,13 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: _buildBranchesCardSection(context, tokens, branches, columns: 1),
+              child: _buildBranchesCardSection(context, tokens, branches,
+                  columns: 1, initialLimit: 25),
             ),
             const SizedBox(width: 18),
             Expanded(
-              child: _buildOfficersCardSection(
-                tokens,
-                officers,
-                columns: 1,
-                initialLimit: 10,
-              ),
+              child: _buildOfficersCardSection(tokens, officers,
+                  columns: 1, initialLimit: 15),
             ),
           ],
         ),
@@ -329,7 +450,12 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
     IcareSurfaceTokens tokens,
     List<BranchPerformanceItemModel> branches, {
     required int columns,
+    required int initialLimit,
   }) {
+    final hasMore = branches.length > initialLimit;
+    final displayed =
+        _showAllBranches ? branches : branches.take(initialLimit).toList();
+
     return IcareCard(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -340,7 +466,7 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
             children: [
               Expanded(
                 child: Text(
-                  'Branch Performance Rankings',
+                  'Branch Performance Rankings (${branches.length})',
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
@@ -360,20 +486,41 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
               padding: const EdgeInsets.symmetric(vertical: 16),
               child: Center(
                 child: Text(
-                  'No branch rankings available for this year.',
+                  'No branch rankings match the selected filters.',
                   style: TextStyle(fontSize: 12, color: tokens.textLight),
                 ),
               ),
             )
-          else
+          else ...[
             AdminResponsiveGrid(
               columns: columns,
               crossAxisSpacing: 12,
               mainAxisSpacing: 10,
-              children: branches
+              children: displayed
                   .map((b) => _buildBranchRankCard(context, tokens, b))
                   .toList(),
             ),
+            if (hasMore) ...[
+              const SizedBox(height: 12),
+              Center(
+                child: TextButton.icon(
+                  onPressed: () =>
+                      setState(() => _showAllBranches = !_showAllBranches),
+                  icon: Icon(
+                    _showAllBranches ? Icons.expand_less : Icons.expand_more,
+                    size: 16,
+                  ),
+                  label: Text(
+                    _showAllBranches
+                        ? 'Show Top $initialLimit'
+                        : 'Show All (${branches.length})',
+                    style: const TextStyle(
+                        fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ],
+          ],
         ],
       ),
     );
@@ -386,6 +533,11 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
   ) {
     final score = b.compositeScore.clamp(0.0, 100.0);
     final parBand = classifyParHealth(b.parPct);
+    final s = b.scorecard;
+    final growthSign = b.netMemberGrowth > 0 ? '+' : '';
+    final targetRatio = b.disbursementTarget > 0
+        ? (b.disbPrincipal / b.disbursementTarget).clamp(0.0, 1.0)
+        : 0.0;
 
     return IcareTactileScale(
       child: InkWell(
@@ -396,162 +548,195 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
         ),
         borderRadius: BorderRadius.circular(8),
         child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: tokens.surfaceSubtle,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: tokens.borderSubtle),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 26,
-                  height: 26,
-                  decoration: BoxDecoration(
-                    color: b.rank <= 3
-                        ? tokens.brandPrimaryDark
-                        : tokens.borderSubtle,
-                    shape: BoxShape.circle,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: tokens.surfaceSubtle,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: b.zeroOverdueChampion
+                  ? tokens.successBorder
+                  : tokens.borderSubtle,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 26,
+                    height: 26,
+                    decoration: BoxDecoration(
+                      color: b.rank <= 3
+                          ? tokens.brandPrimaryDark
+                          : tokens.borderSubtle,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Center(
+                      child: Text(
+                        '${b.rank}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: b.rank <= 3
+                              ? Colors.white
+                              : tokens.textSecondary,
+                        ),
+                      ),
+                    ),
                   ),
-                  child: Center(
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          b.branchName,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: tokens.textPrimary,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          '${b.areaName} • Manager: ${b.bmName} • ${b.activeLoansCount} active loans',
+                          style:
+                              TextStyle(fontSize: 11, color: tokens.textMuted),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: tokens.successBg,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: tokens.successBorder),
+                    ),
                     child: Text(
-                      '${b.rank}',
+                      '${score.toStringAsFixed(1)}/100',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w800,
-                        color: b.rank <= 3
-                            ? Colors.white
-                            : tokens.textSecondary,
+                        color: tokens.successText,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        b.branchName,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: tokens.textPrimary,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      Text(
-                        'Manager: ${b.bmName} • ${b.activeMembers} clients',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: tokens.textMuted,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: tokens.successBg,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: tokens.successBorder),
-                  ),
-                  child: Text(
-                    'Overall ${score.toStringAsFixed(0)}/100',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: tokens.successText,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Icon(
-                  Icons.chevron_right,
-                  size: 16,
-                  color: tokens.textLight,
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: (score / 100.0).clamp(0.05, 1.0),
-                minHeight: 5,
-                backgroundColor: tokens.borderSubtle,
-                valueColor:
-                    AlwaysStoppedAnimation<Color>(tokens.successDot),
+                  const SizedBox(width: 4),
+                  Icon(Icons.chevron_right, size: 16, color: tokens.textLight),
+                ],
               ),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 12,
-              runSpacing: 6,
-              children: [
-                _buildMetricInline(
-                  tokens,
-                  'Disbursed',
-                  CurrencyFormatter.format(b.disbPrincipal),
-                  tokens.textPrimary,
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: (score / 100.0).clamp(0.03, 1.0),
+                  minHeight: 5,
+                  backgroundColor: tokens.borderSubtle,
+                  valueColor: AlwaysStoppedAnimation<Color>(tokens.successDot),
                 ),
-                _buildMetricInline(
-                  tokens,
-                  'Late %',
-                  '${b.parPct.toStringAsFixed(1)}%',
-                  parBand.textColor(tokens),
-                ),
-                _buildMetricInline(
-                  tokens,
-                  'Paid on time',
-                  '${b.compliancePct.toStringAsFixed(0)}%',
-                  tokens.brandPrimary,
-                ),
-                if (b.overdueAmount > 0)
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
                   _buildMetricInline(
                     tokens,
-                    'Overdue',
-                    CurrencyFormatter.format(b.overdueAmount),
-                    tokens.warningText,
+                    'Disbursed',
+                    '${CurrencyFormatter.formatNaira(b.disbPrincipal)} / ${CurrencyFormatter.formatNaira(b.disbursementTarget)} (${b.targetAchievementPct.toStringAsFixed(0)}%)',
+                    b.bonusQualified ? tokens.successText : tokens.textPrimary,
                   ),
-                if (b.overdueRecovered > 0)
                   _buildMetricInline(
                     tokens,
-                    'Recovered',
-                    '${CurrencyFormatter.format(b.overdueRecovered)} (${b.recoveryRatePct.toStringAsFixed(0)}%)',
-                    tokens.infoText,
+                    'Compliance',
+                    '${b.compliancePct.toStringAsFixed(0)}%',
+                    tokens.brandPrimary,
                   ),
-              ],
-            ),
-            if (b.preventionTier.isNotEmpty && b.preventionTier != 'INACTIVE') ...[
-              const SizedBox(height: 6),
-              _buildPreventionTierBadge(b.preventionTier, b.recoveryRatePct),
-            ],
-            if (b.topOfficerName.isNotEmpty && b.topOfficerName != 'N/A') ...[
+                  _buildMetricInline(
+                    tokens,
+                    'PAR',
+                    '${b.parPct.toStringAsFixed(1)}%',
+                    parBand.textColor(tokens),
+                  ),
+                  _buildMetricInline(
+                    tokens,
+                    'Net Growth',
+                    '$growthSign${b.netMemberGrowth} (+${b.newMembersRegistered}/-${b.closedMembers})',
+                    b.netMemberGrowth >= 0
+                        ? tokens.infoText
+                        : tokens.dangerText,
+                  ),
+                  _buildMetricInline(
+                    tokens,
+                    'Assets Sold',
+                    '${b.assetsSoldUnits} (${CurrencyFormatter.formatNaira(b.assetsSoldValue)})',
+                    tokens.textSecondary,
+                  ),
+                  if (b.overdueAmount > 0)
+                    _buildMetricInline(
+                      tokens,
+                      'Overdue',
+                      CurrencyFormatter.formatNaira(b.overdueAmount),
+                      tokens.dangerText,
+                    ),
+                  if (b.overdueRecovered > 0)
+                    _buildMetricInline(
+                      tokens,
+                      'Recovered',
+                      '${CurrencyFormatter.formatNaira(b.overdueRecovered)} (${b.recoveryRatePct.toStringAsFixed(0)}%)',
+                      tokens.infoText,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: targetRatio,
+                        minHeight: 4,
+                        backgroundColor: tokens.borderSubtle,
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          b.bonusQualified ? tokens.successDot : tokens.infoDot,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  if (b.bonusQualified)
+                    const IcareStatusBadge(
+                      label: 'Bonus Target Met',
+                      variant: IcareBadgeVariant.success,
+                      showDot: false,
+                    ),
+                ],
+              ),
               const SizedBox(height: 6),
               Text(
-                'Top officer: ${b.topOfficerName}',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
-                  color: tokens.textMuted,
-                ),
-                overflow: TextOverflow.ellipsis,
+                '5-Pillar Scores: Overdue/Rec ${s.overdueRecoveryScore.toStringAsFixed(1)}/35 • Disb ${s.capitalDeploymentScore.toStringAsFixed(1)}/20 • Comply ${s.repaymentComplianceScore.toStringAsFixed(1)}/20 • Growth ${s.borrowerOutreachScore.toStringAsFixed(1)}/15 • Assets ${s.assetSalesScore.toStringAsFixed(1)}/10',
+                style: TextStyle(fontSize: 10.5, color: tokens.textMuted),
               ),
+              if (b.preventionTier.isNotEmpty &&
+                  b.preventionTier != 'INACTIVE') ...[
+                const SizedBox(height: 6),
+                _buildPreventionTierBadge(
+                  b.preventionTier,
+                  b.recoveryRatePct,
+                  zeroChamp: b.zeroOverdueChampion,
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
-    ),
     );
   }
 
@@ -562,9 +747,8 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
     required int initialLimit,
   }) {
     final hasMore = officers.length > initialLimit;
-    final displayed = _showAllOfficers
-        ? officers
-        : officers.take(initialLimit).toList();
+    final displayed =
+        _showAllOfficers ? officers : officers.take(initialLimit).toList();
 
     return IcareCard(
       padding: const EdgeInsets.all(16),
@@ -600,7 +784,7 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
               padding: const EdgeInsets.symmetric(vertical: 16),
               child: Center(
                 child: Text(
-                  'No officer rankings available for this year.',
+                  'No officer rankings match the selected filters.',
                   style: TextStyle(fontSize: 12, color: tokens.textLight),
                 ),
               ),
@@ -610,9 +794,8 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
               columns: columns,
               crossAxisSpacing: 12,
               mainAxisSpacing: 10,
-              children: displayed
-                  .map((o) => _buildOfficerRankCard(tokens, o))
-                  .toList(),
+              children:
+                  displayed.map((o) => _buildOfficerRankCard(tokens, o)).toList(),
             ),
             if (hasMore) ...[
               const SizedBox(height: 12),
@@ -649,23 +832,27 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
       IcareSurfaceTokens tokens, OfficerPerformanceItemModel o) {
     final score = o.compositeScore.clamp(0.0, 100.0);
     final parBand = classifyParHealth(o.parPct);
+    final s = o.scorecard;
+    final growthSign = o.netMemberGrowth > 0 ? '+' : '';
 
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: tokens.surfaceSubtle,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: tokens.borderSubtle),
+        border: Border.all(
+          color: o.zeroOverdueChampion
+              ? tokens.successBorder
+              : tokens.borderSubtle,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Row(
             children: [
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                 decoration: BoxDecoration(
                   color: o.rank <= 3
                       ? tokens.brandPrimaryDark
@@ -677,9 +864,7 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
-                    color: o.rank <= 3
-                        ? Colors.white
-                        : tokens.textSecondary,
+                    color: o.rank <= 3 ? Colors.white : tokens.textSecondary,
                   ),
                 ),
               ),
@@ -698,11 +883,8 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
                       overflow: TextOverflow.ellipsis,
                     ),
                     Text(
-                      '${o.branchName} • ${o.activeClients} borrowers',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: tokens.textMuted,
-                      ),
+                      '${o.branchName} • ${o.activeLoansCount} loans • ${o.totalClients} clients',
+                      style: TextStyle(fontSize: 11, color: tokens.textMuted),
                       overflow: TextOverflow.ellipsis,
                     ),
                   ],
@@ -710,10 +892,10 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
               ),
               const SizedBox(width: 8),
               Text(
-                'Overall ${score.toStringAsFixed(0)}/100',
+                '${score.toStringAsFixed(1)}/100',
                 style: TextStyle(
                   fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w800,
                   color: tokens.successText,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
@@ -724,66 +906,103 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
           ClipRRect(
             borderRadius: BorderRadius.circular(4),
             child: LinearProgressIndicator(
-              value: (score / 100.0).clamp(0.05, 1.0),
+              value: (score / 100.0).clamp(0.03, 1.0),
               minHeight: 4,
               backgroundColor: tokens.borderSubtle,
-              valueColor:
-                  AlwaysStoppedAnimation<Color>(tokens.successDot),
+              valueColor: AlwaysStoppedAnimation<Color>(tokens.successDot),
             ),
           ),
           const SizedBox(height: 8),
           Wrap(
-            spacing: 12,
+            spacing: 10,
             runSpacing: 4,
             children: [
               _buildMetricInline(
                 tokens,
                 'Disbursed',
-                CurrencyFormatter.format(o.disbPrincipal),
-                tokens.textPrimary,
+                '${CurrencyFormatter.formatNaira(o.disbPrincipal)} / ${CurrencyFormatter.formatNaira(o.disbursementTarget)} (${o.targetAchievementPct.toStringAsFixed(0)}%)',
+                o.bonusQualified ? tokens.successText : tokens.textPrimary,
               ),
               _buildMetricInline(
                 tokens,
-                'Late %',
+                'Compliance',
+                '${o.compliancePct.toStringAsFixed(0)}%',
+                tokens.brandPrimary,
+              ),
+              _buildMetricInline(
+                tokens,
+                'PAR',
                 '${o.parPct.toStringAsFixed(1)}%',
                 parBand.textColor(tokens),
               ),
               _buildMetricInline(
                 tokens,
-                'Paid on time',
-                '${o.compliancePct.toStringAsFixed(0)}%',
-                tokens.brandPrimary,
+                'Net Growth',
+                '$growthSign${o.netMemberGrowth} (+${o.newMembersRegistered}/-${o.closedMembers})',
+                o.netMemberGrowth >= 0 ? tokens.infoText : tokens.dangerText,
+              ),
+              _buildMetricInline(
+                tokens,
+                'Assets Sold',
+                '${o.assetsSoldUnits} (${CurrencyFormatter.formatNaira(o.assetsSoldValue)})',
+                tokens.textSecondary,
               ),
               if (o.overdueAmount > 0)
                 _buildMetricInline(
                   tokens,
                   'Overdue',
-                  CurrencyFormatter.format(o.overdueAmount),
-                  tokens.warningText,
+                  CurrencyFormatter.formatNaira(o.overdueAmount),
+                  tokens.dangerText,
                 ),
               if (o.overdueRecovered > 0)
                 _buildMetricInline(
                   tokens,
                   'Recovered',
-                  '${CurrencyFormatter.format(o.overdueRecovered)} (${o.recoveryRatePct.toStringAsFixed(0)}%)',
+                  '${CurrencyFormatter.formatNaira(o.overdueRecovered)} (${o.recoveryRatePct.toStringAsFixed(0)}%)',
                   tokens.infoText,
                 ),
             ],
           ),
-          if (o.preventionTier.isNotEmpty && o.preventionTier != 'INACTIVE') ...[
-            const SizedBox(height: 6),
-            _buildPreventionTierBadge(o.preventionTier, o.recoveryRatePct),
-          ],
+          const SizedBox(height: 6),
+          Text(
+            'Pillars: Overdue/Rec ${s.overdueRecoveryScore.toStringAsFixed(1)}/35 • Disb ${s.capitalDeploymentScore.toStringAsFixed(1)}/20 • Comply ${s.repaymentComplianceScore.toStringAsFixed(1)}/20 • Growth ${s.borrowerOutreachScore.toStringAsFixed(1)}/15 • Assets ${s.assetSalesScore.toStringAsFixed(1)}/10',
+            style: TextStyle(fontSize: 10.5, color: tokens.textMuted),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              if (o.bonusQualified)
+                const IcareStatusBadge(
+                  label: 'Bonus Target Met',
+                  variant: IcareBadgeVariant.success,
+                  showDot: false,
+                ),
+              if (o.preventionTier.isNotEmpty && o.preventionTier != 'INACTIVE')
+                _buildPreventionTierBadge(
+                  o.preventionTier,
+                  o.recoveryRatePct,
+                  zeroChamp: o.zeroOverdueChampion,
+                ),
+            ],
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildPreventionTierBadge(String tier, double recoveryRatePct) {
+  Widget _buildPreventionTierBadge(
+    String tier,
+    double recoveryRatePct, {
+    bool zeroChamp = false,
+  }) {
     final upper = tier.toUpperCase();
-    if (upper == 'ZERO_OVERDUE_EXCELLENCE') {
+    if (zeroChamp ||
+        upper == 'ZERO_OVERDUE_CHAMPION' ||
+        upper == 'ZERO_OVERDUE_EXCELLENCE') {
       return const IcareStatusBadge(
-        label: 'Zero Overdue Excellence (20/20)',
+        label: 'Zero-Overdue Champion (35/35)',
         variant: IcareBadgeVariant.success,
         showDot: false,
       );

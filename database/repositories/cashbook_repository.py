@@ -112,19 +112,7 @@ class SupabaseCashbookRepository(BaseRepository[CashbookEntry], CashbookReposito
         if officer_id:
             officers.append(officer_id)
         else:
-            try:
-                res_u = uow.client.table("app_users").select("id, role, username").eq("branch_id", branch_id).execute()
-                if res_u.data:
-                    officers = [
-                        u["id"] for u in res_u.data
-                        if u.get("id") and (
-                            "co" in str(u.get("role") or "").lower()
-                            or "credit" in str(u.get("role") or "").lower()
-                            or str(u.get("username") or "").lower().startswith("co")
-                        )
-                    ]
-            except Exception:
-                pass
+            officers = MasterCashbookProjectionBuilder._resolve_branch_co_ids(uow, branch_id)
 
         # 2. Rebuild CO projections for each officer
         for o_id in officers:

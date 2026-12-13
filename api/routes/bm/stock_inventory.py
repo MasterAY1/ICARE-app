@@ -86,6 +86,29 @@ def get_branch_stock_overview(
         raise _handle_stock_error(exc)
 
 
+@router.get("/consolidated-overview")
+def get_consolidated_stock_overview(
+    category: Optional[str] = Query(None),
+    search: Optional[str] = Query(None),
+    current_user: CurrentUser = Depends(require_role([
+        "Admin", "Super Admin", "Procurement Officer", "Asset Manager",
+        "Director", "Board Director", "Auditor", "Internal Auditor",
+        "Account Manager", "Accountant", "AM", "Area Manager",
+    ])),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    """Consolidated Head Office Central Warehouse + Multi-Branch Stock Inventory overview."""
+    try:
+        return BranchStockService.get_consolidated_overview(
+            uow=uow,
+            current_user=current_user,
+            category=category,
+            search=search,
+        )
+    except Exception as exc:
+        raise _handle_stock_error(exc)
+
+
 @router.patch("/reorder-level")
 def update_branch_reorder_level(
     payload: UpdateReorderLevelRequest,
@@ -269,6 +292,29 @@ def cancel_branch_adjustment_request(
             uow=uow,
             current_user=current_user,
             request_id=request_id,
+        )
+    except Exception as exc:
+        raise _handle_stock_error(exc)
+
+
+@router.get("/monthly-report/institution-summary")
+def get_institution_monthly_stock_summary(
+    year: int = Query(..., ge=2020, le=2100),
+    month: int = Query(..., ge=1, le=12),
+    current_user: CurrentUser = Depends(require_role([
+        "Admin", "Super Admin", "Procurement Officer", "Asset Manager",
+        "Director", "Board Director", "Auditor", "Internal Auditor",
+        "Account Manager", "Accountant", "AM", "Area Manager",
+    ])),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    """Head Office consolidated monthly asset stock report across all operational branches & HO warehouse."""
+    try:
+        return BranchStockService.get_institution_monthly_stock_summary(
+            uow=uow,
+            current_user=current_user,
+            year=year,
+            month=month,
         )
     except Exception as exc:
         raise _handle_stock_error(exc)

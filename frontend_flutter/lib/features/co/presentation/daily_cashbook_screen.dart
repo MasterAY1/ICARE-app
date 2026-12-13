@@ -7,6 +7,7 @@ import '../../../core/widgets/icare_section_header.dart';
 import '../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../core/auth/auth_state.dart';
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/role_utils.dart';
 import '../../../core/errors/app_error_formatter.dart';
 import '../../../core/utils/currency_formatter.dart';
 import 'widgets/co_cashbook_charts.dart';
@@ -606,6 +607,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
     final bankDeposits = (data['bank_deposits'] as List?)?.cast<Map<String, dynamic>>() ?? [];
     final roleStr = (user?.role ?? '').toString();
     final isBmAuthority = {'BM', 'Branch Manager', 'Admin', 'Super Admin', 'Accountant'}.contains(roleStr);
+    final canEditOpeningBalance = IcareRoleUtils.isAm(roleStr) || IcareRoleUtils.isAdmin(roleStr);
 
     final isMobile = MediaQuery.of(context).size.width < 900;
     final notPaidCnt = (tally?['not_paid_count'] ?? 0) as int;
@@ -650,6 +652,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
             expenseRequests: expenseRequests,
             bankDeposits: bankDeposits,
             isBmAuthority: isBmAuthority,
+            canEditOpeningBalance: canEditOpeningBalance,
             isMobile: true,
           );
           break;
@@ -753,6 +756,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
           expenseRequests: expenseRequests,
           bankDeposits: bankDeposits,
           isBmAuthority: isBmAuthority,
+          canEditOpeningBalance: canEditOpeningBalance,
           isMobile: false,
         ),
         const SizedBox(height: 20),
@@ -1833,6 +1837,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
     required List<Map<String, dynamic>> expenseRequests,
     required List<Map<String, dynamic>> bankDeposits,
     required bool isBmAuthority,
+    bool canEditOpeningBalance = false,
     bool isMobile = false,
   }) {
     final tokens = IcareSurfaceTokens.of(context);
@@ -2167,13 +2172,32 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
                     }),
                   ],
 
-                  if (isBmAuthority) ...[
+                  if (isBmAuthority || canEditOpeningBalance) ...[
                     const SizedBox(height: 18),
                     Divider(color: tokens.borderSubtle),
                     const SizedBox(height: 10),
                     LayoutBuilder(
                       builder: (context, constraints) {
                         final isNarrow = constraints.maxWidth < 600;
+                        final openingField = _buildNumberField(
+                          'Opening Balance (B/F Cash)',
+                          _openingCtrl,
+                          step: 500,
+                          readOnly: !canEditOpeningBalance,
+                        );
+                        if (!canEditOpeningBalance) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              openingField,
+                              const SizedBox(height: 6),
+                              Text(
+                                'Managed by Area Manager or Head Office via the B/F Cutover Workbench.',
+                                style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                              ),
+                            ],
+                          );
+                        }
                         final btn = SizedBox(
                           height: 44,
                           child: OutlinedButton.icon(
@@ -2191,7 +2215,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
                           return Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              _buildNumberField('Opening Balance (B/F Cash)', _openingCtrl, step: 500),
+                              openingField,
                               const SizedBox(height: 10),
                               btn,
                             ],
@@ -2200,7 +2224,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
                         return Row(
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
-                            Expanded(child: _buildNumberField('Opening Balance (B/F Cash)', _openingCtrl, step: 500)),
+                            Expanded(child: openingField),
                             const SizedBox(width: 12),
                             btn,
                           ],
@@ -2227,6 +2251,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
     TextEditingController ctrl, {
     String? help,
     double step = 500.0,
+    bool readOnly = false,
   }) {
     final tokens = IcareSurfaceTokens.of(context);
     return Column(
@@ -2255,14 +2280,20 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
         Container(
           height: 38,
           decoration: BoxDecoration(
-            color: tokens.surfaceSubtle,
+            color: readOnly ? tokens.canvas : tokens.surfaceSubtle,
             borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: tokens.borderStrong),
+            border: Border.all(color: readOnly ? tokens.borderSubtle : tokens.borderStrong),
           ),
           child: TextField(
             controller: ctrl,
+            readOnly: readOnly,
+            enabled: !readOnly,
             keyboardType: TextInputType.number,
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tokens.textPrimary),
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: readOnly ? tokens.textMuted : tokens.textPrimary,
+            ),
             decoration: InputDecoration(
               isDense: true,
               contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),

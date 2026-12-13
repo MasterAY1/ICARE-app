@@ -109,13 +109,11 @@ loan.start_date = disbursement_date  # first repayment on disbursement day
 ```
 MUST calculate first repayment from the next valid meeting/collection day.
 
-### FP-009: Holiday Week Skip
-```python
-# FORBIDDEN
-if is_holiday(due_date):
-    due_date += timedelta(weeks=1)  # skips entire week
+### FP-009: Improper Holiday / Closure Shifting
+```text
+- Weekly loans: When a meeting day falls on a public holiday or emergency closure, shift to the next open occurrence of that same meeting weekday (+7 days until open), pushing subsequent installments out so Weekly schedules never land on an off-meeting weekday.
+- Daily & Monthly loans: MUST shift to the next open working day (+1 day until open) rather than skipping an entire period.
 ```
-MUST shift to the next working day, not skip a full period.
 
 ### FP-010: "While I'm Here" Improvements
 ```text

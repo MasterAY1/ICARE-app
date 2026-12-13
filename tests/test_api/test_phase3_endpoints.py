@@ -163,7 +163,6 @@ def test_eod_adjustments_success(setup_dependencies):
 
         payload = {
             "officer": "co_ayomide",
-            "opening_balance": 15000.0,
             "office_expenses": 1200.0,   # Delta +700
             "bank_deposit": 5000.0       # Delta +5000
         }
@@ -182,7 +181,7 @@ def test_eod_adjustments_success(setup_dependencies):
         assert mock_deposit.call_args.kwargs["amount"] == 5000.0
         assert mock_deposit.call_args.kwargs["officer_username"] == "co_ayomide"
 
-        mock_uow.cashbook.cascade_co_projection.assert_called_once()
+        mock_uow.cashbook.rebuild_projection.assert_called_once()
 
 
 def test_eod_adjustments_co_blocked_from_direct_local_cash_expense(setup_dependencies):
@@ -204,8 +203,8 @@ def test_eod_adjustments_co_blocked_from_direct_local_cash_expense(setup_depende
         mock_expense.assert_not_called()
 
 
-def test_eod_adjustments_co_can_post_bank_deposit_and_opening_balance(setup_dependencies):
-    """Credit Officers may still post opening balance and vault bank deposit deltas."""
+def test_eod_adjustments_co_can_post_bank_deposit_but_blocked_from_opening_balance(setup_dependencies):
+    """Credit Officers may post vault bank deposits, while opening_balance edits are blocked (403)."""
     mock_uow, _ = setup_dependencies
     with patch("services.business_date_service.BusinessDateService.is_operational_open", return_value=(True, "Working Day")), \
          patch("services.co_cashbook_projection_builder.CoCashbookProjectionBuilder.rebuild_co_projection", return_value=dict(_EOD_CURRENT_CB)), \
@@ -214,15 +213,53 @@ def test_eod_adjustments_co_can_post_bank_deposit_and_opening_balance(setup_depe
          patch("services.branch_treasury_request_service.BranchTreasuryRequestService.post_direct_vault_bank_deposit") as mock_deposit:
         _prime_eod_mocks(mock_uow)
 
-        res = client.post(
+        res_blocked = client.post(
             "/api/v1/co/cashbook/eod-adjustments",
             json={"opening_balance": 15000.0, "bank_deposit": 5000.0},
+            headers=HEADERS,
+        )
+        assert res_blocked.status_code == 403
+        assert "Opening cashbook balance cannot be edited" in res_blocked.json()["detail"]
+
+        res = client.post(
+            "/api/v1/co/cashbook/eod-adjustments",
+            json={"bank_deposit": 5000.0},
             headers=HEADERS,
         )
         assert res.status_code == 200, res.text
         mock_expense.assert_not_called()
         mock_deposit.assert_called_once()
         assert mock_deposit.call_args.kwargs["amount"] == 5000.0
+        mock_uow.cashbook.rebuild_projection.assert_called_once()
+
+
+def test_eod_adjustments_area_manager_can_update_opening_balance(setup_dependencies):
+    """Area Managers (assigned branch) CAN adjust opening_balance and trigger cascade_co_projection."""
+    mock_uow, _ = setup_dependencies
+    am_user = CurrentUser(
+        id="am-001",
+        username="am_area1",
+        full_name="Area Manager 1",
+        role="Area Manager",
+        branch="Ogijo",
+        branch_id="b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22",
+        assigned_branch_ids=["b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22"],
+        permissions=PERMISSIONS.get("Area Manager", set()),
+    )
+    app.dependency_overrides[get_current_user] = lambda: am_user
+
+    with patch("services.business_date_service.BusinessDateService.is_operational_open", return_value=(True, "Working Day")), \
+         patch("services.co_cashbook_projection_builder.CoCashbookProjectionBuilder.rebuild_co_projection", return_value=dict(_EOD_CURRENT_CB)) as mock_rebuild_co, \
+         patch("services.master_cashbook_projection_builder.MasterCashbookProjectionBuilder.rebuild_master_projection"):
+        _prime_eod_mocks(mock_uow)
+
+        res = client.post(
+            "/api/v1/co/cashbook/eod-adjustments",
+            json={"officer": "co_ayomide", "opening_balance": 15000.0},
+            headers=HEADERS,
+        )
+        assert res.status_code == 200, res.text
+        assert mock_rebuild_co.call_count >= 2
         mock_uow.cashbook.cascade_co_projection.assert_called_once()
 
 

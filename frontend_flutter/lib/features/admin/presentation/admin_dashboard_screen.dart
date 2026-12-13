@@ -5,7 +5,10 @@ import 'package:intl/intl.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
 import '../../../core/widgets/icare_card.dart';
 import '../../../core/widgets/icare_status_badge.dart';
+import '../../shared/data/overdue_monitor_api_service.dart';
+import '../../shared/presentation/widgets/overdue_monitor_view.dart';
 import '../data/datasources/admin_api_service.dart';
+import '../data/models/admin_dashboard_models.dart';
 import 'widgets/admin_overview_tab.dart';
 import 'widgets/admin_rankings_tab.dart';
 import 'widgets/admin_responsive.dart';
@@ -14,9 +17,15 @@ import 'widgets/admin_risk_tab.dart';
 // State Providers for Admin Dashboard
 final adminActiveTabProvider = StateProvider.autoDispose<int>(
   (ref) => 0,
-); // 0=Overview, 1=Branch & Officer Rankings, 2=Loan Health & Risk
+); // 0=Overview, 1=Rankings, 2=Overdues & Recoveries, 3=Loan Health & Risk
+final adminDashboardPeriodProvider = StateProvider.autoDispose<AdminPeriod>(
+  (ref) => AdminPeriod.today,
+);
 final adminPerformanceYearProvider = StateProvider.autoDispose<int>(
   (ref) => DateTime.now().year,
+);
+final adminDashboardMonthProvider = StateProvider.autoDispose<int>(
+  (ref) => DateTime.now().month,
 );
 final adminSelectedBranchFilterProvider = StateProvider.autoDispose<String?>(
   (ref) => null,
@@ -27,6 +36,21 @@ final adminDateProvider = StateProvider.autoDispose<DateTime>(
 final adminCalendarMode7dProvider = StateProvider.autoDispose<bool>(
   (ref) => false,
 ); // false = 5-day Mon-Fri, true = 7-day
+
+const List<String> _monthLabels = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
 
 class AdminDashboardScreen extends ConsumerStatefulWidget {
   const AdminDashboardScreen({super.key});
@@ -41,10 +65,9 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
   String? _statusBannerText;
   bool _isSuccessBanner = true;
 
-  /// Remembers each tab's scroll offset when embedded in an ancestor Scrollable
-  /// or when using internal scroll controllers.
-  final Map<int, double> _tabScrollOffsets = {0: 0.0, 1: 0.0, 2: 0.0};
+  final Map<int, double> _tabScrollOffsets = {0: 0.0, 1: 0.0, 2: 0.0, 3: 0.0};
   final List<ScrollController> _tabScrollControllers = [
+    ScrollController(),
     ScrollController(),
     ScrollController(),
     ScrollController(),
@@ -99,7 +122,6 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
   void _selectTab(BuildContext context, int newTab, int currentTab) {
     if (newTab == currentTab) return;
 
-    // Save current scroll position from ancestor Scrollable (if embedded in CoAppScaffold)
     final ancestorScrollable = Scrollable.maybeOf(context);
     if (ancestorScrollable != null && ancestorScrollable.position.hasPixels) {
       _tabScrollOffsets[currentTab] = ancestorScrollable.position.pixels;
@@ -128,43 +150,78 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
     }
   }
 
-  Future<void> _refreshActiveTab(int activeTab, String dateStr, int year) async {
+  Future<void> _refreshActiveTab(
+    int activeTab,
+    AdminOpsQuery opsQuery,
+    AdminPerfQuery perfQuery,
+    AdminRiskQuery riskQuery,
+    OverdueMonitorQuery overdueQuery,
+  ) async {
     if (activeTab == 0) {
-      ref.invalidate(adminOperationsProvider(dateStr));
-      await ref.read(adminOperationsProvider(dateStr).future);
+      ref.invalidate(adminOperationsProvider(opsQuery));
+      await ref.read(adminOperationsProvider(opsQuery).future);
     } else if (activeTab == 1) {
-      ref.invalidate(institutionPerformanceProvider(year));
-      await ref.read(institutionPerformanceProvider(year).future);
+      ref.invalidate(institutionPerformanceProvider(perfQuery));
+      await ref.read(institutionPerformanceProvider(perfQuery).future);
+    } else if (activeTab == 2) {
+      ref.invalidate(overdueMonitorProvider(overdueQuery));
+      await ref.read(overdueMonitorProvider(overdueQuery).future);
     } else {
-      ref.invalidate(adminRiskHealthProvider);
-      ref.invalidate(institutionPerformanceProvider(year));
-      await ref.read(adminRiskHealthProvider.future);
+      ref.invalidate(adminRiskHealthProvider(riskQuery));
+      ref.invalidate(institutionPerformanceProvider(perfQuery));
+      await ref.read(adminRiskHealthProvider(riskQuery).future);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final activeTab = ref.watch(adminActiveTabProvider);
+    final selectedPeriod = ref.watch(adminDashboardPeriodProvider);
     final selectedDate = ref.watch(adminDateProvider);
     final dateStr = DateFormat('yyyy-MM-dd').format(selectedDate);
     final year = ref.watch(adminPerformanceYearProvider);
+    final month = ref.watch(adminDashboardMonthProvider);
 
-    // Pre-warm all 3 providers so tab switches don't flash loading skeletons
-    final opsAsync = ref.watch(adminOperationsProvider(dateStr));
-    ref.watch(institutionPerformanceProvider(year));
-    ref.watch(adminRiskHealthProvider);
+    final opsQuery = AdminOpsQuery(
+      period: selectedPeriod.apiValue,
+      businessDate: dateStr,
+      year: year,
+      month: month,
+    );
+    final perfQuery = AdminPerfQuery(
+      period: selectedPeriod.apiValue,
+      year: year,
+      month: month,
+      businessDate: dateStr,
+    );
+    final riskQuery = AdminRiskQuery(
+      period: selectedPeriod.apiValue,
+      year: year,
+      month: month,
+      businessDate: dateStr,
+    );
+    final overdueQuery = OverdueMonitorQuery(
+      period: selectedPeriod.apiValue,
+      year: year,
+      month: month,
+      businessDate: dateStr,
+    );
+
+    final opsAsync = ref.watch(adminOperationsProvider(opsQuery));
+    ref.watch(institutionPerformanceProvider(perfQuery));
+    ref.watch(adminRiskHealthProvider(riskQuery));
 
     final pendingApprovalsCount = opsAsync.maybeWhen(
       data: (d) => d.pendingReversalsCount + d.pendingHighLoansCount,
       orElse: () => 0,
     );
+    final bds = opsAsync.valueOrNull?.businessDateStatus;
 
     return LayoutBuilder(
       builder: (context, outerConstraints) {
         final hasBoundedHeight = outerConstraints.hasBoundedHeight;
 
         if (hasBoundedHeight) {
-          // Standalone / bounded viewport: sticky header + tab bar above per-tab RefreshIndicator + ScrollView
           return AdminResponsiveContainer(
             builder: (context, size, _) {
               return Column(
@@ -173,10 +230,16 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                   _buildInstitutionalHeader(
                     context,
                     selectedDate,
+                    selectedPeriod,
                     size,
                     activeTab: activeTab,
-                    dateStr: dateStr,
                     year: year,
+                    month: month,
+                    businessDateStatus: bds,
+                    opsQuery: opsQuery,
+                    perfQuery: perfQuery,
+                    riskQuery: riskQuery,
+                    overdueQuery: overdueQuery,
                   ),
                   const SizedBox(height: 12),
                   if (_statusBannerText != null) _buildStatusBanner(),
@@ -197,14 +260,18 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                           children: [
                             RefreshIndicator(
                               color: IcareSurfaceTokens.of(context).brandPrimary,
-                              onRefresh: () =>
-                                  _refreshActiveTab(0, dateStr, year),
+                              onRefresh: () => _refreshActiveTab(
+                                0,
+                                opsQuery,
+                                perfQuery,
+                                riskQuery,
+                                overdueQuery,
+                              ),
                               child: SingleChildScrollView(
                                 controller: _tabScrollControllers[0],
-                                physics:
-                                    const AlwaysScrollableScrollPhysics(),
+                                physics: const AlwaysScrollableScrollPhysics(),
                                 child: AdminOverviewTab(
-                                  dateStr: dateStr,
+                                  query: opsQuery,
                                   size: size,
                                   onReversalDecision: _handleReversalApproval,
                                   onLoanDecision: _handleLoanApproval,
@@ -213,24 +280,60 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                             ),
                             RefreshIndicator(
                               color: IcareSurfaceTokens.of(context).brandPrimary,
-                              onRefresh: () =>
-                                  _refreshActiveTab(1, dateStr, year),
+                              onRefresh: () => _refreshActiveTab(
+                                1,
+                                opsQuery,
+                                perfQuery,
+                                riskQuery,
+                                overdueQuery,
+                              ),
                               child: SingleChildScrollView(
                                 controller: _tabScrollControllers[1],
-                                physics:
-                                    const AlwaysScrollableScrollPhysics(),
-                                child: AdminRankingsTab(size: size),
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                child: AdminRankingsTab(
+                                  size: size,
+                                  query: perfQuery,
+                                ),
                               ),
                             ),
                             RefreshIndicator(
                               color: IcareSurfaceTokens.of(context).brandPrimary,
-                              onRefresh: () =>
-                                  _refreshActiveTab(2, dateStr, year),
+                              onRefresh: () => _refreshActiveTab(
+                                2,
+                                opsQuery,
+                                perfQuery,
+                                riskQuery,
+                                overdueQuery,
+                              ),
                               child: SingleChildScrollView(
                                 controller: _tabScrollControllers[2],
-                                physics:
-                                    const AlwaysScrollableScrollPhysics(),
-                                child: AdminRiskTab(size: size),
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                child: OverdueMonitorView(
+                                  embedded: true,
+                                  externalPeriod: selectedPeriod.apiValue,
+                                  externalYear: year,
+                                  externalMonth: month,
+                                  externalBusinessDate: dateStr,
+                                ),
+                              ),
+                            ),
+                            RefreshIndicator(
+                              color: IcareSurfaceTokens.of(context).brandPrimary,
+                              onRefresh: () => _refreshActiveTab(
+                                3,
+                                opsQuery,
+                                perfQuery,
+                                riskQuery,
+                                overdueQuery,
+                              ),
+                              child: SingleChildScrollView(
+                                controller: _tabScrollControllers[3],
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                child: AdminRiskTab(
+                                  size: size,
+                                  riskQuery: riskQuery,
+                                  perfQuery: perfQuery,
+                                ),
                               ),
                             ),
                           ],
@@ -244,7 +347,6 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
           );
         }
 
-        // Embedded inside CoAppScaffold's outer SingleChildScrollView (unbounded vertical constraints)
         return AdminResponsiveContainer(
           padding: EdgeInsets.zero,
           builder: (context, size, _) {
@@ -254,10 +356,16 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                 _buildInstitutionalHeader(
                   context,
                   selectedDate,
+                  selectedPeriod,
                   size,
                   activeTab: activeTab,
-                  dateStr: dateStr,
                   year: year,
+                  month: month,
+                  businessDateStatus: bds,
+                  opsQuery: opsQuery,
+                  perfQuery: perfQuery,
+                  riskQuery: riskQuery,
+                  overdueQuery: overdueQuery,
                 ),
                 const SizedBox(height: 14),
                 if (_statusBannerText != null) _buildStatusBanner(),
@@ -279,7 +387,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                           visible: activeTab == 0,
                           maintainState: true,
                           child: AdminOverviewTab(
-                            dateStr: dateStr,
+                            query: opsQuery,
                             size: size,
                             onReversalDecision: _handleReversalApproval,
                             onLoanDecision: _handleLoanApproval,
@@ -288,12 +396,30 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                         Visibility(
                           visible: activeTab == 1,
                           maintainState: true,
-                          child: AdminRankingsTab(size: size),
+                          child: AdminRankingsTab(
+                            size: size,
+                            query: perfQuery,
+                          ),
                         ),
                         Visibility(
                           visible: activeTab == 2,
                           maintainState: true,
-                          child: AdminRiskTab(size: size),
+                          child: OverdueMonitorView(
+                            embedded: true,
+                            externalPeriod: selectedPeriod.apiValue,
+                            externalYear: year,
+                            externalMonth: month,
+                            externalBusinessDate: dateStr,
+                          ),
+                        ),
+                        Visibility(
+                          visible: activeTab == 3,
+                          maintainState: true,
+                          child: AdminRiskTab(
+                            size: size,
+                            riskQuery: riskQuery,
+                            perfQuery: perfQuery,
+                          ),
                         ),
                       ],
                     ),
@@ -322,9 +448,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
       child: Row(
         children: [
           Icon(
-            _isSuccessBanner
-                ? Icons.check_circle_outline
-                : Icons.error_outline,
+            _isSuccessBanner ? Icons.check_circle_outline : Icons.error_outline,
             color: _isSuccessBanner ? tokens.successDot : tokens.dangerDot,
             size: 18,
           ),
@@ -344,34 +468,54 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
     );
   }
 
-  // =========================================================================
-  // 1. INSTITUTIONAL HEADER & BANNER
-  // =========================================================================
   Widget _buildInstitutionalHeader(
     BuildContext context,
     DateTime selectedDate,
+    AdminPeriod selectedPeriod,
     AdminSize size, {
     required int activeTab,
-    required String dateStr,
     required int year,
+    required int month,
+    BusinessDateStatusModel? businessDateStatus,
+    required AdminOpsQuery opsQuery,
+    required AdminPerfQuery perfQuery,
+    required AdminRiskQuery riskQuery,
+    required OverdueMonitorQuery overdueQuery,
   }) {
-    final formattedDate =
-        DateFormat('EEEE, MMMM d, yyyy').format(selectedDate).toUpperCase();
-    final isWeekend = selectedDate.weekday >= 6;
     final isCompact = size.isCompact;
+    final tokens = IcareSurfaceTokens.of(context);
+    final currentYear = DateTime.now().year;
+    final availableYears = [currentYear, currentYear - 1, currentYear - 2];
+
+    final formattedWindow = selectedPeriod == AdminPeriod.today
+        ? DateFormat('EEEE, MMMM d, yyyy').format(selectedDate).toUpperCase()
+        : selectedPeriod == AdminPeriod.month
+            ? '${_monthLabels[month - 1]} $year'.toUpperCase()
+            : 'YTD $year (JAN 1 – DEC 31)';
+
+    final bool showClosedBadge = businessDateStatus != null
+        ? !businessDateStatus.isWorkingDay
+        : selectedDate.weekday >= 6;
+    final String closedReason = businessDateStatus != null &&
+            businessDateStatus.statusReason.isNotEmpty
+        ? businessDateStatus.statusReason
+        : 'Weekend (Closed)';
 
     final tabTitle = activeTab == 0
-        ? 'Overview'
+        ? 'Institutional Overview'
         : activeTab == 1
             ? 'Branch & Officer Rankings'
-            : 'Loan Health & Risk';
+            : activeTab == 2
+                ? 'Overdues & Recoveries'
+                : 'Loan Health & Risk';
     final tabSubtitle = activeTab == 0
-        ? 'See today’s numbers and how all branches are doing.'
+        ? 'Live institution-wide expected vs collections, savings, disbursements, targets, member growth, and active loans.'
         : activeTab == 1
-            ? 'Compare branch and credit officer performance across the network.'
-            : 'Monitor late repayments, recoveries, and early loan payoffs.';
+            ? 'Rankings by zero-overdue priority, bonus targets, schedule compliance, net member growth, and assets sold.'
+            : activeTab == 2
+                ? 'Branch and officer overdue exposure and recoveries across all operational branches.'
+                : 'Monitor overdue exposure, recoveries, full loan completions, and excess collections.';
 
-    final tokens = IcareSurfaceTokens.of(context);
     return IcareCard(
       padding: EdgeInsets.all(isCompact ? 14 : 18),
       topAccentColor: tokens.brandPrimary,
@@ -381,8 +525,8 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            runSpacing: 8,
+            spacing: 10,
+            runSpacing: 10,
             children: [
               Row(
                 mainAxisSize: MainAxisSize.min,
@@ -414,7 +558,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                         ),
                       ),
                       Text(
-                        'ADMINISTRATION',
+                        'HEAD OFFICE EXECUTIVE',
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w700,
@@ -426,19 +570,170 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                   ),
                 ],
               ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  if (isWeekend)
-                    const Padding(
-                      padding: EdgeInsets.only(right: 6),
-                      child: IcareStatusBadge(
-                        label: 'Weekend (Closed)',
-                        variant: IcareBadgeVariant.warning,
+                  Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      color: tokens.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: tokens.borderSubtle),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: AdminPeriod.values.map((p) {
+                        final isSel = selectedPeriod == p;
+                        return InkWell(
+                          onTap: () => ref
+                              .read(adminDashboardPeriodProvider.notifier)
+                              .state = p,
+                          borderRadius: BorderRadius.circular(6),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 11,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isSel
+                                  ? tokens.brandPrimaryDark
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              p.label,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: isSel
+                                    ? Colors.white
+                                    : tokens.textSecondary,
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                  if (selectedPeriod == AdminPeriod.today)
+                    OutlinedButton.icon(
+                      onPressed: () => _pickDate(context),
+                      icon: Icon(
+                        Icons.calendar_today_outlined,
+                        size: 14,
+                        color: tokens.textSecondary,
+                      ),
+                      label: Text(
+                        DateFormat('dd MMM yyyy').format(selectedDate),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: tokens.textPrimary,
+                        ),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        side: BorderSide(color: tokens.borderSubtle),
+                        minimumSize: const Size(0, 32),
                       ),
                     ),
+                  if (selectedPeriod == AdminPeriod.month)
+                    Container(
+                      height: 32,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      decoration: BoxDecoration(
+                        color: tokens.surfaceSubtle,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: tokens.borderSubtle),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<int>(
+                          value: month,
+                          dropdownColor: tokens.surfaceElevated,
+                          isDense: true,
+                          items: List.generate(
+                            12,
+                            (idx) => DropdownMenuItem(
+                              value: idx + 1,
+                              child: Text(
+                                _monthLabels[idx].substring(0, 3),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: tokens.textPrimary,
+                                ),
+                              ),
+                            ),
+                          ),
+                          onChanged: (v) {
+                            if (v != null) {
+                              ref
+                                  .read(adminDashboardMonthProvider.notifier)
+                                  .state = v;
+                            }
+                          },
+                        ),
+                      ),
+                    ),
+                  if (selectedPeriod != AdminPeriod.today)
+                    Container(
+                      height: 32,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      decoration: BoxDecoration(
+                        color: tokens.surfaceSubtle,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: tokens.borderSubtle),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<int>(
+                          value: availableYears.contains(year)
+                              ? year
+                              : currentYear,
+                          dropdownColor: tokens.surfaceElevated,
+                          isDense: true,
+                          items: availableYears
+                              .map(
+                                (y) => DropdownMenuItem(
+                                  value: y,
+                                  child: Text(
+                                    '$y',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: tokens.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) {
+                              ref
+                                  .read(adminPerformanceYearProvider.notifier)
+                                  .state = v;
+                            }
+                          },
+                        ),
+                      ),
+                    ),
+                  if (showClosedBadge)
+                    IcareStatusBadge(
+                      label: closedReason,
+                      variant: IcareBadgeVariant.warning,
+                    ),
                   IconButton(
-                    onPressed: () => _refreshActiveTab(activeTab, dateStr, year),
+                    onPressed: () => _refreshActiveTab(
+                      activeTab,
+                      opsQuery,
+                      perfQuery,
+                      riskQuery,
+                      overdueQuery,
+                    ),
                     icon: Icon(
                       Icons.refresh_rounded,
                       size: 18,
@@ -453,29 +748,13 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                     padding: const EdgeInsets.all(6),
                     splashRadius: 18,
                   ),
-                  IconButton(
-                    onPressed: () => _pickDate(context),
-                    icon: Icon(
-                      Icons.calendar_today_outlined,
-                      size: 18,
-                      color: tokens.textSecondary,
-                    ),
-                    tooltip: 'Select operational date',
-                    visualDensity: VisualDensity.compact,
-                    constraints: const BoxConstraints(
-                      minWidth: 34,
-                      minHeight: 34,
-                    ),
-                    padding: const EdgeInsets.all(6),
-                    splashRadius: 18,
-                  ),
                 ],
               ),
             ],
           ),
           const SizedBox(height: 12),
           Text(
-            formattedDate,
+            formattedWindow,
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w700,
@@ -505,9 +784,6 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
     );
   }
 
-  // =========================================================================
-  // 2. SEGMENTED WORKSPACE TABS (ALWAYS SHOWS ICON + LABEL AT EVERY WIDTH)
-  // =========================================================================
   Widget _buildWorkspaceSegmentedTabs(
     BuildContext context,
     int activeTab,
@@ -524,14 +800,20 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
         badgeCount: pendingApprovalsCount,
       ),
       (
-        label: 'Branch & Officer Rankings',
+        label: 'Rankings',
         shortLabel: 'Rankings',
         icon: Icons.leaderboard_outlined,
         badgeCount: 0,
       ),
       (
+        label: 'Overdues & Recoveries',
+        shortLabel: 'Overdues',
+        icon: Icons.assignment_late_outlined,
+        badgeCount: 0,
+      ),
+      (
         label: 'Loan Health & Risk',
-        shortLabel: 'Loan Health',
+        shortLabel: 'Risk',
         icon: Icons.shield_outlined,
         badgeCount: 0,
       ),
@@ -560,7 +842,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                 curve: Curves.easeOutCubic,
                 padding: EdgeInsets.symmetric(
                   vertical: 9,
-                  horizontal: isCompact ? 6 : 10,
+                  horizontal: isCompact ? 4 : 8,
                 ),
                 decoration: BoxDecoration(
                   color: isSelected ? tokens.surface : Colors.transparent,
@@ -581,28 +863,23 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                     Icon(
                       tab.icon,
                       size: isCompact ? 14 : 15,
-                      color: isSelected
-                          ? tokens.brandPrimary
-                          : tokens.textMuted,
+                      color: isSelected ? tokens.brandPrimary : tokens.textMuted,
                     ),
-                    SizedBox(width: isCompact ? 4 : 6),
+                    SizedBox(width: isCompact ? 3 : 6),
                     Flexible(
                       child: Text(
                         displayLabel,
                         style: TextStyle(
-                          fontSize: isCompact ? 11.5 : 12.5,
-                          fontWeight:
-                              isSelected ? FontWeight.w700 : FontWeight.w600,
-                          color: isSelected
-                              ? tokens.brandPrimary
-                              : tokens.textMuted,
+                          fontSize: isCompact ? 11 : 12.5,
+                          fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+                          color: isSelected ? tokens.brandPrimary : tokens.textMuted,
                         ),
                         overflow: TextOverflow.ellipsis,
                         maxLines: 1,
                       ),
                     ),
                     if (tab.badgeCount > 0) ...[
-                      const SizedBox(width: 5),
+                      const SizedBox(width: 4),
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 5,
@@ -632,9 +909,6 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
     );
   }
 
-  // =========================================================================
-  // ACTIONS & HANDLERS
-  // =========================================================================
   Future<void> _pickDate(BuildContext context) async {
     final current = ref.read(adminDateProvider);
     final picked = await showDatePicker(

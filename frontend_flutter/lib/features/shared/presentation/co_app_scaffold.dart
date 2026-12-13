@@ -34,6 +34,8 @@ import '../../am/presentation/am_dashboard_screen.dart';
 import '../../am/presentation/am_portfolio_screen.dart';
 import '../../audit/presentation/audit_ledger_screen.dart';
 import '../../audit/presentation/providers/audit_providers.dart';
+import '../../reports/data/bf_governance_api_service.dart';
+import '../../reports/presentation/bf_cutover_workbench_screen.dart';
 import '../../reports/presentation/reports_export_screen.dart';
 import '../../onboarding/presentation/branch_onboarding_admin_screen.dart';
 import '../../admin/data/datasources/admin_api_service.dart';
@@ -48,6 +50,8 @@ import '../../hr/data/hr_api_service.dart';
 import '../../hr/presentation/hr_dashboard_screen.dart';
 import '../../hr/presentation/hr_workforce_logs_screen.dart';
 import '../../auth/presentation/login_screen.dart';
+import '../data/overdue_monitor_api_service.dart';
+import 'widgets/overdue_monitor_view.dart';
 
 /// Active page state provider for Streamlit-style radio navigation
 /// Global signal provider to trigger refresh across all sub-views and future builders
@@ -146,6 +150,7 @@ class CoAppScaffold extends ConsumerWidget {
           ref.invalidate(adminOperationsProvider);
           ref.invalidate(institutionPerformanceProvider);
           ref.invalidate(adminRiskHealthProvider);
+          ref.invalidate(overdueMonitorProvider);
           ref.read(globalRefreshSignalProvider.notifier).state++;
         } else if (isAm) {
           ref.invalidate(amMonthlyWorkflowSubmissionsProvider);
@@ -203,6 +208,13 @@ class CoAppScaffold extends ConsumerWidget {
         break;
       case 'Portfolio':
         ref.invalidate(portfolioDataProvider);
+        break;
+      case 'Overdues & Recoveries':
+        ref.invalidate(overdueMonitorProvider);
+        break;
+      case 'B/F Cutover Workbench':
+        ref.invalidate(bfGovernanceOverviewProvider);
+        ref.invalidate(bfBranchWorkspaceProvider);
         break;
       case 'Groups & Members':
         invalidateGroupsDirectoryProviders(ref);
@@ -535,12 +547,14 @@ class CoAppScaffold extends ConsumerWidget {
 
     List<String> navItems;
     if (isBm) {
-      navItems = ['Dashboard', 'Withdrawal Operations', 'Portfolio', 'Groups & Members', 'Stock Inventory', 'Master Cashbook', 'User Management', 'Audit Ledger', 'Reports & Export'];
+      navItems = ['Dashboard', 'Withdrawal Operations', 'Portfolio', 'Overdues & Recoveries', 'Groups & Members', 'Stock Inventory', 'Master Cashbook', 'User Management', 'Audit Ledger', 'Reports & Export'];
     } else if (isDirector) {
       navItems = [
         'Dashboard',
+        'Asset & Procurement',
         'Stock Inventory',
         'Portfolio',
+        'Overdues & Recoveries',
         'Audit Ledger',
         'Reports & Export',
       ];
@@ -550,6 +564,7 @@ class CoAppScaffold extends ConsumerWidget {
         'Asset & Procurement',
         'Stock Inventory',
         'Portfolio',
+        'Overdues & Recoveries',
         'Groups & Members',
         'Master Cashbook',
         'Audit Ledger',
@@ -564,6 +579,7 @@ class CoAppScaffold extends ConsumerWidget {
     } else if (isAccountManager) {
       navItems = [
         'Dashboard',
+        'Overdues & Recoveries',
         'Stock Inventory',
         'Master Cashbook',
         'Reports & Export',
@@ -581,9 +597,11 @@ class CoAppScaffold extends ConsumerWidget {
         'Asset & Procurement',
         'Stock Inventory',
         'Portfolio',
+        'Overdues & Recoveries',
         'Groups & Members',
         'Master Cashbook',
         'Branch Onboarding',
+        'B/F Cutover Workbench',
         'User Management',
         'Audit Ledger',
         'Reports & Export',
@@ -593,15 +611,17 @@ class CoAppScaffold extends ConsumerWidget {
         'Dashboard',
         'Stock Inventory',
         'Portfolio',
+        'Overdues & Recoveries',
         'Groups & Members',
         'Master Cashbook',
         'Branch Onboarding',
+        'B/F Cutover Workbench',
         'User Management',
         'Audit Ledger',
         'Reports & Export',
       ];
     } else {
-      navItems = ['Dashboard', 'Loan Origination', 'Collections', 'Withdrawal Operations', 'Portfolio', 'CO Cashbook'];
+      navItems = ['Dashboard', 'Loan Origination', 'Collections', 'Withdrawal Operations', 'Portfolio', 'Overdues & Recoveries', 'CO Cashbook'];
     }
 
     const knownModulePages = <String>{
@@ -613,10 +633,12 @@ class CoAppScaffold extends ConsumerWidget {
       'Collections',
       'Withdrawal Operations',
       'Portfolio',
+      'Overdues & Recoveries',
       'Groups & Members',
       'CO Cashbook',
       'Master Cashbook',
       'Branch Onboarding',
+      'B/F Cutover Workbench',
       'User Management',
       'Workforce Logs',
       'Audit Ledger',
@@ -1897,12 +1919,16 @@ class CoAppScaffold extends ConsumerWidget {
         return active ? Icons.person_add_alt_1 : Icons.person_add_alt_1_outlined;
       case 'Portfolio':
         return active ? Icons.folder_shared : Icons.folder_shared_outlined;
+      case 'Overdues & Recoveries':
+        return active ? Icons.assignment_late : Icons.assignment_late_outlined;
       case 'Groups & Members':
         return active ? Icons.groups : Icons.groups_outlined;
       case 'Stock Inventory':
         return active ? Icons.warehouse : Icons.warehouse_outlined;
       case 'Branch Onboarding':
         return active ? Icons.domain_add : Icons.domain_add_outlined;
+      case 'B/F Cutover Workbench':
+        return active ? Icons.rule_folder : Icons.rule_folder_outlined;
       case 'CO Cashbook':
         return active ? Icons.account_balance_wallet : Icons.account_balance_wallet_outlined;
       case 'Master Cashbook':
@@ -2100,6 +2126,8 @@ class CoAppScaffold extends ConsumerWidget {
         if (isAdmin || isDirector || isAuditor) return const AdminPortfolioScreen();
         if (isAm) return const AmPortfolioScreen();
         return const PortfolioOverviewScreen();
+      case 'Overdues & Recoveries':
+        return const OverdueMonitorView();
       case 'Groups & Members':
         if (!isBm && !isAm && !isAdmin && !isAuditor) {
           return Container(
@@ -2230,6 +2258,30 @@ class CoAppScaffold extends ConsumerWidget {
         return const ReportsExportScreen();
       case 'Branch Onboarding':
         return const BranchOnboardingAdminScreen();
+      case 'B/F Cutover Workbench':
+        if (!isAdmin && !isAm) {
+          return Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: tokens.dangerBg,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: tokens.dangerBorder),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.gpp_bad_outlined, color: tokens.dangerDot, size: 22),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'You do not have permission to access the B/F Cutover Workbench.',
+                    style: TextStyle(color: tokens.dangerText, fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+        return const BfCutoverWorkbenchScreen();
       case 'Settings & Profile':
         return SettingsProfileScreen(
           onRequestSignOut: () => _handleSignOut(context, ref),

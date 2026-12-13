@@ -61,7 +61,7 @@ class _AdminRankingsAnalyticsSectionState
         ? _buildBranchScoreChart(tokens, branches, safeIdx, animDuration)
         : null;
     final pillarCard = branches.isNotEmpty
-        ? _buildSixPillarChart(tokens, branches[safeIdx], animDuration)
+        ? _buildFivePillarChart(tokens, branches[safeIdx], animDuration)
         : null;
     final officerCard = officers.isNotEmpty
         ? _buildTopOfficersChart(tokens, officers, animDuration)
@@ -133,7 +133,7 @@ class _AdminRankingsAnalyticsSectionState
                       ),
                     ),
                     Text(
-                      'Tap any branch bar to inspect its 6 performance pillars',
+                      'Tap any branch bar to inspect its 5 performance pillars',
                       style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
                     ),
                   ],
@@ -280,19 +280,18 @@ class _AdminRankingsAnalyticsSectionState
     );
   }
 
-  Widget _buildSixPillarChart(
+  Widget _buildFivePillarChart(
     IcareSurfaceTokens tokens,
     BranchPerformanceItemModel branch,
     Duration animDuration,
   ) {
     final s = branch.scorecard;
     final pillars = [
-      ('Capital', s.capitalDeploymentScore, 20.0, tokens.brandPrimary),
-      ('PAR Ctrl', s.delinquencyControlScore, 25.0, tokens.successDot),
-      ('Recovery', s.overdueRecoveryScore, 20.0, tokens.infoDot),
-      ('Outreach', s.borrowerOutreachScore, 15.0, tokens.brandPrimaryLight),
-      ('Comply', s.repaymentComplianceScore, 10.0, const Color(0xFF0EA5E9)),
-      ('Vault', s.vaultDisciplineScore, 10.0, tokens.warningDot),
+      ('Overdue/Rec', s.overdueRecoveryScore, 35.0, tokens.successDot),
+      ('Disb Target', s.capitalDeploymentScore, 20.0, tokens.brandPrimary),
+      ('Comply', s.repaymentComplianceScore, 20.0, const Color(0xFF0EA5E9)),
+      ('Net Growth', s.borrowerOutreachScore, 15.0, tokens.infoDot),
+      ('Assets Sold', s.assetSalesScore, 10.0, tokens.warningDot),
     ];
 
     return IcareCard(
@@ -310,7 +309,7 @@ class _AdminRankingsAnalyticsSectionState
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '6-Pillar Breakdown: ${branch.branchName}',
+                      '5-Pillar Breakdown: ${branch.branchName}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -481,7 +480,7 @@ class _AdminRankingsAnalyticsSectionState
                       ),
                     ),
                     Text(
-                      'Live annual comparison for top ${top.length} ranked officers',
+                      'Live period comparison for top ${top.length} ranked officers',
                       style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
                     ),
                   ],

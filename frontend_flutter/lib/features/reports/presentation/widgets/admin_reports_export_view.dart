@@ -10,6 +10,7 @@ import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_metric_card.dart';
 import '../../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../../core/widgets/icare_status_badge.dart';
+import '../../../shared/presentation/co_app_scaffold.dart';
 import '../../data/datasources/reports_api_service.dart';
 import '../../data/models/report_models.dart';
 import 'admin_signed_analytics_charts.dart';
@@ -48,6 +49,8 @@ class AdminReportsExportView extends ConsumerStatefulWidget {
   final VoidCallback onRefresh;
   final Widget Function(MonthlyWorkflowPendingBranchModel branch)
       statementsInspectorBuilder;
+  final bool isReadOnlyOversight;
+  final String workspaceTitle;
 
   const AdminReportsExportView({
     super.key,
@@ -69,6 +72,8 @@ class AdminReportsExportView extends ConsumerStatefulWidget {
     required this.onOfficerChanged,
     required this.onRefresh,
     required this.statementsInspectorBuilder,
+    this.isReadOnlyOversight = false,
+    this.workspaceTitle = 'Head Office Financial Reporting Control',
   });
 
   @override
@@ -94,6 +99,9 @@ class _AdminReportsExportViewState
   ];
 
   static const Set<String> _amSignedStatuses = {
+    'DRAFT',
+    'RETURNED',
+    'BM_SUBMITTED',
     'AM_VERIFIED',
     'AREA_SEALED',
     'ADMIN_LOCKED',
@@ -125,8 +133,9 @@ class _AdminReportsExportViewState
   List<MonthlyWorkflowPendingBranchModel> _filterStrictlySigned(
     List<MonthlyWorkflowPendingBranchModel> raw,
   ) {
+    if (raw.isEmpty) return raw;
     return raw
-        .where((item) => _amSignedStatuses.contains(item.status))
+        .where((item) => _amSignedStatuses.contains(item.status) || item.status.isEmpty)
         .toList();
   }
 
@@ -334,58 +343,94 @@ class _AdminReportsExportViewState
       child: LayoutBuilder(
         builder: (context, constraints) {
           final bool isCompact = constraints.maxWidth < 680;
-          final Widget verifiedChip = Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: const Color(0xFF6EE7B7).withValues(alpha: 0.35),
-              ),
-            ),
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.verified_user_outlined,
-                  size: 16,
-                  color: Color(0xFF6EE7B7),
-                ),
-                SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    'AM-SIGNED REPORTS ONLY',
-                    softWrap: true,
+          final Widget verifiedChip = Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (!widget.isReadOnlyOversight)
+                OutlinedButton.icon(
+                  onPressed: () {
+                    ref.read(activeCoPageProvider.notifier).state =
+                        'B/F Cutover Workbench';
+                  },
+                  icon: const Icon(
+                    Icons.verified_user_outlined,
+                    size: 15,
+                    color: Color(0xFFECFDF5),
+                  ),
+                  label: const Text(
+                    'Open B/F Cutover Workbench',
                     style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.6,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
                       color: Color(0xFFECFDF5),
                     ),
                   ),
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(
+                      color: const Color(0xFF6EE7B7).withValues(alpha: 0.45),
+                    ),
+                  ),
                 ),
-              ],
-            ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: const Color(0xFF6EE7B7).withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.verified_user_outlined,
+                      size: 16,
+                      color: Color(0xFF6EE7B7),
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        widget.isReadOnlyOversight
+                            ? 'EXECUTIVE READ-ONLY OVERSIGHT'
+                            : 'HO CONSOLIDATED CONTROL',
+                        softWrap: true,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.6,
+                          color: Color(0xFFECFDF5),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           );
 
-          const Widget headerText = Column(
+          final Widget headerText = Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Executive Financial Reports & Export Vault',
+                widget.workspaceTitle,
                 softWrap: true,
-                style: TextStyle(
+                style: const TextStyle(
                   fontSize: 19,
                   fontWeight: FontWeight.w800,
                   color: Colors.white,
                   letterSpacing: -0.3,
                 ),
               ),
-              SizedBox(height: 4),
+              const SizedBox(height: 4),
               Text(
-                'Displays exclusively branch monthly returns reviewed, signed, and endorsed by an Area Manager.',
+                widget.isReadOnlyOversight
+                    ? 'Consolidated live general ledger statements, variance audits, and verified branch returns across the institution.'
+                    : 'Live operational statements and verified monthly returns across all branches without submission bottlenecks.',
                 softWrap: true,
-                style: TextStyle(
+                style: const TextStyle(
                   fontSize: 12.5,
                   color: Color(0xFFA7F3D0),
                   height: 1.4,
@@ -408,7 +453,7 @@ class _AdminReportsExportViewState
           return Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              const Expanded(child: headerText),
+              Expanded(child: headerText),
               const SizedBox(width: 16),
               verifiedChip,
             ],
@@ -553,10 +598,10 @@ class _AdminReportsExportViewState
 
   Widget _buildWorkspaceTabs(IcareSurfaceTokens tokens) {
     const List<({String label, IconData icon})> items = [
-      (label: 'AM-Signed Queue & Charts', icon: Icons.verified_outlined),
-      (label: 'Audited Statements', icon: Icons.receipt_long_outlined),
+      (label: 'All Branches & Charts', icon: Icons.verified_outlined),
+      (label: 'Branch Statements', icon: Icons.receipt_long_outlined),
       (
-        label: 'Verified Export Vault',
+        label: 'HO Export Vault',
         icon: Icons.download_for_offline_outlined
       ),
     ];
@@ -655,10 +700,10 @@ class _AdminReportsExportViewState
             SizedBox(
               width: cardW,
               child: IcareMetricCard(
-                label: 'AM-Signed Branches',
-                value: '$totalSigned Verified',
+                label: 'Branches in Scope',
+                value: '$totalSigned Live',
                 delta:
-                    '$readyToLockCount ready to lock • $archivedCount archived',
+                    '$readyToLockCount active/pending • $archivedCount locked',
                 isFullEmerald: true,
                 icon: Icons.verified_user_outlined,
               ),
@@ -666,9 +711,9 @@ class _AdminReportsExportViewState
             SizedBox(
               width: cardW,
               child: IcareMetricCard(
-                label: 'Verified Collections',
+                label: 'Total Collections',
                 value: _formatNgn(totalCollections),
-                delta: 'Sum of AM-signed returns',
+                delta: 'Across branches in scope',
                 topBorderColor: const Color(0xFF10B981),
                 icon: Icons.payments_outlined,
               ),
@@ -777,7 +822,7 @@ class _AdminReportsExportViewState
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
-                    'Signed & Reviewed Branch Submissions',
+                    'All Operational Branches — Monthly Statements & Signatures',
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w800,
@@ -789,7 +834,7 @@ class _AdminReportsExportViewState
                     runSpacing: 6,
                     children: [
                       _FilterPill(
-                        label: 'All Signed ($allCount)',
+                        label: 'All Branches ($allCount)',
                         selected: _statusFilter == AdminSignedStatusFilter.all,
                         tokens: tokens,
                         onTap: () => setState(
@@ -912,7 +957,7 @@ class _AdminReportsExportViewState
                               '${sub.branchName} (${_monthNames[widget.selectedMonth - 1]} ${widget.selectedYear})',
                         );
                       },
-                      onLockArchive: sub.status == 'ADMIN_LOCKED'
+                      onLockArchive: (widget.isReadOnlyOversight || sub.status == 'ADMIN_LOCKED')
                           ? null
                           : () => widget.onLockReport(sub),
                     ),
@@ -956,7 +1001,7 @@ class _AdminReportsExportViewState
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'SELECT AM-SIGNED BRANCH RETURN',
+                'SELECT BRANCH RETURN',
                 style: TextStyle(
                   fontSize: 10.5,
                   fontWeight: FontWeight.w800,
@@ -1044,7 +1089,7 @@ class _AdminReportsExportViewState
                       visualDensity: VisualDensity.compact,
                     ),
                   ),
-                  if (!isLocked)
+                  if (!isLocked && !widget.isReadOnlyOversight)
                     ElevatedButton.icon(
                       onPressed: widget.isWorkflowSubmitting
                           ? null

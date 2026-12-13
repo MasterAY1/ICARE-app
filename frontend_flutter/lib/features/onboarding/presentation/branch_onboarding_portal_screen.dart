@@ -81,6 +81,7 @@ class _BranchOnboardingPortalScreenState
   List<Map<String, dynamic>> _officers = [];
   double _miscSavings = 0.0;
   double _lapsSavings = 0.0;
+  Map<String, dynamic> _amLockedBf = {};
   final TextEditingController _miscSavingsCtrl = TextEditingController();
   final TextEditingController _lapsSavingsCtrl = TextEditingController();
   final TextEditingController _bmNameCtrl = TextEditingController();
@@ -202,6 +203,9 @@ class _BranchOnboardingPortalScreenState
           [];
       final miscVal = (payload['misc_savings'] as num?)?.toDouble() ?? 0.0;
       final lapsVal = (payload['laps_savings'] as num?)?.toDouble() ?? 0.0;
+      final lockedBf = payload['am_locked_bf'] is Map
+          ? Map<String, dynamic>.from(payload['am_locked_bf'] as Map)
+          : <String, dynamic>{};
       final payloadBm = payload['branch_manager'] is Map
           ? Map<String, dynamic>.from(payload['branch_manager'] as Map)
           : const <String, dynamic>{};
@@ -229,6 +233,7 @@ class _BranchOnboardingPortalScreenState
         _officers = officersList;
         _miscSavings = miscVal;
         _lapsSavings = lapsVal;
+        _amLockedBf = lockedBf;
         _miscSavingsCtrl.text = miscVal > 0 ? miscVal.toStringAsFixed(2) : '';
         _lapsSavingsCtrl.text = lapsVal > 0 ? lapsVal.toStringAsFixed(2) : '';
         _bmNameCtrl.text = initBmName;
@@ -331,6 +336,9 @@ class _BranchOnboardingPortalScreenState
           [];
       final miscVal = (payload['misc_savings'] as num?)?.toDouble() ?? 0.0;
       final lapsVal = (payload['laps_savings'] as num?)?.toDouble() ?? 0.0;
+      final lockedBf = payload['am_locked_bf'] is Map
+          ? Map<String, dynamic>.from(payload['am_locked_bf'] as Map)
+          : <String, dynamic>{};
 
       setState(() {
         _groups = groupsList;
@@ -338,6 +346,7 @@ class _BranchOnboardingPortalScreenState
         _officers = officersList;
         _miscSavings = miscVal;
         _lapsSavings = lapsVal;
+        _amLockedBf = lockedBf;
         _miscSavingsCtrl.text = miscVal > 0 ? miscVal.toStringAsFixed(2) : '';
         _lapsSavingsCtrl.text = lapsVal > 0 ? lapsVal.toStringAsFixed(2) : '';
         _isSaving = false;
@@ -564,25 +573,26 @@ class _BranchOnboardingPortalScreenState
 
     setState(() => _isSaving = true);
     try {
-      // 1. Ensure latest draft is saved with Branch Manager profile
       final api = ref.read(onboardingApiServiceProvider);
-      final payload = {
-        'officers': _officers,
-        'groups': _groups,
-        'members': _members,
-        'misc_savings': _miscSavings,
-        'laps_savings': _lapsSavings,
-        'branch_manager': {
-          'name': bmName,
-          'phone': bmPhone,
-        },
-      };
-      await api.saveDraft(
-        _currentToken,
-        payload,
-        contactPerson: bmName,
-        contactPhone: bmPhone.isNotEmpty ? bmPhone : null,
-      );
+      if (_isAmOrAdmin) {
+        final payload = {
+          'officers': _officers,
+          'groups': _groups,
+          'members': _members,
+          'misc_savings': _miscSavings,
+          'laps_savings': _lapsSavings,
+          'branch_manager': {
+            'name': bmName,
+            'phone': bmPhone,
+          },
+        };
+        await api.saveDraft(
+          _currentToken,
+          payload,
+          contactPerson: bmName,
+          contactPhone: bmPhone.isNotEmpty ? bmPhone : null,
+        );
+      }
 
       // 2. Submit to AM
       final res = await api.bmSubmitPackage(
@@ -605,66 +615,172 @@ class _BranchOnboardingPortalScreenState
 
   Future<void> _amApprovePackage() async {
     final notesCtrl = TextEditingController();
+    final vaultBf = (_amLockedBf['vault_cash_bf'] as num?)?.toDouble() ?? 0.0;
+    final bankBf = (_amLockedBf['bank_cash_bf'] as num?)?.toDouble() ?? 0.0;
+    final overdueBf = (_amLockedBf['overdue_bf'] as num?)?.toDouble() ?? 0.0;
+    final cutoverDateStr = _amLockedBf['cutover_date']?.toString().trim();
+
+    final Map<String, TextEditingController> coCtrls = {};
+    for (var i = 0; i < _officers.length; i++) {
+      final off = _officers[i];
+      final key = (off['id']?.toString().isNotEmpty == true)
+          ? off['id'].toString()
+          : '${off['name'] ?? off['officer_name']}_$i';
+      coCtrls[key] = TextEditingController(text: '0');
+    }
+
     final confirm = await showIcareAdaptiveSheet<bool>(
       context: context,
       fitContent: true,
       builder: (ctx, isDialog) {
         final tokens = IcareSurfaceTokens.of(ctx);
         final bottomInset = isDialog ? 0.0 : MediaQuery.viewInsetsOf(ctx).bottom;
-        return SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(20, isDialog ? 24 : 12, 20, 24 + bottomInset),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Confirm Area Manager Sign-Off',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: tokens.textPrimary),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'You are about to activate ${_groups.length} groups, ${_members.length} members, and ${_officers.length} officers directly into live branch operations. This operation is permanent.',
-                style: TextStyle(fontSize: 13, color: tokens.textSecondary, height: 1.4),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: notesCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Approval Notes (Optional)',
-                  hintText: 'e.g. Verified and approved by Area Manager',
-                  border: OutlineInputBorder(),
-                ),
-                style: TextStyle(fontSize: 13, color: tokens.textPrimary),
-              ),
-              const SizedBox(height: 20),
-              Wrap(
-                alignment: WrapAlignment.end,
-                spacing: 10,
-                runSpacing: 8,
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            double allocatedSum = 0.0;
+            for (final c in coCtrls.values) {
+              allocatedSum += double.tryParse(c.text.replaceAll(',', '').trim()) ?? 0.0;
+            }
+            final double variance = vaultBf - allocatedSum;
+            final bool balanced = (_officers.isEmpty && vaultBf.abs() < 0.01) || variance.abs() < 0.01 || (vaultBf.abs() < 0.01 && allocatedSum.abs() < 0.01);
+
+            return SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(20, isDialog ? 24 : 12, 20, 24 + bottomInset),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  TextButton(
-                    onPressed: () => Navigator.of(ctx).pop(false),
-                    style: TextButton.styleFrom(foregroundColor: tokens.textSecondary),
-                    child: const Text('Cancel'),
+                  Text(
+                    'Confirm Area Manager Sign-Off',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: tokens.textPrimary),
                   ),
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: tokens.brandPrimaryDark,
-                      foregroundColor: Colors.white,
+                  const SizedBox(height: 10),
+                  Text(
+                    'Activates ${_groups.length} groups, ${_members.length} members, ${_officers.length} officers, and seals Branch Vault/Bank B/F ledgers.',
+                    style: TextStyle(fontSize: 13, color: tokens.textSecondary, height: 1.4),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: tokens.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: tokens.borderSubtle),
                     ),
-                    onPressed: () => Navigator.of(ctx).pop(true),
-                    child: const Text('Approve & Activate Branch'),
+                    child: Wrap(
+                      spacing: 14,
+                      runSpacing: 6,
+                      children: [
+                        Text('Vault Cash B/F: ${CurrencyFormatter.formatNaira(vaultBf)}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textPrimary)),
+                        Text('Bank Cash B/F: ${CurrencyFormatter.formatNaira(bankBf)}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textPrimary)),
+                        Text('Overdue B/F: ${CurrencyFormatter.formatNaira(overdueBf)}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textSecondary)),
+                      ],
+                    ),
+                  ),
+                  if (_officers.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'CO Opening Cash B/F Allocation',
+                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                          ),
+                        ),
+                        IcareStatusBadge(
+                          label: balanced ? 'Balanced (Var: ₦0.00)' : 'Var: ${CurrencyFormatter.formatNaira(variance)}',
+                          variant: balanced ? IcareBadgeVariant.success : IcareBadgeVariant.danger,
+                          showDot: false,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    ..._officers.asMap().entries.map((entry) {
+                      final i = entry.key;
+                      final off = entry.value;
+                      final key = (off['id']?.toString().isNotEmpty == true)
+                          ? off['id'].toString()
+                          : '${off['name'] ?? off['officer_name']}_$i';
+                      final offName = (off['name'] ?? off['officer_name'] ?? 'Officer ${i + 1}').toString();
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: TextField(
+                          controller: coCtrls[key],
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                          onChanged: (_) => setSheetState(() {}),
+                          decoration: InputDecoration(
+                            labelText: '$offName — Opening Cash (₦)',
+                            border: const OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      );
+                    }),
+                  ],
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: notesCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Approval Notes (Optional)',
+                      hintText: 'e.g. Verified and approved by Area Manager',
+                      border: OutlineInputBorder(),
+                    ),
+                    style: TextStyle(fontSize: 13, color: tokens.textPrimary),
+                  ),
+                  const SizedBox(height: 20),
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.of(ctx).pop(false),
+                        style: TextButton.styleFrom(foregroundColor: tokens.textSecondary),
+                        child: const Text('Cancel'),
+                      ),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: tokens.brandPrimaryDark,
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: (!balanced && _officers.isNotEmpty) ? null : () => Navigator.of(ctx).pop(true),
+                        child: const Text('Approve & Activate Branch'),
+                      ),
+                    ],
                   ),
                 ],
               ),
-            ],
-          ),
+            );
+          },
         );
       },
     );
 
     final notesText = notesCtrl.text.trim();
-    WidgetsBinding.instance.addPostFrameCallback((_) => notesCtrl.dispose());
+    final List<Map<String, dynamic>> coAllocations = [
+      for (var i = 0; i < _officers.length; i++)
+        {
+          'officer_id': _officers[i]['id']?.toString(),
+          'officer_name': (_officers[i]['name'] ?? _officers[i]['officer_name'])?.toString(),
+          'opening_balance': double.tryParse(
+                (coCtrls[(_officers[i]['id']?.toString().isNotEmpty == true)
+                            ? _officers[i]['id'].toString()
+                            : '${_officers[i]['name'] ?? _officers[i]['officer_name']}_$i']
+                        ?.text
+                        .replaceAll(',', '')
+                        .trim() ??
+                    '0'),
+              ) ??
+              0.0,
+        },
+    ];
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      notesCtrl.dispose();
+      for (final c in coCtrls.values) {
+        c.dispose();
+      }
+    });
 
     if (confirm != true) return;
 
@@ -678,6 +794,8 @@ class _BranchOnboardingPortalScreenState
         notes: notesText.isEmpty ? null : notesText,
         contactPerson: bmName.isNotEmpty ? bmName : null,
         contactPhone: bmPhone.isNotEmpty ? bmPhone : null,
+        coOpeningBalances: coAllocations.isNotEmpty ? coAllocations : null,
+        cutoverDate: (cutoverDateStr != null && cutoverDateStr.isNotEmpty) ? cutoverDateStr : null,
       );
       setState(() {
         _isSaving = false;
@@ -1586,7 +1704,7 @@ class _BranchOnboardingPortalScreenState
                             textCapitalization: TextCapitalization.characters,
                             decoration: const InputDecoration(
                               labelText: 'Member Code *',
-                              hintText: 'e.g. BR-01-001',
+                              hintText: 'e.g. OGI-01-001',
                               labelStyle: TextStyle(fontSize: 12),
                               contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 12),
                               border: OutlineInputBorder(),
@@ -1651,7 +1769,7 @@ class _BranchOnboardingPortalScreenState
                                   textCapitalization: TextCapitalization.characters,
                                   decoration: const InputDecoration(
                                     labelText: 'Member Code *',
-                                    hintText: 'e.g. BR-01-001',
+                                    hintText: 'e.g. OGI-01-001',
                                     labelStyle: TextStyle(fontSize: 12),
                                     contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 12),
                                     border: OutlineInputBorder(),
@@ -4155,11 +4273,53 @@ class _BranchOnboardingPortalScreenState
               ),
               const SizedBox(height: 16),
 
+              // 1.5 Read-Only AM/HO Locked Branch Opening Balances Card
+              if (_amLockedBf.isNotEmpty) ...[
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: tokens.surfaceSubtle,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: tokens.infoBorder),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.lock_outline, size: 16, color: tokens.infoDot),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Area Manager / Head Office Locked Branch Opening Balances (Read-Only)',
+                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 16,
+                        runSpacing: 6,
+                        children: [
+                          Text('Vault Cash B/F: ${CurrencyFormatter.formatNaira((_amLockedBf['vault_cash_bf'] as num?)?.toDouble() ?? 0.0)}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textPrimary)),
+                          Text('Commercial Bank B/F: ${CurrencyFormatter.formatNaira((_amLockedBf['bank_cash_bf'] as num?)?.toDouble() ?? 0.0)}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textPrimary)),
+                          Text('Overdue B/F: ${CurrencyFormatter.formatNaira((_amLockedBf['overdue_bf'] as num?)?.toDouble() ?? 0.0)}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textSecondary)),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+
               // 2. Branch Pooled Reserves Cards
               LayoutBuilder(
                 builder: (context, constraints) {
                   final isWide = constraints.maxWidth >= 600;
                   final isOfficerScoped = _scopedOfficer != null;
+                  final canEditLockedReserves = _isAmOrAdmin && !isSubmitted && !isOfficerScoped;
 
                   final miscCard = _buildReserveCard(
                     title: 'Branch Misc Savings',
@@ -4167,19 +4327,28 @@ class _BranchOnboardingPortalScreenState
                     badgeColor: tokens.successText,
                     badgeBg: tokens.successBg,
                     amount: _miscSavings,
-                    subtitle: isOfficerScoped
-                        ? 'Managed by Area Manager & Designated Officer'
-                        : 'Exclusive managing officer: $designatedMgrName',
+                    subtitle: canEditLockedReserves
+                        ? 'Exclusive managing officer: $designatedMgrName'
+                        : 'Locked by Area Manager & Head Office (Managed by $designatedMgrName)',
                     description: '',
                     icon: Icons.savings_outlined,
                     iconColor: tokens.successDot,
                     iconBg: tokens.successBg,
-                    isSubmitted: isSubmitted || isOfficerScoped,
-                    onEdit: isOfficerScoped ? () {} : () => _openEditReserveDialog(
+                    isSubmitted: !canEditLockedReserves,
+                    onEdit: !canEditLockedReserves ? () {} : () => _openEditReserveDialog(
                       'Branch Misc Savings',
                       'Specify the initial opening balance for the branch internal misc savings pool.',
                       _miscSavings,
-                      (val) => setState(() => _miscSavings = val),
+                      (val) async {
+                        setState(() => _miscSavings = val);
+                        try {
+                          await ref.read(onboardingApiServiceProvider).updateAmLockedBf(_currentToken, {
+                            ..._amLockedBf,
+                            'misc_savings_bf': val,
+                            'laps_savings_bf': _lapsSavings,
+                          });
+                        } catch (_) {}
+                      },
                     ),
                   );
 
@@ -4189,17 +4358,26 @@ class _BranchOnboardingPortalScreenState
                     badgeColor: tokens.infoText,
                     badgeBg: tokens.infoBg,
                     amount: _lapsSavings,
-                    subtitle: 'Official Risk Protection Reserve',
+                    subtitle: canEditLockedReserves ? 'Official Risk Protection Reserve' : 'Locked by Area Manager & Head Office',
                     description: '',
                     icon: Icons.shield_outlined,
                     iconColor: tokens.infoDot,
                     iconBg: tokens.infoBg,
-                    isSubmitted: isSubmitted || isOfficerScoped,
-                    onEdit: isOfficerScoped ? () {} : () => _openEditReserveDialog(
+                    isSubmitted: !canEditLockedReserves,
+                    onEdit: !canEditLockedReserves ? () {} : () => _openEditReserveDialog(
                       'Branch LAPS Risk Reserve',
                       'Specify the initial opening balance for the branch LAPS risk reserve buffer.',
                       _lapsSavings,
-                      (val) => setState(() => _lapsSavings = val),
+                      (val) async {
+                        setState(() => _lapsSavings = val);
+                        try {
+                          await ref.read(onboardingApiServiceProvider).updateAmLockedBf(_currentToken, {
+                            ..._amLockedBf,
+                            'misc_savings_bf': _miscSavings,
+                            'laps_savings_bf': val,
+                          });
+                        } catch (_) {}
+                      },
                     ),
                   );
 
@@ -4912,7 +5090,7 @@ class _BranchOnboardingPortalScreenState
                             backgroundColor: tokens.brandPrimaryDark,
                             foregroundColor: Colors.white,
                           ),
-                          onPressed: () {
+                          onPressed: () async {
                             if (formKey.currentState!.validate()) {
                               final cleanName = nameCtrl.text.trim();
                               final cleanPhone = phoneCtrl.text.trim();
@@ -4931,7 +5109,7 @@ class _BranchOnboardingPortalScreenState
                                   officerToEdit['phone'] = cleanPhone;
                                   officerToEdit['phone_number'] = cleanPhone;
                                   officerToEdit['is_misc_savings_manager'] = isMiscMgr;
-                                } else {
+                                } else if (_isAmOrAdmin) {
                                   final coId = 'onb_co_${DateTime.now().millisecondsSinceEpoch.toRadixString(16)}';
                                   generatedCoId = coId;
                                   _officers.add({
@@ -4951,12 +5129,39 @@ class _BranchOnboardingPortalScreenState
                               });
 
                               Navigator.of(ctx).pop();
-                              _saveDraft();
-                              _showBanner(isEditing ? 'Officer updated successfully.' : 'Officer added successfully.');
-                              if (!isEditing && generatedCoId != null) {
-                                final origin = getAppPublicOrigin();
-                                final coUrl = '$origin/#/onboarding/officer?token=$generatedCoId';
-                                _showOfficerLinkModal(cleanName, coUrl);
+                              if (!isEditing && !_isAmOrAdmin) {
+                                try {
+                                  final created = await ref.read(onboardingApiServiceProvider).provisionOfficer(
+                                    _currentToken,
+                                    name: cleanName,
+                                    phone: cleanPhone.isNotEmpty ? cleanPhone : null,
+                                    isMiscManager: isMiscMgr,
+                                  );
+                                  final serverTok = (created['co_token'] ?? created['token'])?.toString() ?? '';
+                                  setState(() {
+                                    if (isMiscMgr) {
+                                      for (var o in _officers) {
+                                        o['is_misc_savings_manager'] = false;
+                                      }
+                                    }
+                                    _officers.add(Map<String, dynamic>.from(created));
+                                  });
+                                  _showBanner('Officer added and isolated link generated.');
+                                  if (serverTok.isNotEmpty) {
+                                    final origin = getAppPublicOrigin();
+                                    _showOfficerLinkModal(cleanName, '$origin/#/onboarding/officer?token=$serverTok');
+                                  }
+                                } catch (e) {
+                                  _showBanner('Failed to provision officer: ${AppErrorDetails.from(e).message}', isSuccess: false);
+                                }
+                              } else {
+                                if (_isAmOrAdmin) _saveDraft();
+                                _showBanner(isEditing ? 'Officer updated successfully.' : 'Officer added successfully.');
+                                if (!isEditing && generatedCoId != null) {
+                                  final origin = getAppPublicOrigin();
+                                  final coUrl = '$origin/#/onboarding/officer?token=$generatedCoId';
+                                  _showOfficerLinkModal(cleanName, coUrl);
+                                }
                               }
                             }
                           },

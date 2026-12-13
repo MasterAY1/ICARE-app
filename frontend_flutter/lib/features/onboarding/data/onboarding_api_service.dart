@@ -187,6 +187,8 @@ class OnboardingApiService {
     String? notes,
     String? contactPerson,
     String? contactPhone,
+    List<Map<String, dynamic>>? coOpeningBalances,
+    String? cutoverDate,
   }) async {
     final response = await _client.post(
       '/api/v1/onboarding/session/$branchToken/am-approve',
@@ -196,7 +198,23 @@ class OnboardingApiService {
           'contact_person': contactPerson.trim(),
         if (contactPhone != null && contactPhone.trim().isNotEmpty)
           'contact_phone': contactPhone.trim(),
+        if (coOpeningBalances != null)
+          'co_opening_balances': coOpeningBalances,
+        if (cutoverDate != null && cutoverDate.trim().isNotEmpty)
+          'cutover_date': cutoverDate.trim(),
       },
+    );
+    return response.data as Map<String, dynamic>;
+  }
+
+  /// PUT /api/v1/onboarding/session/{token}/am-bf
+  Future<Map<String, dynamic>> updateAmLockedBf(
+    String token,
+    Map<String, dynamic> bfData,
+  ) async {
+    final response = await _client.put(
+      '/api/v1/onboarding/session/$token/am-bf',
+      data: bfData,
     );
     return response.data as Map<String, dynamic>;
   }
@@ -211,6 +229,7 @@ class OnboardingApiService {
     required String branchCode,
     String? contactPerson,
     String? contactPhone,
+    Map<String, dynamic>? amLockedBf,
   }) async {
     final response = await _client.post(
       '/api/v1/onboarding/admin/sessions/create',
@@ -219,6 +238,7 @@ class OnboardingApiService {
         'branch_code': branchCode,
         'contact_person': contactPerson,
         'contact_phone': contactPhone,
+        if (amLockedBf != null) 'am_locked_bf': amLockedBf,
       },
     );
     return response.data as Map<String, dynamic>;
@@ -241,6 +261,8 @@ class OnboardingApiService {
     String? notes,
     String? contactPerson,
     String? contactPhone,
+    List<Map<String, dynamic>>? coOpeningBalances,
+    String? cutoverDate,
   }) async {
     final response = await _client.post(
       '/api/v1/onboarding/admin/sessions/$sessionId/approve',
@@ -250,6 +272,10 @@ class OnboardingApiService {
           'contact_person': contactPerson.trim(),
         if (contactPhone != null && contactPhone.trim().isNotEmpty)
           'contact_phone': contactPhone.trim(),
+        if (coOpeningBalances != null)
+          'co_opening_balances': coOpeningBalances,
+        if (cutoverDate != null && cutoverDate.trim().isNotEmpty)
+          'cutover_date': cutoverDate.trim(),
       },
     );
     return response.data as Map<String, dynamic>;
