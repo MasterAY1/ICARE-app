@@ -21,6 +21,7 @@ from models.user import CurrentUser
 from services.institution_performance_service import InstitutionPerformanceService
 from services.overdue_metrics_service import OverdueMetricsService
 from services.rbac_scope_service import RBACScopeService, UnknownRoleError
+from services.schedule_service import ScheduleService
 
 
 class OverdueMonitorService:
@@ -262,6 +263,12 @@ class OverdueMonitorService:
         scoped_officer_id: Optional[str] = scope["scoped_officer_id"]
         scoped_bset = set(scoped_branch_ids)
 
+        ScheduleService.maybe_sync_overdue_states(
+            uow,
+            branch_id=scoped_branch_ids[0] if len(scoped_branch_ids) == 1 else None,
+            evaluation_date=eval_date,
+        )
+
         area_map = InstitutionPerformanceService._load_branch_area_map(
             uow,
             [branches_by_id[b] for b in scoped_branch_ids if b in branches_by_id],
@@ -439,39 +446,63 @@ class OverdueMonitorService:
             # Schedule analysis for exact missed_installments, days_overdue, next_due_date
             missed_by_lid: Dict[str, int] = defaultdict(int)
             oldest_unpaid_by_lid: Dict[str, str] = {}
+            oldest_deadline_by_lid: Dict[str, str] = {}
             next_due_by_lid: Dict[str, str] = {}
             lids_list = sorted(open_or_rec_lids)
             if lids_list:
+                sched_by_lid_mon: Dict[str, List[dict]] = defaultdict(list)
                 try:
                     for i in range(0, len(lids_list), 50):
                         chunk = lids_list[i:i + 50]
                         q_sch = (
                             uow.client.table("loan_schedule")
-                            .select("loan_id, installment_number, due_date, total_due, paid_amount, status")
+                            .select("id, loan_id, installment_number, due_date, total_due, paid_amount, status")
                             .in_("loan_id", chunk)
                             .order("installment_number")
+                            .order("id")
                         )
                         for s in fetch_all_paginated(q_sch):
                             if not isinstance(s, dict):
                                 continue
-                            lid = str(s.get("loan_id") or "")
-                            d_str = str(s.get("due_date") or "")[:10]
-                            if not lid or not d_str:
-                                continue
-                            due_v = float(s.get("total_due") or 0.0)
-                            paid_v = float(s.get("paid_amount") or 0.0)
-                            unpaid = max(0.0, due_v - paid_v)
+                            s_lid = str(s.get("loan_id") or "")
+                            if s_lid:
+                                sched_by_lid_mon[s_lid].append(s)
+                    for lid_s, s_rows in sched_by_lid_mon.items():
+                        s_rows_sorted = sorted(
+                            s_rows,
+                            key=lambda r: (
+                                int(r.get("installment_number") or r.get("installment_no") or 0),
+                                str(r.get("due_date") or ""),
+                                str(r.get("id") or ""),
+                            ),
+                        )
+                        cycle_s = ScheduleService.resolve_loan_cycle(loan_by_id.get(lid_s))
+                        sch_paid_s = sum(float(r.get("paid_amount") or 0.0) for r in s_rows_sorted)
+                        rem_cash_s = max(sch_paid_s, float(lifetime_paid_by_loan.get(lid_s, 0.0)))
+                        for s in s_rows_sorted:
+                            due_v = float(s.get("total_due") or s.get("expected_amount") or 0.0)
+                            covered = min(rem_cash_s, due_v)
+                            rem_cash_s = max(0.0, rem_cash_s - covered)
+                            unpaid = max(0.0, due_v - covered)
                             if unpaid <= 0.01:
                                 continue
-                            if d_str < eval_str:
-                                missed_by_lid[lid] += 1
-                                prev = oldest_unpaid_by_lid.get(lid)
-                                if prev is None or d_str < prev:
-                                    oldest_unpaid_by_lid[lid] = d_str
-                            elif d_str >= eval_str:
-                                prev_next = next_due_by_lid.get(lid)
+                            d_due = ScheduleService._parse_date(s.get("due_date"))
+                            if not d_due:
+                                continue
+                            d_str = d_due.isoformat()
+                            if ScheduleService.is_installment_overdue(d_due, eval_date, cycle_s):
+                                missed_by_lid[lid_s] += 1
+                                dl_str = ScheduleService.overdue_deadline(d_due, cycle_s).isoformat()
+                                prev_d = oldest_unpaid_by_lid.get(lid_s)
+                                if prev_d is None or d_str < prev_d:
+                                    oldest_unpaid_by_lid[lid_s] = d_str
+                                prev_dl = oldest_deadline_by_lid.get(lid_s)
+                                if prev_dl is None or dl_str < prev_dl:
+                                    oldest_deadline_by_lid[lid_s] = dl_str
+                            else:
+                                prev_next = next_due_by_lid.get(lid_s)
                                 if prev_next is None or d_str < prev_next:
-                                    next_due_by_lid[lid] = d_str
+                                    next_due_by_lid[lid_s] = d_str
                 except Exception:
                     pass
 
@@ -543,7 +574,7 @@ class OverdueMonitorService:
                 last_recovery_date = str(last_rec.get("recovery_date") or "")[:10] if last_rec else None
                 last_recovery_type = str(last_rec.get("recovery_type") or "") if last_rec else None
 
-                oldest_due = oldest_unpaid_by_lid.get(lid)
+                oldest_due = oldest_deadline_by_lid.get(lid) or oldest_unpaid_by_lid.get(lid)
                 days_overdue = 0
                 if overdue_amount > 0.01 and oldest_due:
                     try:
@@ -553,7 +584,12 @@ class OverdueMonitorService:
                 elif overdue_amount > 0.01 and lm.get("days_overdue"):
                     days_overdue = int(lm.get("days_overdue") or 0)
 
-                missed_installments = int(missed_by_lid.get(lid) or lm.get("missed_installments") or 0)
+                missed_installments = int(
+                    missed_by_lid.get(lid)
+                    or lm.get("missed_installments_count")
+                    or lm.get("missed_installments")
+                    or 0
+                )
                 if overdue_amount > 0.01 and missed_installments == 0:
                     missed_installments = 1
 
@@ -638,8 +674,8 @@ class OverdueMonitorService:
             full_rec_cnt = int(o_m.get("full_recoveries_count") or 0)
             part_rec_cnt = int(o_m.get("partial_recoveries_count") or max(0, rec_cnt - full_rec_cnt))
             open_cnt = int(o_m.get("open_loans_count") or 0)
-            act_cr = round(float(o_m.get("total_active_credit") or 0.0), 2)
-            out_bal = round(float(o_m.get("total_outstanding_balance") or 0.0), 2)
+            act_cr = round(float(o_m.get("active_credit") if o_m.get("active_credit") is not None else (o_m.get("total_active_credit") or 0.0)), 2)
+            out_bal = round(float(o_m.get("outstanding_balance") if o_m.get("outstanding_balance") is not None else (o_m.get("total_outstanding_balance") or 0.0)), 2)
             par_pct = round(float(o_m.get("par_pct") or 0.0), 2)
             par_band = o_m.get("par_band") or OverdueMetricsService.classify_par_band(par_pct)
             rec_rate = round(float(o_m.get("recovery_rate_pct") or 0.0), 1)
@@ -719,8 +755,8 @@ class OverdueMonitorService:
                     "branch_code": str(b_row.get("code") or ""),
                     "area_name": area_map.get(bid, "Assigned Region"),
                     "open_loans_count": b_open,
-                    "active_credit": round(float(b_m.get("total_active_credit") or 0.0), 2),
-                    "outstanding_balance": round(float(b_m.get("total_outstanding_balance") or 0.0), 2),
+                    "active_credit": round(float(b_m.get("active_credit") if b_m.get("active_credit") is not None else (b_m.get("total_active_credit") or 0.0)), 2),
+                    "outstanding_balance": round(float(b_m.get("outstanding_balance") if b_m.get("outstanding_balance") is not None else (b_m.get("total_outstanding_balance") or 0.0)), 2),
                     "overdue_amount": b_ov,
                     "overdue_loans_count": int(b_m.get("overdue_loans_count") or 0),
                     "overdue_clients_count": int(b_m.get("overdue_clients_count") or 0),

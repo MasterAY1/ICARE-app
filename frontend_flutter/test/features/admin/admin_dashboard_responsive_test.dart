@@ -110,16 +110,6 @@ AdminOperationsSnapshotModel _buildMockOperations() {
         createdAt: '2026-11-08 09:30',
       ),
     ],
-    pendingHighLoansCount: 1,
-    pendingHighLoans: [
-      PendingHighLoanItemModel(
-        loanId: 'loan-501',
-        branchName: 'Surulere Branch',
-        loanAmount: 500000.0,
-        activeCredit: 600000.0,
-        createdAt: '2026-11-08 10:15',
-      ),
-    ],
   );
 }
 
@@ -427,6 +417,10 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+
+        expect(find.text('1 Waiting'), findsOneWidget);
+        expect(find.text('Large Loan Requests (Over ₦300,000)'), findsNothing);
+        expect(find.text('Approve Loan'), findsNothing);
 
         final approveBtn = find.text('Approve').first;
         await tester.ensureVisible(approveBtn);

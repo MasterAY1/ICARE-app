@@ -1,6 +1,7 @@
 import uuid
 import math
 import calendar
+import time
 from typing import Optional, Any, List, Dict
 from datetime import date, datetime, timedelta, timezone
 from database.repositories.unit_of_work import SupabaseUnitOfWork
@@ -9,6 +10,8 @@ from services.business_date_service import BusinessDateService, get_nigerian_hol
 
 class ScheduleService:
     OPEN_LOAN_STATUSES = ("Active", "ACTIVE", "Disbursed", "Approved", "Defaulter", "DEFAULTER")
+    _last_overdue_sync_by_scope: Dict[tuple, float] = {}
+    _OVERDUE_SYNC_TTL_SECONDS: float = 300.0
 
     @staticmethod
     def _parse_date(val: Any) -> Optional[date]:
@@ -42,6 +45,7 @@ class ScheduleService:
             lp.get("repayment_cycle")
             or loan_data.get("repayment_cycle")
             or extra.get("repayment_cycle")
+            or extra.get("cycle")
             or extra.get("freq")
         )
         if explicit:
@@ -1055,6 +1059,231 @@ class ScheduleService:
             "status": current_status
         }
 
+    @classmethod
+    def sync_overdue_and_defaulter_states(
+        cls,
+        uow: SupabaseUnitOfWork,
+        branch_id: Optional[str] = None,
+        evaluation_date: Optional[date] = None,
+        actor_id: Optional[str] = None,
+        force: bool = False,
+    ) -> dict:
+        """
+        Canonical idempotent overdue & 3-default escalation sync.
+        Automatically transitions unpaid past-due loan_schedule rows ('Pending' -> 'Overdue')
+        and escalates open loans with >= 3 unpaid missed installments to 'Defaulter'
+        (along with client lifecycle status + client_status_history) even when no
+        collections or manual NOT_PAID marks were recorded.
+        """
+        from database.query_utils import fetch_all_paginated
+        from services.client_status_service import ClientStatusService
+
+        eval_date = cls._parse_date(evaluation_date) or cls._get_wat_today()
+        cache_key = (str(branch_id or "ALL"), eval_date.isoformat())
+        now_mono = time.monotonic()
+        if not force:
+            last_ts = cls._last_overdue_sync_by_scope.get(cache_key)
+            if last_ts is not None and (now_mono - last_ts) < cls._OVERDUE_SYNC_TTL_SECONDS:
+                return {
+                    "success": True,
+                    "skipped_throttled": True,
+                    "evaluation_date": eval_date.isoformat(),
+                    "evaluated_count": 0,
+                    "overdue_schedules_marked": 0,
+                    "new_defaulters_count": 0,
+                    "defaulters": [],
+                }
+
+        loan_cols = (
+            "loan_id, client_id, branch_id, status, is_deleted, active_credit, total_due, "
+            "loan_amount, loan_repay, extra_fields, loan_products(name, repayment_cycle, installments)"
+        )
+        query = (
+            uow.client.table("loans")
+            .select(loan_cols)
+            .in_("status", list(cls.OPEN_LOAN_STATUSES))
+        )
+        if branch_id:
+            query = query.eq("branch_id", str(branch_id))
+
+        loans_fetch_ok = True
+        try:
+            if hasattr(query, "assert_called"):
+                raw_loans = query.execute().data or []
+            else:
+                raw_loans = fetch_all_paginated(query)
+        except Exception:
+            try:
+                raw_loans = query.execute().data or []
+            except Exception:
+                raw_loans = []
+                loans_fetch_ok = False
+
+        open_loans = [
+            l for l in (raw_loans or [])
+            if isinstance(l, dict) and l.get("loan_id") and not l.get("is_deleted")
+        ]
+        loan_ids = [str(l["loan_id"]) for l in open_loans]
+
+        sched_by_lid: Dict[str, List[dict]] = {}
+        for i in range(0, len(loan_ids), 50):
+            chunk = loan_ids[i:i + 50]
+            try:
+                q_s = (
+                    uow.client.table("loan_schedule")
+                    .select("id, loan_id, installment_number, due_date, total_due, paid_amount, status")
+                    .in_("loan_id", chunk)
+                    .order("installment_number")
+                    .order("id")
+                )
+                rows_s = q_s.execute().data or [] if hasattr(q_s, "assert_called") else fetch_all_paginated(q_s)
+                for sr in (rows_s or []):
+                    if not isinstance(sr, dict):
+                        continue
+                    s_lid = str(sr.get("loan_id") or "")
+                    if s_lid:
+                        sched_by_lid.setdefault(s_lid, []).append(sr)
+            except Exception:
+                pass
+
+        rep_paid_by_lid: Dict[str, float] = {}
+        for i in range(0, len(loan_ids), 100):
+            chunk = loan_ids[i:i + 100]
+            try:
+                q_r = (
+                    uow.client.table("repayments")
+                    .select("loan_id, amount_paid")
+                    .in_("loan_id", chunk)
+                )
+                rows_r = q_r.execute().data or [] if hasattr(q_r, "assert_called") else fetch_all_paginated(q_r)
+                for rr in (rows_r or []):
+                    if not isinstance(rr, dict):
+                        continue
+                    r_lid = str(rr.get("loan_id") or "")
+                    if r_lid:
+                        rep_paid_by_lid[r_lid] = rep_paid_by_lid.get(r_lid, 0.0) + float(rr.get("amount_paid") or 0.0)
+            except Exception:
+                pass
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        schedule_ids_to_mark_overdue: List[str] = []
+        new_defaulters: List[dict] = []
+
+        for l in open_loans:
+            lid = str(l.get("loan_id") or "")
+            cid = str(l.get("client_id") or "")
+            cycle = cls.resolve_loan_cycle(l)
+
+            rows = sorted(
+                sched_by_lid.get(lid, []),
+                key=lambda r: (
+                    int(r.get("installment_number") or r.get("installment_no") or 0),
+                    str(r.get("due_date") or ""),
+                    str(r.get("id") or ""),
+                ),
+            )
+            sch_paid = sum(float(r.get("paid_amount") or 0.0) for r in rows) if rows else 0.0
+            rep_paid = float(rep_paid_by_lid.get(lid, 0.0))
+            rem_cash = max(sch_paid, rep_paid)
+
+            missed_count = 0
+            for r in rows:
+                t_due = float(r.get("total_due") or r.get("expected_amount") or 0.0)
+                covered = min(rem_cash, t_due)
+                rem_cash = max(0.0, rem_cash - covered)
+                shortfall = max(0.0, t_due - covered)
+                d_due = cls._parse_date(r.get("due_date"))
+                if d_due and shortfall > 0.01 and cls.is_installment_overdue(d_due, eval_date, cycle):
+                    missed_count += 1
+                    if str(r.get("status") or "").strip().lower() != "overdue" and r.get("id"):
+                        schedule_ids_to_mark_overdue.append(str(r["id"]))
+
+            st_low = str(l.get("status") or "").strip().lower()
+            if missed_count >= 3 and st_low != "defaulter":
+                try:
+                    uow.client.table("loans").update({
+                        "status": "Defaulter",
+                        "updated_at": now_iso,
+                    }).eq("loan_id", lid).execute()
+                except Exception:
+                    pass
+                if cid:
+                    try:
+                        ClientStatusService.transition_status(
+                            uow=uow,
+                            client_id=cid,
+                            new_status_name="Defaulter",
+                            changed_by=actor_id,
+                            reason=f"Auto-flagged Defaulter: {missed_count} unpaid overdue installments on loan {lid[:8]}",
+                            trigger_type="SYSTEM",
+                            trigger_reference=lid,
+                        )
+                    except Exception:
+                        pass
+                new_defaulters.append({
+                    "defaulted": True,
+                    "missed_installments_count": missed_count,
+                    "loan_id": lid,
+                    "client_id": cid,
+                    "status": "Defaulter",
+                })
+
+        for i in range(0, len(schedule_ids_to_mark_overdue), 100):
+            chunk = schedule_ids_to_mark_overdue[i:i + 100]
+            try:
+                uow.client.table("loan_schedule").update({
+                    "status": "Overdue",
+                    "updated_at": now_iso,
+                }).in_("id", chunk).execute()
+            except Exception:
+                pass
+
+        if loans_fetch_ok:
+            cls._last_overdue_sync_by_scope[cache_key] = time.monotonic()
+
+        return {
+            "success": True,
+            "evaluation_date": eval_date.isoformat(),
+            "evaluated_count": len(open_loans),
+            "overdue_schedules_marked": len(schedule_ids_to_mark_overdue),
+            "new_defaulters_count": len(new_defaulters),
+            "defaulters": new_defaulters,
+            "message": (
+                f"Evaluated {len(open_loans)} open loans. "
+                f"Marked {len(schedule_ids_to_mark_overdue)} past-due schedule row(s) Overdue and "
+                f"transitioned {len(new_defaulters)} loan(s) to Defaulter."
+            ),
+        }
+
+    @classmethod
+    def maybe_sync_overdue_states(
+        cls,
+        uow: Any,
+        branch_id: Optional[str] = None,
+        evaluation_date: Optional[date] = None,
+        force: bool = False,
+    ) -> Optional[dict]:
+        """
+        Safely runs throttled overdue/defaulter state synchronization on live
+        SupabaseUnitOfWork sessions while remaining a no-op for in-memory/mock UoWs.
+        """
+        if not force and not isinstance(uow, SupabaseUnitOfWork):
+            return None
+        effective_eval_date = cls._parse_date(evaluation_date) or cls._get_wat_today()
+        if not force:
+            today_wat = cls._get_wat_today()
+            if effective_eval_date > today_wat:
+                effective_eval_date = today_wat
+        try:
+            return cls.sync_overdue_and_defaulter_states(
+                uow=uow,
+                branch_id=branch_id,
+                evaluation_date=effective_eval_date,
+                force=force,
+            )
+        except Exception:
+            return None
+
     @staticmethod
     def evaluate_branch_defaults(
         uow: SupabaseUnitOfWork,
@@ -1063,46 +1292,15 @@ class ScheduleService:
         actor_id: Optional[str] = None
     ) -> dict:
         """
-        Evaluates all open non-deleted loans in the branch for the 3-default rule.
-        Transitions eligible loans and clients to 'Defaulter'.
+        Evaluates all open non-deleted loans in the branch for overdue schedule state
+        and the 3-default rule. Transitions eligible schedules to 'Overdue' and loans/clients
+        to 'Defaulter'.
         """
-        eval_date = evaluation_date if evaluation_date else ScheduleService._get_wat_today()
-        query = (
-            uow.client.table("loans")
-            .select("loan_id, client_id, branch_id, status, is_deleted")
-            .in_("status", ["Active", "ACTIVE", "Disbursed", "Approved"])
+        return ScheduleService.sync_overdue_and_defaulter_states(
+            uow=uow,
+            branch_id=branch_id,
+            evaluation_date=evaluation_date,
+            actor_id=actor_id,
+            force=True,
         )
-        if branch_id:
-            query = query.eq("branch_id", branch_id)
-
-        from database.query_utils import fetch_all_paginated
-        rows = []
-        try:
-            if hasattr(query, "assert_called"):
-                rows = query.execute().data or []
-            else:
-                rows = fetch_all_paginated(query)
-        except Exception:
-            rows = query.execute().data or []
-
-        active_loans = [r for r in rows if not r.get("is_deleted")]
-
-        defaulters = []
-        for l in active_loans:
-            r = ScheduleService.evaluate_and_apply_loan_default(
-                uow=uow,
-                loan_id=l["loan_id"],
-                evaluation_date=eval_date,
-                actor_id=actor_id
-            )
-            if r.get("defaulted"):
-                defaulters.append(r)
-
-        return {
-            "success": True,
-            "evaluated_count": len(active_loans),
-            "new_defaulters_count": len(defaulters),
-            "defaulters": defaulters,
-            "message": f"Evaluated {len(active_loans)} active loans. {len(defaulters)} loans transitioned to Defaulter."
-        }
 

@@ -17,7 +17,7 @@ def generate_portfolio_summary(loans_df, repayments_df):
             'pending_count': 0
         }
     
-    active_loans = loans_df[loans_df['Status'].isin(['Approved', 'Active'])]
+    active_loans = loans_df[loans_df['Status'].astype(str).str.strip().str.lower().isin({'approved', 'active', 'disbursed', 'defaulter'})]
     pending_count = len(loans_df[loans_df['Status'] == 'Pending'])
     
     total_cash_in = pd.to_numeric(repayments_df['Amount Paid'], errors='coerce').sum() if not repayments_df.empty else 0

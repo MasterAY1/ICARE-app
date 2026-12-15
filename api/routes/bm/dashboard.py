@@ -18,6 +18,7 @@ from services.loan_service import LoanService
 from services.savings_service import SavingsService
 from services.correction_service import CorrectionService
 from services.rbac_scope_service import RBACScopeService
+from services.schedule_service import ScheduleService
 
 from api.schemas.bm_dashboard import (
     BmDashboardResponse,
@@ -174,6 +175,11 @@ def get_bm_dashboard(
             )
 
     try:
+        ScheduleService.maybe_sync_overdue_states(
+            uow,
+            branch_id=branch_id,
+            evaluation_date=target_date,
+        )
         def _fetch_bm_data():
             return DashboardService.get_bm_dashboard_data(
                 uow=uow,

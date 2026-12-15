@@ -22,14 +22,12 @@ class AdminOverviewTab extends ConsumerStatefulWidget {
   final AdminOpsQuery query;
   final AdminSize size;
   final Future<void> Function(String requestId, bool approve) onReversalDecision;
-  final Future<void> Function(String loanId, bool approve) onLoanDecision;
 
   const AdminOverviewTab({
     super.key,
     required this.query,
     required this.size,
     required this.onReversalDecision,
-    required this.onLoanDecision,
   });
 
   @override
@@ -142,8 +140,7 @@ class _AdminOverviewTabState extends ConsumerState<AdminOverviewTab> {
         );
       },
       data: (data) {
-        final hasPendingApprovals = data.pendingReversals.isNotEmpty ||
-            data.pendingHighLoans.isNotEmpty;
+        final hasPendingApprovals = data.pendingReversals.isNotEmpty;
 
         final chartCard = AdminWeeklyCashFlowChart(
           weekData: data.financialActivityWeek,
@@ -159,7 +156,6 @@ class _AdminOverviewTabState extends ConsumerState<AdminOverviewTab> {
           data: data,
           size: size,
           onReversalDecision: widget.onReversalDecision,
-          onLoanDecision: widget.onLoanDecision,
         );
         final branchCollectionsCard = _buildBranchPerformanceCard(
           context,
@@ -263,10 +259,15 @@ class _AdminOverviewTabState extends ConsumerState<AdminOverviewTab> {
               icon: Icons.payments_outlined,
               label: '$pWord Collections vs Expected',
               value: CurrencyFormatter.formatNaira(ov.actualCollection),
-              delta:
-                  'Expected ${CurrencyFormatter.formatNaira(ov.expectedRepayment)} • Period Overdue ${CurrencyFormatter.formatNaira(ov.periodOverdue)} • Compliance ${data.collectionCompliancePct.toStringAsFixed(1)}%',
-              topBorderColor: ov.periodOverdue > 0 ? tokens.warningDot : tokens.successDot,
-              statusTextColor: ov.periodOverdue > 0 ? tokens.warningText : tokens.successText,
+              delta: data.period.toLowerCase() == 'today'
+                  ? 'Expected ${CurrencyFormatter.formatNaira(ov.expectedRepayment)} • Total Overdue ${CurrencyFormatter.formatNaira(ov.overdueExposure)} • Compliance ${data.collectionCompliancePct.toStringAsFixed(1)}%'
+                  : 'Expected ${CurrencyFormatter.formatNaira(ov.expectedRepayment)} • Period Overdue ${CurrencyFormatter.formatNaira(ov.periodOverdue)} • Total Overdue ${CurrencyFormatter.formatNaira(ov.overdueExposure)} • Compliance ${data.collectionCompliancePct.toStringAsFixed(1)}%',
+              topBorderColor: (ov.periodOverdue > 0 || ov.overdueExposure > 0)
+                  ? tokens.warningDot
+                  : tokens.successDot,
+              statusTextColor: (ov.periodOverdue > 0 || ov.overdueExposure > 0)
+                  ? tokens.warningText
+                  : tokens.successText,
             ),
             // 2. Net Savings (Period + Total Book)
             IcareMetricCard(

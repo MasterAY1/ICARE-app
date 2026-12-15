@@ -19,9 +19,9 @@ from services.business_date_service import BusinessDateService
 from services.circuit_breaker import get_circuit_breaker
 from services.correction_service import CorrectionService
 from services.institution_performance_service import InstitutionPerformanceService
-from services.loan_service import LoanService
 from services.metrics_service import get_metrics_service
 from services.overdue_metrics_service import OverdueMetricsService
+from services.schedule_service import ScheduleService
 
 
 router = APIRouter(prefix="/api/v1/admin/dashboard", tags=["Global Administrator Dashboard"])
@@ -73,6 +73,11 @@ def get_admin_operations(
     p_date_str = target_date.isoformat()
     s_date = p_win["start_str"]
     e_date = p_win["end_str"]
+
+    ScheduleService.maybe_sync_overdue_states(
+        uow,
+        evaluation_date=p_win["eval_cutoff"],
+    )
 
     perf = InstitutionPerformanceService.compute_institution_performance(
         uow,
@@ -198,7 +203,7 @@ def get_admin_operations(
             "is_head_office": False,
         })
 
-    # Action Center Queues (All Pending Reversals & All Pending Loans for full visibility)
+    # Action Center Queue (Pending Reversals only; high-value loans > ₦300,000 are handled exclusively by the Area Manager)
     if not branch_name_lookup:
         try:
             for br in (uow.client.table("branches").select("branch_id, name, code, is_operational").execute().data or []):
@@ -224,28 +229,6 @@ def get_admin_operations(
                 "reason": rv.get("reason"),
                 "requested_by": rv.get("requested_by"),
                 "created_at": str(rv.get("created_at") or "")[:19],
-            })
-    except Exception:
-        pass
-
-    pending_loans = []
-    try:
-        q_hl = (
-            uow.client.table("loans")
-            .select("loan_id, client_id, branch_id, loan_amount, active_credit, product_category, created_at, status, is_deleted")
-            .in_("status", ["PENDING", "Pending", "AWAITING_APPROVAL"])
-            .order("loan_amount", desc=True)
-        )
-        for hl in fetch_all_paginated(q_hl):
-            if hl.get("is_deleted"):
-                continue
-            pending_loans.append({
-                "loan_id": str(hl.get("loan_id")),
-                "branch_name": branch_name_lookup.get(str(hl.get("branch_id")), "Branch"),
-                "loan_amount": float(hl.get("loan_amount") or 0.0),
-                "active_credit": float(hl.get("active_credit") or 0.0),
-                "product_category": hl.get("product_category") or "Finance",
-                "created_at": str(hl.get("created_at") or "")[:19],
             })
     except Exception:
         pass
@@ -373,8 +356,8 @@ def get_admin_operations(
         "action_center": {
             "pending_reversals_count": len(pending_reversals),
             "pending_reversals": pending_reversals[:20],
-            "pending_high_loans_count": len(pending_loans),
-            "pending_high_loans": pending_loans[:20],
+            "pending_high_loans_count": 0,
+            "pending_high_loans": [],
         },
     }
 
@@ -436,6 +419,11 @@ def get_risk_and_platform_health(
     eval_date: date = p_win["eval_cutoff"]
     s_date = p_win["start_str"]
     e_date = p_win["end_str"]
+
+    ScheduleService.maybe_sync_overdue_states(
+        uow,
+        evaluation_date=eval_date,
+    )
 
     try:
         inst_snap = OverdueMetricsService.compute_overdue_and_par_snapshot(
@@ -691,20 +679,12 @@ def handle_loan_approval(
     current_user: CurrentUser = Depends(require_role(["Admin", "Super Admin", "ADMIN"])),
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ):
-    """Approves or rejects a pending loan application."""
-    try:
-        action = payload.action.strip().upper()
-        if action == "APPROVE":
-            d_date = date.fromisoformat(payload.disbursement_date) if payload.disbursement_date else BusinessDateService.get_nigeria_today()
-            LoanService.approve_and_disburse_loan(
-                uow=uow,
-                loan_id=payload.loan_id,
-                approved_by=current_user.username,
-                disbursement_date=d_date,
-            )
-            return AdminActionResponse(success=True, message=f"Loan #{payload.loan_id[:8]} approved and disbursed.")
-        else:
-            LoanService.reject_loan(uow=uow, loan_id=payload.loan_id, rejected_by=current_user.username)
-            return AdminActionResponse(success=True, message=f"Loan #{payload.loan_id[:8]} rejected.")
-    except Exception as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    """Loan approvals are restricted to Branch Managers (≤ ₦300,000) and Area Managers (> ₦300,000)."""
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=(
+            "Loan approvals are not handled on the Admin Dashboard. "
+            "Loans up to ₦300,000 are approved by the Branch Manager, "
+            "and loans over ₦300,000 are approved exclusively by the Area Manager."
+        ),
+    )

@@ -138,6 +138,32 @@ def test_admin_dashboard_operations_admin_success():
         assert "action_center" in data
         assert "pending_reversals" in data["action_center"]
         assert "pending_high_loans" in data["action_center"]
+        assert data["action_center"]["pending_high_loans"] == []
+        assert data["action_center"]["pending_high_loans_count"] == 0
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(get_uow, None)
+
+
+def test_admin_dashboard_loan_approval_endpoint_forbidden():
+    """Verifies Admin Dashboard rejects loan approval actions (AM handles loans > ₦300,000)."""
+    mock_admin = CurrentUser(
+        id="admin-test-id",
+        username="Admin",
+        role="Admin",
+        branch="Head Office",
+        permissions={"system_admin"},
+    )
+    app.dependency_overrides[get_current_user] = lambda: mock_admin
+    mock_uow = MagicMock()
+    app.dependency_overrides[get_uow] = lambda: mock_uow
+    try:
+        res = client.post(
+            "/api/v1/admin/dashboard/approvals/loan",
+            json={"loan_id": "421ba28c-005e-407c-a9ac-91e3d2b97f04", "action": "APPROVE"},
+        )
+        assert res.status_code == 403
+        assert "Area Manager" in res.json()["detail"]
     finally:
         app.dependency_overrides.pop(get_current_user, None)
         app.dependency_overrides.pop(get_uow, None)

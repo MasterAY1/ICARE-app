@@ -501,6 +501,7 @@ class ReportService:
         status_counts = {"PAID": 0, "PARTIAL": 0, "NOT_PAID": 0, "OVERDUE": 0}
 
         repayment_rows = []
+        recorded_missed_keys = set()
         for r in rep_records:
             if str(r.get("note") or "").strip() == "Legacy Repayments Onboarded":
                 continue
@@ -552,6 +553,8 @@ class ReportService:
             cid = r.get("client_id")
             date_raw = str(r.get("date") or "")
             clean_date = date_raw.split("T")[0] if "T" in date_raw else date_raw
+            if pay_status in ("NOT_PAID", "OVERDUE") and r.get("loan_id") and clean_date:
+                recorded_missed_keys.add((str(r.get("loan_id")), clean_date))
 
             b_name = r.get("branches", {}).get("name") if isinstance(r.get("branches"), dict) else ""
 
@@ -567,6 +570,116 @@ class ReportService:
                 "Payment Status": pay_status,
                 "Transaction Type": r.get("transaction_type", "Collection")
             })
+
+        # Reconcile scheduled expected installments & past-due unpaid overdues directly from loan_schedule
+        # so missed meetings with zero manual NOT_PAID / collection entries are never omitted.
+        schedule_expected = 0.0
+        schedule_overdue_shortfall = 0.0
+        unrecorded_overdue_count = 0
+        try:
+            from services.business_date_service import BusinessDateService
+            from services.schedule_service import ScheduleService
+
+            today_wat = BusinessDateService.get_nigeria_today()
+            eval_cap = min(end_date, today_wat) if end_date else (min(as_of_date, today_wat) if as_of_date else today_wat)
+
+            q_sl = (
+                uow.client.table("loans")
+                .select(
+                    "loan_id, client_id, branch_id, officer_id, status, is_deleted, active_credit, total_due, "
+                    "loan_amount, loan_repay, extra_fields, loan_products(name, repayment_cycle, installments)"
+                )
+                .in_("status", ["Active", "ACTIVE", "Approved", "Disbursed", "Defaulter", "DEFAULTER", "Completed", "Closed"])
+            )
+            if branch_id and branch_id != "ALL":
+                if isinstance(branch_id, list):
+                    q_sl = q_sl.in_("branch_id", branch_id)
+                else:
+                    q_sl = q_sl.eq("branch_id", branch_id)
+            raw_sl = fetch_all_paginated(q_sl)
+            scoped_loans = []
+            for l in (raw_sl or []):
+                if not isinstance(l, dict) or not l.get("loan_id") or l.get("is_deleted"):
+                    continue
+                if product_name and product_name not in ["All", "All Products"]:
+                    lp_s = l.get("loan_products") or {}
+                    if not isinstance(lp_s, dict) or lp_s.get("name") != product_name:
+                        continue
+                if officer_id and officer_id not in ["All", "All Officers"]:
+                    if str(l.get("officer_id") or "") != str(officer_id):
+                        continue
+                if officer_name and officer_name not in ["All", "All Officers"]:
+                    if not matched_officer_ids or str(l.get("officer_id") or "") not in matched_officer_ids:
+                        continue
+                scoped_loans.append(l)
+
+            scoped_lids = [str(l["loan_id"]) for l in scoped_loans]
+            if scoped_lids:
+                sched_by_lid: Dict[str, List[dict]] = {}
+                for idx in range(0, len(scoped_lids), 50):
+                    chunk = scoped_lids[idx:idx + 50]
+                    q_sch = (
+                        uow.client.table("loan_schedule")
+                        .select("id, loan_id, installment_number, due_date, total_due, paid_amount")
+                        .in_("loan_id", chunk)
+                        .order("installment_number")
+                        .order("id")
+                    )
+                    for sr in fetch_all_paginated(q_sch):
+                        if not isinstance(sr, dict):
+                            continue
+                        s_lid = str(sr.get("loan_id") or "")
+                        if s_lid:
+                            sched_by_lid.setdefault(s_lid, []).append(sr)
+
+                rep_paid_map: Dict[str, float] = {}
+                for idx in range(0, len(scoped_lids), 100):
+                    chunk = scoped_lids[idx:idx + 100]
+                    q_rp = uow.client.table("repayments").select("loan_id, amount_paid").in_("loan_id", chunk)
+                    for rr in fetch_all_paginated(q_rp):
+                        if not isinstance(rr, dict):
+                            continue
+                        r_lid = str(rr.get("loan_id") or "")
+                        if r_lid:
+                            rep_paid_map[r_lid] = rep_paid_map.get(r_lid, 0.0) + float(rr.get("amount_paid") or 0.0)
+
+                for l in scoped_loans:
+                    lid_s = str(l["loan_id"])
+                    s_rows = sorted(
+                        sched_by_lid.get(lid_s, []),
+                        key=lambda row: (
+                            int(row.get("installment_number") or row.get("installment_no") or 0),
+                            str(row.get("due_date") or ""),
+                            str(row.get("id") or ""),
+                        ),
+                    )
+                    if not s_rows:
+                        continue
+                    cycle_s = ScheduleService.resolve_loan_cycle(l)
+                    sch_paid = sum(float(row.get("paid_amount") or 0.0) for row in s_rows)
+                    rem_cash = max(sch_paid, float(rep_paid_map.get(lid_s, 0.0)))
+                    for s_row in s_rows:
+                        t_due = float(s_row.get("total_due") or s_row.get("expected_amount") or 0.0)
+                        covered = min(rem_cash, t_due)
+                        rem_cash = max(0.0, rem_cash - covered)
+                        shortfall = max(0.0, t_due - covered)
+                        d_due = ScheduleService._parse_date(s_row.get("due_date"))
+                        if not d_due:
+                            continue
+                        in_win = (start_date <= d_due <= eval_cap) if start_date else (d_due <= eval_cap)
+                        if not in_win:
+                            continue
+                        schedule_expected += t_due
+                        if shortfall > 0.01 and ScheduleService.is_installment_overdue(d_due, eval_cap, cycle_s):
+                            schedule_overdue_shortfall += shortfall
+                            if (lid_s, d_due.isoformat()) not in recorded_missed_keys:
+                                unrecorded_overdue_count += 1
+        except Exception:
+            pass
+
+        total_expected = max(total_expected, round(schedule_expected, 2))
+        total_overdue_shortfall = max(total_overdue_shortfall, round(schedule_overdue_shortfall, 2))
+        status_counts["OVERDUE"] = int(status_counts.get("OVERDUE", 0)) + unrecorded_overdue_count
 
         # Calculate scheduled base collections (Actual Collection - Excess Payments)
         base_collections = max(0.0, total_collected - excess_payment_amount)
@@ -2877,6 +2990,33 @@ class ReportService:
                 rc = 'Weekly'
             curr[rc]['overdue_rec'] += float(rec.get('recovered_amount') or 0.0)
 
+        # 5. Canonical Overdue Arrears Balance as of Month-End / Today (Monthly, Weekly, Daily)
+        try:
+            from services.business_date_service import BusinessDateService
+            from services.overdue_metrics_service import OverdueMetricsService
+
+            eval_stmt_date = min(end_d, BusinessDateService.get_nigeria_today())
+            ov_stmt_snap = OverdueMetricsService.compute_overdue_and_par_snapshot(
+                uow,
+                branch_id=branch_id,
+                officer_id=target_officer_id,
+                evaluation_date=eval_stmt_date,
+                include_loan_details=True,
+            )
+            for lid_o, l_meta in (ov_stmt_snap.get("by_loan") or {}).items():
+                if not isinstance(l_meta, dict):
+                    continue
+                l_obj = all_loans.get(lid_o)
+                pid_o = l_obj.get("product_id") if isinstance(l_obj, dict) else None
+                if target_product_id and pid_o != target_product_id:
+                    continue
+                rc_o = target_product_cycle or l_meta.get("cycle") or (prods.get(pid_o) or {}).get("repayment_cycle") or "Weekly"
+                if rc_o not in curr:
+                    rc_o = "Weekly"
+                curr[rc_o]["overdue_cur"] += float(l_meta.get("overdue_amount") or 0.0)
+        except Exception:
+            pass
+
         # Build rows matching physical report layout 1:1
         cycles = ["Monthly", "Weekly", "Daily"]
         
@@ -2921,6 +3061,7 @@ class ReportService:
         bal_credit_amt = {c: round(tot_disb_amt[c] - tot_inst[c], 2) for c in cycles}
         rows.append(make_row("4. Balance (Portfolio)", "Active Loans Balance Count", bal_loans_no))
         rows.append(make_row("4. Balance (Portfolio)", "Outstanding Credit Balance (₦)", bal_credit_amt))
+        rows.append(make_row("4. Balance (Portfolio)", "Overdue Arrears Balance (₦)", {c: round(curr[c]["overdue_cur"], 2) for c in cycles}))
 
         # 5. Full Repayment (Settled Loans)
         rows.append(make_row("5. Full Repayment (Settled Loans)", "Previous Full Repayment Count", {c: prev[c]["settled_no"] for c in cycles}))

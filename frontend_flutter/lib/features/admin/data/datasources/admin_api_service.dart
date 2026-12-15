@@ -176,31 +176,4 @@ class AdminApiService {
     final data = response.data as Map<String, dynamic>? ?? {};
     return data['success'] == true;
   }
-
-  Future<bool> approveLoan(String loanId, {String? disbursementDate, String? notes}) async {
-    final response = await _apiClient.post(
-      '/api/v1/admin/dashboard/approvals/loan',
-      data: {
-        'loan_id': loanId,
-        'action': 'APPROVE',
-        'disbursement_date': disbursementDate,
-        'notes': notes,
-      },
-    );
-    final data = response.data as Map<String, dynamic>? ?? {};
-    return data['success'] == true;
-  }
-
-  Future<bool> rejectLoan(String loanId, {String? notes}) async {
-    final response = await _apiClient.post(
-      '/api/v1/admin/dashboard/approvals/loan',
-      data: {
-        'loan_id': loanId,
-        'action': 'REJECT',
-        'notes': notes,
-      },
-    );
-    final data = response.data as Map<String, dynamic>? ?? {};
-    return data['success'] == true;
-  }
 }

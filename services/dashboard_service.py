@@ -284,9 +284,14 @@ class DashboardService:
             elif loan_cycle == "Daily":
                 is_expected_today = True
             elif loan_cycle == "Weekly":
+                sched_rows = schedules_by_loan.get(lid_s, []) if schedules_by_loan else []
                 is_expected_today = (
                     str(g_mday).strip().lower() == str(meeting_day).strip().lower()
                     or str(g_mday).strip().lower() == "daily"
+                    or any(
+                        str(r.get("due_date", "")).split("T")[0] == target_dt_str
+                        for r in sched_rows
+                    )
                 )
             elif loan_cycle == "Monthly":
                 sched_rows = schedules_by_loan.get(lid_s, []) if schedules_by_loan else []
@@ -330,7 +335,7 @@ class DashboardService:
                             excess_count += 1
                             excess_amt += round(c_paid_today - repay_amt, 2)
 
-            elif l.get("status") in ["Active", "Approved", "ACTIVE"]:
+            elif str(l.get("status") or "").strip().lower() in ("active", "approved", "disbursed", "defaulter"):
                 from services.schedule_service import ScheduleService
                 sched_rows = schedules_by_loan.get(lid_s, []) if schedules_by_loan else []
                 due_info = ScheduleService.get_loan_due_breakdown(
@@ -887,6 +892,7 @@ class DashboardService:
             "par_band": {"tier": "HEALTHY", "label": "Healthy", "color_key": "green"},
             "total_overdue_amount": payment_breakdown.get("overdue_arrears", {}).get("amount", 0.0),
         }
+        co_ovd_clients_cnt = payment_breakdown.get("overdue_arrears", {}).get("count", 0)
         try:
             from services.overdue_metrics_service import OverdueMetricsService
             co_snap = OverdueMetricsService.compute_overdue_and_par_snapshot(
@@ -907,6 +913,13 @@ class DashboardService:
                 "par_band": co_snap["par_band"],
                 "total_overdue_amount": co_snap["total_overdue_amount"],
             }
+            ov_loans_cnt = co_snap.get("overdue_loans_count")
+            payment_breakdown["overdue_arrears"] = {
+                "count": int(ov_loans_cnt) if ov_loans_cnt is not None else co_ovd_clients_cnt,
+                "amount": round(float(co_snap.get("total_overdue_amount") or 0.0), 2),
+            }
+            ov_cli_cnt = co_snap.get("overdue_clients_count")
+            co_ovd_clients_cnt = int(ov_cli_cnt) if ov_cli_cnt is not None else payment_breakdown["overdue_arrears"]["count"]
         except Exception:
             pass
 
@@ -956,7 +969,7 @@ class DashboardService:
             "attention_list": attention_df,
             "overdue_portfolio": {
                 "total_overdue_amt": payment_breakdown.get("overdue_arrears", {}).get("amount", 0.0),
-                "overdue_clients_count": payment_breakdown.get("overdue_arrears", {}).get("count", 0),
+                "overdue_clients_count": co_ovd_clients_cnt,
                 "overdue_groups_count": len(set(r["Group"] for r in attention_rows if "Overdue" in str(r.get("Issue Type", ""))))
             },
             "overdue_recovery": co_ovd_summary,

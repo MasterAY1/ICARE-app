@@ -11,6 +11,7 @@ from api.schemas.dashboard import CoDashboardResponse
 from models.user import CurrentUser
 from services.business_date_service import BusinessDateService
 from services.dashboard_service import DashboardService
+from services.schedule_service import ScheduleService
 
 router = APIRouter(prefix="/api/v1/co", tags=["CO Dashboard"])
 
@@ -37,6 +38,12 @@ def get_co_dashboard(
     try:
         if target_date is None:
             target_date = BusinessDateService.get_business_date(uow, current_user.branch_id)
+
+        ScheduleService.maybe_sync_overdue_states(
+            uow,
+            branch_id=current_user.branch_id,
+            evaluation_date=target_date,
+        )
 
         data = DashboardService.get_co_dashboard_data(
             uow=uow,

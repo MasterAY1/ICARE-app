@@ -783,6 +783,71 @@ def get_portfolio_performance(
     target_inspect = inspect_officer if (inspect_officer and inspect_officer not in ["All", "All Officers"]) else None
 
     df_officer_rep = generate_officer_report(filtered_loans, filtered_reps, target_inspect)
+
+    # Reconcile Portfolio Summary & Officer Breakdown against canonical OverdueMetricsService (Option A PAR & Schedule Overdues)
+    try:
+        from services.business_date_service import BusinessDateService
+        from services.overdue_metrics_service import OverdueMetricsService
+
+        snap_bid = resolved_branch_id if isinstance(resolved_branch_id, str) else None
+        snap_bids = (
+            resolved_branch_id
+            if isinstance(resolved_branch_id, list)
+            else (list(branch_name_to_id.values()) if (scope_level != "ADMIN" and branch_name_to_id and not snap_bid) else None)
+        )
+        ov_snap_p = OverdueMetricsService.compute_overdue_and_par_snapshot(
+            uow,
+            branch_id=snap_bid,
+            branch_ids=snap_bids,
+            evaluation_date=BusinessDateService.get_nigeria_today(),
+            include_loan_details=True,
+        )
+        by_loan_snap = ov_snap_p.get("by_loan") or {}
+        if isinstance(by_loan_snap, dict) and by_loan_snap and not filtered_loans.empty and "id" in filtered_loans.columns:
+            open_df = filtered_loans[
+                filtered_loans["Status"].astype(str).str.strip().str.lower().isin({"active", "approved", "disbursed", "defaulter"})
+            ]
+            matched_cnt = 0
+            tot_ac_ov = 0.0
+            tot_port_ov = 0.0
+            tot_ov_amt = 0.0
+            snap_by_client_prod: Dict[tuple, List[dict]] = {}
+            for _, lrow in open_df.iterrows():
+                lid_s = str(lrow.get("id") or "").strip()
+                sm = by_loan_snap.get(lid_s)
+                if isinstance(sm, dict):
+                    matched_cnt += 1
+                    tot_ac_ov += float(sm.get("active_credit") or 0.0)
+                    tot_port_ov += float(sm.get("remaining_balance") or 0.0)
+                    tot_ov_amt += float(sm.get("overdue_amount") or 0.0)
+                    c_key = (str(lrow.get("Client ID") or ""), str(lrow.get("Loan Product") or ""))
+                    total_due_base = float(lrow.get("Total Due") or sm.get("active_credit") or 0.0)
+                    snap_by_client_prod.setdefault(c_key, []).append({
+                        "active_credit": float(sm.get("active_credit") or 0.0),
+                        "remaining_balance": float(sm.get("remaining_balance") or 0.0),
+                        "overdue_amount": float(sm.get("overdue_amount") or 0.0),
+                        "paid_to_loan": round(max(0.0, total_due_base - float(sm.get("remaining_balance") or 0.0)), 2),
+                    })
+            if matched_cnt > 0:
+                port_sum["active_loans"] = matched_cnt
+                port_sum["total_portfolio"] = round(tot_port_ov, 2)
+                port_sum["total_overdue"] = round(tot_ov_amt, 2)
+                port_sum["par_percentage"] = round((tot_ov_amt / tot_ac_ov * 100.0), 2) if tot_ac_ov > 0 else 0.0
+                if not df_officer_rep.empty:
+                    for idx_r, r_o in df_officer_rep.iterrows():
+                        if str(r_o.get("Status", "")).strip().lower() not in {"active", "approved", "disbursed", "defaulter"}:
+                            continue
+                        k_cp = (str(r_o.get("Client ID", "")), str(r_o.get("Product", "")))
+                        bucket = snap_by_client_prod.get(k_cp)
+                        if bucket:
+                            sm_row = bucket.pop(0)
+                            df_officer_rep.at[idx_r, "Active Credit"] = sm_row["active_credit"]
+                            df_officer_rep.at[idx_r, "Paid to Loan"] = sm_row["paid_to_loan"]
+                            df_officer_rep.at[idx_r, "Loan Balance"] = sm_row["remaining_balance"]
+                            df_officer_rep.at[idx_r, "Overdue"] = sm_row["overdue_amount"]
+    except Exception:
+        pass
+
     officer_records = []
     if not df_officer_rep.empty:
         for _, r in df_officer_rep.iterrows():

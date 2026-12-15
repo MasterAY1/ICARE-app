@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/theme/icare_motion.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
-import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_status_badge.dart';
 import '../../data/models/admin_dashboard_models.dart';
@@ -163,20 +162,18 @@ Future<bool> showAdminApprovalConfirmDialog({
   return result == true;
 }
 
-/// Action center card for pending reversals and high-value loans (> ₦300,000),
+/// Action center card for pending error correction / reversal requests,
 /// with confirmation modal, in-flight button locks, and adaptive mobile/desktop layout.
 class AdminApprovalsActionCenter extends StatefulWidget {
   final AdminOperationsSnapshotModel data;
   final AdminSize size;
   final Future<void> Function(String requestId, bool approve) onReversalDecision;
-  final Future<void> Function(String loanId, bool approve) onLoanDecision;
 
   const AdminApprovalsActionCenter({
     super.key,
     required this.data,
     required this.size,
     required this.onReversalDecision,
-    required this.onLoanDecision,
   });
 
   @override
@@ -219,43 +216,10 @@ class _AdminApprovalsActionCenterState
     }
   }
 
-  Future<void> _confirmAndRunLoan(
-    PendingHighLoanItemModel item,
-    bool approve,
-  ) async {
-    final key = 'loan_${item.loanId}';
-    if (_inFlightIds.contains(key)) return;
-
-    final formattedAmt = CurrencyFormatter.format(item.loanAmount);
-    final confirmed = await showAdminApprovalConfirmDialog(
-      context: context,
-      title: approve ? 'Approve Large Loan?' : 'Decline Large Loan?',
-      branchName: 'Branch: ${item.branchName}',
-      summaryLine: 'Loan Amount: $formattedAmt',
-      consequenceText: approve
-          ? 'Approving this loan authorizes disbursement of $formattedAmt and updates the branch vault ledger.'
-          : 'Declining this application will cancel the loan request.',
-      confirmLabel: approve ? 'Yes, Approve Loan' : 'Yes, Decline Loan',
-      isPositiveAction: approve,
-    );
-
-    if (!confirmed || !mounted) return;
-
-    setState(() => _inFlightIds.add(key));
-    try {
-      await widget.onLoanDecision(item.loanId, approve);
-    } finally {
-      if (mounted) {
-        setState(() => _inFlightIds.remove(key));
-      }
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final reversals = widget.data.pendingReversals;
-    final highLoans = widget.data.pendingHighLoans;
-    final totalWaiting = reversals.length + highLoans.length;
+    final totalWaiting = reversals.length;
     final isCompact = widget.size.isCompact;
     final tokens = IcareSurfaceTokens.of(context);
 
@@ -286,7 +250,7 @@ class _AdminApprovalsActionCenterState
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Review and decide on error corrections and large loans',
+                      'Review and decide on error correction requests',
                       style: TextStyle(fontSize: 11, color: tokens.textMuted),
                     ),
                   ],
@@ -302,7 +266,7 @@ class _AdminApprovalsActionCenterState
             ],
           ),
           const SizedBox(height: 14),
-          if (reversals.isEmpty && highLoans.isEmpty)
+          if (reversals.isEmpty)
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 12),
@@ -320,7 +284,7 @@ class _AdminApprovalsActionCenterState
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'No pending requests. Everything is up to date.',
+                    'No pending correction requests. Everything is up to date.',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 12,
@@ -332,31 +296,16 @@ class _AdminApprovalsActionCenterState
               ),
             )
           else ...[
-            if (reversals.isNotEmpty) ...[
-              Text(
-                'Correction Requests Waiting for Approval',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: tokens.textSecondary,
-                ),
+            Text(
+              'Correction Requests Waiting for Approval',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: tokens.textSecondary,
               ),
-              const SizedBox(height: 6),
-              ...reversals.map((r) => _buildReversalRow(tokens, r, isCompact)),
-              if (highLoans.isNotEmpty) const SizedBox(height: 12),
-            ],
-            if (highLoans.isNotEmpty) ...[
-              Text(
-                'Large Loan Requests (Over ₦300,000)',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: tokens.textSecondary,
-                ),
-              ),
-              const SizedBox(height: 6),
-              ...highLoans.map((l) => _buildHighLoanRow(tokens, l, isCompact)),
-            ],
+            ),
+            const SizedBox(height: 6),
+            ...reversals.map((r) => _buildReversalRow(tokens, r, isCompact)),
           ],
         ],
       ),
@@ -463,107 +412,6 @@ class _AdminApprovalsActionCenterState
                 approveBtn,
                 const SizedBox(width: 8),
                 rejectBtn,
-              ],
-            ),
-    );
-  }
-
-  Widget _buildHighLoanRow(
-      IcareSurfaceTokens tokens, PendingHighLoanItemModel l, bool stackButtons) {
-    final isBusy = _inFlightIds.contains('loan_${l.loanId}');
-
-    final infoColumn = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          '${l.branchName} • ${CurrencyFormatter.format(l.loanAmount)}',
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w700,
-            color: tokens.textPrimary,
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          'Borrower current loan: ${CurrencyFormatter.format(l.activeCredit)}',
-          style: TextStyle(fontSize: 11.5, color: tokens.textSecondary),
-        ),
-      ],
-    );
-
-    final approveBtn = ElevatedButton(
-      onPressed: isBusy ? null : () => _confirmAndRunLoan(l, true),
-      style: ElevatedButton.styleFrom(
-        backgroundColor: const Color(0xFF059669),
-        foregroundColor: Colors.white,
-        disabledBackgroundColor: tokens.borderStrong,
-        disabledForegroundColor: Colors.white,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        minimumSize: Size(stackButtons ? 0 : 84, stackButtons ? 38 : 32),
-        elevation: 0,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-      ),
-      child: isBusy
-          ? const SizedBox(
-              width: 14,
-              height: 14,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: Colors.white,
-              ),
-            )
-          : const Text(
-              'Approve Loan',
-              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-            ),
-    );
-
-    final declineBtn = OutlinedButton(
-      onPressed: isBusy ? null : () => _confirmAndRunLoan(l, false),
-      style: OutlinedButton.styleFrom(
-        foregroundColor: tokens.dangerText,
-        side: BorderSide(color: tokens.dangerBorder),
-        backgroundColor: tokens.dangerBg,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        minimumSize: Size(stackButtons ? 0 : 68, stackButtons ? 38 : 32),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-      ),
-      child: const Text(
-        'Decline',
-        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-      ),
-    );
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: tokens.surfaceSubtle,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: tokens.borderSubtle),
-      ),
-      child: stackButtons
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                infoColumn,
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(child: approveBtn),
-                    const SizedBox(width: 8),
-                    Expanded(child: declineBtn),
-                  ],
-                ),
-              ],
-            )
-          : Row(
-              children: [
-                Expanded(child: infoColumn),
-                const SizedBox(width: 12),
-                approveBtn,
-                const SizedBox(width: 8),
-                declineBtn,
               ],
             ),
     );

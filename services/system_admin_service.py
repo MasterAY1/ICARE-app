@@ -230,7 +230,7 @@ class SystemAdminService:
                 if not pid:
                     continue
                 loan_counts[pid] = loan_counts.get(pid, 0) + 1
-                if str(row.get("status") or "").lower() in ("active", "pending", "approved"):
+                if str(row.get("status") or "").lower() in ("active", "pending", "approved", "disbursed", "defaulter"):
                     active_loan_counts[pid] = active_loan_counts.get(pid, 0) + 1
         except Exception:
             pass
@@ -709,7 +709,7 @@ class SystemAdminService:
             try:
                 l_res = uow.client.table("loans").select("client_id, status").in_("client_id", c_ids).eq("is_deleted", False).execute()
                 for l in (l_res.data or []):
-                    if str(l.get("status") or "").lower() in ("active", "pending", "approved"):
+                    if str(l.get("status") or "").lower() in ("active", "pending", "approved", "disbursed", "defaulter"):
                         cid = str(l.get("client_id") or "")
                         active_loans_by_client[cid] = active_loans_by_client.get(cid, 0) + 1
             except Exception:

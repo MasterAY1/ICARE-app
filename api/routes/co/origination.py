@@ -1123,13 +1123,15 @@ def apply_for_loan(
 
     # 5. Active / Pending loan duplicate validation with Auto-Heal
     check_prod_cat = payload.product_category
-    res_existing = uow.client.table("loans").select("*").eq("client_id", payload.client_id).eq("status", "Pending").execute()
-    res_active = uow.client.table("loans").select("*").eq("client_id", payload.client_id).eq("status", "Active").execute()
+    res_existing = uow.client.table("loans").select("*").eq("client_id", payload.client_id).in_("status", ["Pending", "PENDING", "AWAITING_APPROVAL"]).execute()
+    res_active = uow.client.table("loans").select("*").eq("client_id", payload.client_id).in_("status", ["Active", "ACTIVE", "Approved", "Disbursed", "Defaulter", "DEFAULTER"]).execute()
 
     is_blocked = False
     for L in (res_existing.data or []) + (res_active.data or []):
+        if L.get("is_deleted"):
+            continue
         if L.get("product_category", "Finance") == check_prod_cat and float(L.get("loan_amount", 0)) > 0:
-            if L.get("status") == "Active":
+            if str(L.get("status") or "").strip().lower() in ("active", "approved", "disbursed", "defaulter"):
                 lid = L.get("loan_id")
                 act_c = float(L.get("active_credit") or L.get("loan_amount") or 0.0)
                 tot_d = float(L.get("total_due") if L.get("total_due") is not None else act_c)

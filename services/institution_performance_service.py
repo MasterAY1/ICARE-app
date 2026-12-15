@@ -291,6 +291,102 @@ class InstitutionPerformanceService:
         }
 
     @classmethod
+    def compute_period_schedule_metrics_by_loan(
+        cls,
+        uow: UnitOfWork,
+        loans: List[dict],
+        lifetime_paid_by_loan: Dict[str, float],
+        start_date: str,
+        eval_cutoff: date,
+    ) -> Dict[str, Tuple[float, float, float]]:
+        """
+        Canonical chronological waterflow calculation for each loan over [start_date, eval_cutoff]:
+        Returns {loan_id: (period_due, period_paid, period_new_overdue)}.
+        An installment due within the period only counts in period_new_overdue when
+        ScheduleService.is_installment_overdue(due_date, eval_cutoff, cycle) is True
+        (i.e., strictly after business day ends for Daily/Weekly, and after month-end for Monthly).
+        """
+        from services.schedule_service import ScheduleService
+
+        loan_by_id: Dict[str, dict] = {}
+        cycle_by_id: Dict[str, str] = {}
+        for l in (loans or []):
+            if not isinstance(l, dict) or l.get("is_deleted"):
+                continue
+            st_u = str(l.get("status") or "").strip().upper()
+            if st_u not in ("ACTIVE", "APPROVED", "DISBURSED", "COMPLETED", "CLOSED", "DEFAULTER"):
+                continue
+            lid = str(l.get("loan_id") or "").strip()
+            if not lid:
+                continue
+            loan_by_id[lid] = l
+            cycle_by_id[lid] = ScheduleService.resolve_loan_cycle(l)
+
+        if not loan_by_id:
+            return {}
+
+        sched_by_lid: Dict[str, List[dict]] = defaultdict(list)
+        ordered_ids = sorted(loan_by_id.keys())
+        try:
+            for i in range(0, len(ordered_ids), 50):
+                chunk = ordered_ids[i:i + 50]
+                q = (
+                    uow.client.table("loan_schedule")
+                    .select("id, loan_id, installment_number, due_date, total_due, paid_amount")
+                    .in_("loan_id", chunk)
+                    .order("installment_number")
+                    .order("id")
+                )
+                for row in fetch_all_paginated(q):
+                    if not isinstance(row, dict):
+                        continue
+                    r_lid = str(row.get("loan_id") or "").strip()
+                    if r_lid in loan_by_id:
+                        sched_by_lid[r_lid].append(row)
+        except Exception:
+            return {}
+
+        eval_cutoff_iso = eval_cutoff.isoformat()
+        out: Dict[str, Tuple[float, float, float]] = {}
+
+        for lid, rows in sched_by_lid.items():
+            cycle = cycle_by_id.get(lid, "Weekly")
+            sorted_rows = sorted(
+                rows,
+                key=lambda r: (
+                    int(r.get("installment_number") or r.get("installment_no") or 0),
+                    str(r.get("due_date") or ""),
+                    str(r.get("id") or ""),
+                ),
+            )
+            sch_paid = sum(float(r.get("paid_amount") or 0.0) for r in sorted_rows)
+            rem_cash = max(sch_paid, float((lifetime_paid_by_loan or {}).get(lid, 0.0)))
+
+            p_due = 0.0
+            p_paid = 0.0
+            p_ov = 0.0
+
+            for r in sorted_rows:
+                due_v = float(r.get("total_due") or r.get("expected_amount") or 0.0)
+                if due_v <= 0:
+                    continue
+                covered = min(rem_cash, due_v)
+                rem_cash = max(0.0, rem_cash - covered)
+                shortfall = max(0.0, due_v - covered)
+
+                d_due = ScheduleService._parse_date(r.get("due_date"))
+                d_str = d_due.isoformat() if d_due else str(r.get("due_date") or "")[:10]
+                if start_date <= d_str <= eval_cutoff_iso:
+                    p_due += due_v
+                    p_paid += covered
+                    if d_due and shortfall > 0.01 and ScheduleService.is_installment_overdue(d_due, eval_cutoff, cycle):
+                        p_ov += shortfall
+
+            out[lid] = (round(p_due, 2), round(p_paid, 2), round(p_ov, 2))
+
+        return out
+
+    @classmethod
     def _load_branch_area_map(cls, uow: UnitOfWork, branch_rows: List[dict]) -> Dict[str, str]:
         """Resolves Area / Zone labels for each operational branch dynamically."""
         area_map: Dict[str, str] = {}
@@ -468,6 +564,7 @@ class InstitutionPerformanceService:
         eff_year = p_win["year"]
         s_date = p_win["start_str"]
         e_date = p_win["end_str"]
+        eval_cutoff = p_win["eval_cutoff"]
         eval_cutoff_str = p_win["eval_cutoff_str"]
         end_next = (p_win["end_date"] + timedelta(days=1)).isoformat()
 
@@ -738,18 +835,21 @@ class InstitutionPerformanceService:
 
         sched_due_by_branch: Dict[str, float] = defaultdict(float)
         sched_paid_by_branch: Dict[str, float] = defaultdict(float)
+        sched_overdue_by_branch: Dict[str, float] = defaultdict(float)
         if loan_branch_map:
-            sched_totals = cls.compute_schedule_compliance_by_loan(
+            sched_metrics = cls.compute_period_schedule_metrics_by_loan(
                 uow,
-                list(loan_branch_map.keys()),
+                all_loans,
+                lifetime_paid_by_loan,
                 start_date=s_date,
-                end_date=eval_cutoff_str,
+                eval_cutoff=eval_cutoff,
             )
-            for lid, (due_v, paid_v) in sched_totals.items():
+            for lid, (due_v, paid_v, ov_v) in sched_metrics.items():
                 lbid = loan_branch_map.get(lid)
                 if lbid:
                     sched_due_by_branch[lbid] += due_v
                     sched_paid_by_branch[lbid] += paid_v
+                    sched_overdue_by_branch[lbid] += ov_v
 
         # Option A Overdue & Recovery snapshot
         from services.overdue_metrics_service import OverdueMetricsService
@@ -900,7 +1000,7 @@ class InstitutionPerformanceService:
             expected_repayment = round(sched_due_by_branch.get(bid, 0.0), 2)
             sched_paid = round(sched_paid_by_branch.get(bid, 0.0), 2)
             comp_pct = round((sched_paid / expected_repayment * 100.0), 1) if expected_repayment > 0 else 0.0
-            period_new_overdues = round(max(0.0, expected_repayment - sched_paid), 2)
+            period_new_overdues = round(sched_overdue_by_branch.get(bid, 0.0), 2)
 
             # F. Full Loan Completions & Excess Collections (BR-DASH-005)
             full_completions_count = 0
@@ -1167,6 +1267,7 @@ class InstitutionPerformanceService:
         eff_year = p_win["year"]
         s_date = p_win["start_str"]
         e_date = p_win["end_str"]
+        eval_cutoff = p_win["eval_cutoff"]
         eval_cutoff_str = p_win["eval_cutoff_str"]
         end_next = (p_win["end_date"] + timedelta(days=1)).isoformat()
 
@@ -1402,18 +1503,21 @@ class InstitutionPerformanceService:
 
         sched_due_by_officer: Dict[str, float] = defaultdict(float)
         sched_paid_by_officer: Dict[str, float] = defaultdict(float)
+        sched_overdue_by_officer: Dict[str, float] = defaultdict(float)
         if loan_officer_map:
-            sched_totals = cls.compute_schedule_compliance_by_loan(
+            sched_metrics_o = cls.compute_period_schedule_metrics_by_loan(
                 uow,
-                list(loan_officer_map.keys()),
+                all_loans,
+                lifetime_paid_by_loan,
                 start_date=s_date,
-                end_date=eval_cutoff_str,
+                eval_cutoff=eval_cutoff,
             )
-            for lid, (due_v, paid_v) in sched_totals.items():
+            for lid, (due_v, paid_v, ov_v) in sched_metrics_o.items():
                 oid = loan_officer_map.get(lid)
                 if oid:
                     sched_due_by_officer[oid] += due_v
                     sched_paid_by_officer[oid] += paid_v
+                    sched_overdue_by_officer[oid] += ov_v
 
         from services.overdue_metrics_service import OverdueMetricsService
         ov_off_snap: Dict[str, Dict[str, Any]] = {}
@@ -1500,7 +1604,7 @@ class InstitutionPerformanceService:
             o_sched_due = round(sched_due_by_officer.get(cid, 0.0), 2)
             o_sched_paid = round(sched_paid_by_officer.get(cid, 0.0), 2)
             compliance_pct = round((o_sched_paid / o_sched_due * 100.0), 1) if o_sched_due > 0 else 0.0
-            period_new_overdues = round(max(0.0, o_sched_due - o_sched_paid), 2)
+            period_new_overdues = round(sched_overdue_by_officer.get(cid, 0.0), 2)
 
             new_reg = int(new_members_by_officer.get(cid, 0))
             closed_reg = int(closed_members_by_officer.get(cid, 0))

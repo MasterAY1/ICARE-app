@@ -638,7 +638,7 @@ class PortfolioService:
                 continue
             d_date = l.get("disbursement_date") or l.get("start_date")
             if d_date and s_d_str_iso <= str(d_date)[:10] <= e_d_str_iso:
-                if str(l.get("status") or "").upper() in ["ACTIVE", "APPROVED", "COMPLETED", "CLOSED"]:
+                if str(l.get("status") or "").upper() in ["ACTIVE", "APPROVED", "DISBURSED", "DEFAULTER", "COMPLETED", "CLOSED"]:
                     disbursed_in_period.append(l)
         
         # Calculate total loan amount and active credit contract volume
@@ -935,37 +935,36 @@ class PortfolioService:
 
         # Pre-fetch loan schedules in chunked batches with full pagination so large portfolios do not truncate
         overdue_cutoff = min(end_date, branch_biz_date)
+        from services.overdue_metrics_service import OverdueMetricsService
         from services.schedule_service import ScheduleService
-        loan_cycle_map = {
-            str(l.get("loan_id")): ScheduleService.resolve_loan_cycle(l)
-            for l in loans_raw
-            if l.get("loan_id")
-        }
+        branch_closures = OverdueMetricsService._load_branch_closures(
+            uow,
+            branch_id=scope_branch_id,
+            branch_ids=scope.assigned_branch_ids if scope.scope_level == "REGION" else None,
+        )
         all_loan_ids = [str(l.get("loan_id")) for l in loans_raw if l.get("loan_id") and not l.get("is_deleted")]
         sched_paid_map = {}
         sched_has_map = set()
-        sched_overdue_amt_map = {}
-        sched_overdue_count_map = {}
+        sched_rows_by_lid: Dict[str, List[dict]] = {}
         if all_loan_ids:
             try:
                 for idx in range(0, len(all_loan_ids), 50):
                     chunk = all_loan_ids[idx:idx + 50]
                     sched_q = (
                         uow.client.table("loan_schedule")
-                        .select("loan_id, due_date, total_due, paid_amount, status")
+                        .select("id, loan_id, installment_number, due_date, total_due, paid_amount, status")
                         .in_("loan_id", chunk)
+                        .order("installment_number")
+                        .order("id")
                     )
                     for s_row in fetch_all_paginated(sched_q):
+                        if not isinstance(s_row, dict):
+                            continue
                         lid = str(s_row.get("loan_id"))
                         p_amt = float(s_row.get("paid_amount") or 0.0)
                         sched_has_map.add(lid)
                         sched_paid_map[lid] = sched_paid_map.get(lid, 0.0) + p_amt
-                        d_due = ScheduleService._parse_date(s_row.get("due_date"))
-                        if d_due and ScheduleService.is_installment_overdue(d_due, overdue_cutoff, loan_cycle_map.get(lid, "Weekly")):
-                            d_amt = float(s_row.get("total_due") or 0.0)
-                            if d_amt > p_amt:
-                                sched_overdue_amt_map[lid] = sched_overdue_amt_map.get(lid, 0.0) + (d_amt - p_amt)
-                                sched_overdue_count_map[lid] = sched_overdue_count_map.get(lid, 0) + 1
+                        sched_rows_by_lid.setdefault(lid, []).append(s_row)
             except Exception as ex_sched:
                 logger.warning("Failed pre-fetching loan_schedule overdue arrears: %s", ex_sched)
 
@@ -1033,11 +1032,10 @@ class PortfolioService:
                     pre_paid = max(0.0, act_cred - tot_due_base)
                     
                     loan_id = str(l.get("loan_id")) if l.get("loan_id") else None
-                    if loan_id and loan_id in sched_has_map:
-                        tot_paid_loan = sched_paid_map.get(loan_id, 0.0)
-                    else:
-                        tot_paid_loan = lifetime_repayments_map.get(loan_id, 0.0)
-                    
+                    sch_paid_val = sched_paid_map.get(loan_id, 0.0) if loan_id else 0.0
+                    rep_paid_val = lifetime_repayments_map.get(loan_id, 0.0) if loan_id else 0.0
+                    tot_paid_loan = max(sch_paid_val, rep_paid_val)
+
                     outstanding_bal = max(0.0, tot_due_base - tot_paid_loan)
                     tot_paid_lifetime = pre_paid + tot_paid_loan
 
@@ -1051,7 +1049,7 @@ class PortfolioService:
                         product_summary[prod_name]["loan_balance"] += outstanding_bal
                         product_summary[prod_name]["count"] += 1
 
-                    # Schedule & maturity due date check for overdue arrears & PAR%
+                    # Schedule & maturity due date check for canonical overdue arrears & PAR%
                     exp_end = l.get("expected_end_date") or l.get("end_date")
                     is_maturity_past_due = False
                     if exp_end:
@@ -1062,13 +1060,29 @@ class PortfolioService:
                         except Exception:
                             pass
 
-                    sched_arrears = min(outstanding_bal, sched_overdue_amt_map.get(loan_id, 0.0)) if (loan_id and loan_id in sched_has_map) else 0.0
+                    g_mday_l = group_mday_map.get(group_name) or l.get("meeting_day") or "Daily"
+                    is_comp_loan_pre = str(l.get("status") or "").upper() in ["COMPLETED", "CLOSED"] or outstanding_bal <= 0.0
+                    sched_arrears = 0.0
+                    missed_meetings_cnt = 0
+                    if not is_comp_loan_pre and loan_id:
+                        bd_l = ScheduleService.get_loan_due_breakdown(
+                            uow=uow,
+                            loan_id=loan_id,
+                            evaluation_date=overdue_cutoff,
+                            client_id=cid_str,
+                            loan_data=l,
+                            schedule_rows=sched_rows_by_lid.get(loan_id, []),
+                            meeting_day_str=g_mday_l,
+                            total_paid_sch=tot_paid_loan,
+                            branch_closures=branch_closures,
+                        )
+                        sched_arrears = min(outstanding_bal, float(bd_l.get("overdue_arrears") or 0.0))
+                        missed_meetings_cnt = int(bd_l.get("missed_installments_count") or 0)
                     loan_overdue_amt = outstanding_bal if is_maturity_past_due else sched_arrears
 
                     # Check period expected for this loan
                     p_name_l = prod_name.lower()
                     is_daily_l = "daily" in p_name_l or "60" in p_name_l or "120" in p_name_l
-                    g_mday_l = group_mday_map.get(group_name) or l.get("meeting_day") or "Daily"
                     l_start_str = str(l.get("start_date") or "")[:10]
                     l_start_d = date.fromisoformat(l_start_str) if l_start_str else start_date
                     eff_s = max(start_date, l_start_d)
@@ -1145,11 +1159,7 @@ class PortfolioService:
                         "Total Paid": tot_paid_lifetime,
                         "Period Excess Paid": client_excess,
                         "Overdue Amount": round(loan_overdue_amt, 2),
-                        "Missed Meetings": int(
-                            sched_overdue_count_map.get(loan_id, 0)
-                            if (not is_comp_loan and loan_id and loan_id in sched_has_map)
-                            else 0
-                        ),
+                        "Missed Meetings": int(missed_meetings_cnt if not is_comp_loan else 0),
                         "Status": status_str,
                         "Lifecycle Status": c_lifecycle_status
                     })

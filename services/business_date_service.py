@@ -646,6 +646,19 @@ class BusinessDateService:
             except Exception as ex_eod:
                 print(f"[EOD BRIDGE] area_eod_confirmations upsert notice: {ex_eod}")
 
+            # 6. Automatically transition unpaid installments on posting_date to Overdue and evaluate 3-default rule
+            try:
+                from services.schedule_service import ScheduleService
+                ScheduleService.sync_overdue_and_defaulter_states(
+                    uow=uow,
+                    branch_id=branch_id,
+                    evaluation_date=posting_date + timedelta(days=1),
+                    actor_id=user_uuid,
+                    force=True,
+                )
+            except Exception as ex_ov_sync:
+                print(f"[EOD CLOSE] Overdue & defaulter auto-sync notice: {ex_ov_sync}")
+
             BusinessDateService.invalidate_operational_cache()
             return True
         except Exception as ex:

@@ -157,6 +157,7 @@ class OverdueMetricsService:
                         .select("*")
                         .in_("loan_id", chunk)
                         .order("installment_number")
+                        .order("id")
                     )
                     for r in rows_s:
                         lid = str(r.get("loan_id") or "")
@@ -218,6 +219,8 @@ class OverdueMetricsService:
         by_branch: Dict[str, Dict[str, Any]] = {}
         by_officer: Dict[str, Dict[str, Any]] = {}
         by_loan: Dict[str, Dict[str, Any]] = {}
+        branch_ov_cids: Dict[str, set] = {}
+        officer_ov_cids: Dict[str, set] = {}
 
         def _ensure_bucket(container: Dict[str, Dict[str, Any]], key: str) -> Dict[str, Any]:
             if key not in container:
@@ -229,6 +232,7 @@ class OverdueMetricsService:
                     "par_band": cls.classify_par_band(0.0),
                     "open_loans_count": 0,
                     "overdue_loans_count": 0,
+                    "overdue_clients_count": 0,
                     "defaulters_count": 0,
                     "overdue_recovered": 0.0,
                     "recovery_events_count": 0,
@@ -288,6 +292,11 @@ class OverdueMetricsService:
                 bk["open_loans_count"] += 1
                 if ov_amt > 0.0:
                     bk["overdue_loans_count"] += 1
+                    if cid:
+                        if bucket_map is by_branch:
+                            branch_ov_cids.setdefault(b_key, set()).add(cid)
+                        else:
+                            officer_ov_cids.setdefault(b_key, set()).add(cid)
                 if is_defaulter:
                     bk["defaulters_count"] += 1
 
@@ -397,9 +406,12 @@ class OverdueMetricsService:
             bk["recovery_rate_pct"] = rr_pct
             return bk
 
-        for b_map in (by_branch, by_officer):
-            for b_key in list(b_map.keys()):
-                _finalize(b_map[b_key])
+        for b_key in list(by_branch.keys()):
+            by_branch[b_key]["overdue_clients_count"] = len(branch_ov_cids.get(b_key, set()))
+            _finalize(by_branch[b_key])
+        for o_key in list(by_officer.keys()):
+            by_officer[o_key]["overdue_clients_count"] = len(officer_ov_cids.get(o_key, set()))
+            _finalize(by_officer[o_key])
 
         par_pct = round((total_overdue_amount / total_active_credit * 100.0), 2) if total_active_credit > 0 else 0.0
         exposure = total_overdue_recovered + total_overdue_amount

@@ -397,7 +397,7 @@ def get_client_dossier(
             lid = str(l_row.get("loan_id", ""))
             if not latest_loan_id and lid:
                 latest_loan_id = lid
-            if str(l_row.get("status", "")).upper() in ["ACTIVE", "APPROVED"]:
+            if str(l_row.get("status", "")).upper() in ["ACTIVE", "APPROVED", "DISBURSED", "DEFAULTER"]:
                 a_cred = float(l_row.get("active_credit") or 0.0)
                 t_due = float(l_row.get("total_due") if l_row.get("total_due") is not None else a_cred)
                 p_paid = 0.0

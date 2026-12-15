@@ -200,8 +200,6 @@ class AdminOperationsSnapshotModel {
   final List<BranchOperationalStatusModel> branchMatrix;
   final int pendingReversalsCount;
   final List<PendingReversalItemModel> pendingReversals;
-  final int pendingHighLoansCount;
-  final List<PendingHighLoanItemModel> pendingHighLoans;
 
   const AdminOperationsSnapshotModel({
     required this.businessDate,
@@ -227,8 +225,6 @@ class AdminOperationsSnapshotModel {
     required this.branchMatrix,
     required this.pendingReversalsCount,
     required this.pendingReversals,
-    required this.pendingHighLoansCount,
-    required this.pendingHighLoans,
   });
 
   factory AdminOperationsSnapshotModel.fromJson(Map<String, dynamic> json) {
@@ -245,10 +241,6 @@ class AdminOperationsSnapshotModel {
 
     final rList = (ac['pending_reversals'] as List<dynamic>? ?? [])
         .map((e) => PendingReversalItemModel.fromJson(e as Map<String, dynamic>))
-        .toList();
-
-    final hlList = (ac['pending_high_loans'] as List<dynamic>? ?? [])
-        .map((e) => PendingHighLoanItemModel.fromJson(e as Map<String, dynamic>))
         .toList();
 
     final fawList = (json['financial_activity_week'] as List<dynamic>? ?? [])
@@ -283,8 +275,6 @@ class AdminOperationsSnapshotModel {
       branchMatrix: bList,
       pendingReversalsCount: (ac['pending_reversals_count'] as num?)?.toInt() ?? rList.length,
       pendingReversals: rList,
-      pendingHighLoansCount: (ac['pending_high_loans_count'] as num?)?.toInt() ?? hlList.length,
-      pendingHighLoans: hlList,
     );
   }
 }
@@ -359,33 +349,6 @@ class PendingReversalItemModel {
       recordId: json['record_id']?.toString() ?? '',
       reason: json['reason']?.toString() ?? 'Correction needed',
       requestedBy: json['requested_by']?.toString() ?? 'Officer',
-      createdAt: json['created_at']?.toString() ?? '',
-    );
-  }
-}
-
-@immutable
-class PendingHighLoanItemModel {
-  final String loanId;
-  final String branchName;
-  final double loanAmount;
-  final double activeCredit;
-  final String createdAt;
-
-  const PendingHighLoanItemModel({
-    required this.loanId,
-    required this.branchName,
-    required this.loanAmount,
-    required this.activeCredit,
-    required this.createdAt,
-  });
-
-  factory PendingHighLoanItemModel.fromJson(Map<String, dynamic> json) {
-    return PendingHighLoanItemModel(
-      loanId: json['loan_id']?.toString() ?? '',
-      branchName: json['branch_name']?.toString() ?? 'Branch',
-      loanAmount: (json['loan_amount'] as num?)?.toDouble() ?? 0.0,
-      activeCredit: (json['active_credit'] as num?)?.toDouble() ?? 0.0,
       createdAt: json['created_at']?.toString() ?? '',
     );
   }

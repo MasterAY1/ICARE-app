@@ -212,7 +212,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
     ref.watch(adminRiskHealthProvider(riskQuery));
 
     final pendingApprovalsCount = opsAsync.maybeWhen(
-      data: (d) => d.pendingReversalsCount + d.pendingHighLoansCount,
+      data: (d) => d.pendingReversalsCount,
       orElse: () => 0,
     );
     final bds = opsAsync.valueOrNull?.businessDateStatus;
@@ -274,7 +274,6 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                                   query: opsQuery,
                                   size: size,
                                   onReversalDecision: _handleReversalApproval,
-                                  onLoanDecision: _handleLoanApproval,
                                 ),
                               ),
                             ),
@@ -390,7 +389,6 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                             query: opsQuery,
                             size: size,
                             onReversalDecision: _handleReversalApproval,
-                            onLoanDecision: _handleLoanApproval,
                           ),
                         ),
                         Visibility(
@@ -932,23 +930,6 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
         approve
             ? 'Correction approved and ledger reversed.'
             : 'Correction request rejected.',
-      );
-      ref.invalidate(adminOperationsProvider);
-    } else {
-      _showFeedback('Action failed. Please retry.', isSuccess: false);
-    }
-  }
-
-  Future<void> _handleLoanApproval(String loanId, bool approve) async {
-    final api = ref.read(adminApiServiceProvider);
-    final success = approve
-        ? await api.approveLoan(loanId)
-        : await api.rejectLoan(loanId);
-    if (success) {
-      _showFeedback(
-        approve
-            ? 'Loan application approved and disbursed.'
-            : 'Loan application rejected.',
       );
       ref.invalidate(adminOperationsProvider);
     } else {
