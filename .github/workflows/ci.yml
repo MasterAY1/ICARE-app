@@ -86,6 +86,7 @@ jobs:
                  tests/test_wave_a3_collections_integrity.py \
                  tests/test_am_bm_user_management_rbac.py \
                  tests/test_bia_sys_overdue_001.py \
+                 tests/test_bia_sys_overdue_002.py \
                  tests/test_off_meeting_recovery_and_offset.py \
                  -v
 

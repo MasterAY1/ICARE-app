@@ -958,34 +958,39 @@ def test_11_permanent_credit_history_four_tiers_and_renewal_eligibility():
 
 
 # ---------------------------------------------------------------------------
-# 12. Fair Zero-Overdue-First Rankings (20.0 > 17.0 cap) & weighted average_par
+# 12. Fair Zero-Overdue-First Rankings (35.0 > 25.0 cap) & weighted average_par
 # ---------------------------------------------------------------------------
 def test_12_fair_zero_overdue_first_rankings_and_weighted_average_par():
-    # Branch A: spotless 0% overdue on active book -> full 20.0 pts
-    s_clean, tier_clean, r_clean = InstitutionPerformanceService._score_zero_overdue_first(
+    # Branch A: spotless 0% overdue on active book -> full 35.0 pts
+    s_clean, par_clean, tier_clean, r_clean, champ_clean = InstitutionPerformanceService._score_overdue_and_recovery(
         has_portfolio=True,
         overdue_amount=0.0,
         overdue_recovered=0.0,
         defaulters_count=0,
-        recoveries_count=0,
-        full_recoveries_count=0,
+        period_new_overdues=0.0,
+        active_credit_book=900000.0,
+        par_pct=0.0,
     )
-    assert s_clean == 20.0
-    assert tier_clean == "ZERO_OVERDUE_EXCELLENCE"
+    assert s_clean == 35.0
+    assert par_clean == 12.0
+    assert tier_clean == "ZERO_OVERDUE_CHAMPION"
     assert r_clean == 100.0
+    assert champ_clean is True
 
-    # Branch B: had 20,000 overdue & recovered 100% cleanly -> capped at 17.0 pts
-    s_rec, tier_rec, r_rec = InstitutionPerformanceService._score_zero_overdue_first(
+    # Branch B: had 20,000 overdue & recovered 100% cleanly -> capped at 25.0 pts
+    s_rec, _par_rec, tier_rec, r_rec, champ_rec = InstitutionPerformanceService._score_overdue_and_recovery(
         has_portfolio=True,
         overdue_amount=0.0,
         overdue_recovered=20000.0,
         defaulters_count=0,
-        recoveries_count=1,
-        full_recoveries_count=1,
+        period_new_overdues=0.0,
+        active_credit_book=100000.0,
+        par_pct=0.0,
     )
-    assert s_rec == 17.0
+    assert s_rec == 25.0
     assert tier_rec == "RECOVERING"
     assert r_rec == 100.0
+    assert champ_rec is False
     assert s_clean > s_rec
 
     # Weighted institutional average_par = total_overdue / total_active_credit * 100
@@ -1051,14 +1056,18 @@ def test_12_fair_zero_overdue_first_rankings_and_weighted_average_par():
         "holidays": [],
     })
 
-    with patch("services.overdue_metrics_service.ScheduleService._get_wat_today", return_value=date(2026, 12, 8)):
-        ranks = InstitutionPerformanceService.get_branch_performance_rankings(uow, year=2026)
+    with patch("services.overdue_metrics_service.ScheduleService._get_wat_today", return_value=date(2026, 12, 8)), \
+         patch("services.business_date_service.BusinessDateService.get_nigeria_today", return_value=date(2026, 12, 8)):
+        ranks = InstitutionPerformanceService.get_branch_performance_rankings(
+            uow, year=2026, period="ytd", business_date="2026-12-08"
+        )
 
     assert ranks["summary"]["total_active_credit"] == 1000000.0
     assert ranks["summary"]["total_overdue"] == 50000.0
     assert ranks["summary"]["average_par"] == 5.0
     by_id = {b["branch_id"]: b for b in ranks["rankings"]}
-    assert by_id["b1"]["prevention_tier"] == "ZERO_OVERDUE_EXCELLENCE"
-    assert by_id["b1"]["scorecard"]["overdue_recovery_score"] == 20.0
+    assert by_id["b1"]["prevention_tier"] == "ZERO_OVERDUE_CHAMPION"
+    assert by_id["b1"]["zero_overdue_champion"] is True
+    assert by_id["b1"]["scorecard"]["overdue_recovery_score"] == 35.0
     assert by_id["b2"]["prevention_tier"] == "UNRECOVERED"
     assert by_id["b2"]["defaulters_count"] == 1
