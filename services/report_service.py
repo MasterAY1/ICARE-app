@@ -1043,17 +1043,17 @@ class ReportService:
                 "full_name": fn
             })
 
-        # 3. Disbursed Loans in month
-        q_loans = uow.client.table("loans").select("loan_id, loan_amount, active_credit, officer_id, product_id").eq("branch_id", branch_id).gte("disbursement_date", s_d_str).lte("disbursement_date", e_d_str)
+        # 3. Disbursed Loans in month (exclude soft-deleted loans)
+        q_loans = uow.client.table("loans").select("loan_id, loan_amount, active_credit, officer_id, product_id, is_deleted").eq("branch_id", branch_id).gte("disbursement_date", s_d_str).lte("disbursement_date", e_d_str)
         if target_product_id:
             q_loans = q_loans.eq("product_id", target_product_id)
-        month_loans = fetch_all_paginated(q_loans)
+        month_loans = [l for l in fetch_all_paginated(q_loans) if isinstance(l, dict) and not l.get("is_deleted")]
 
-        # 4. Opening Loans B/F (prior to month)
-        q_open_l = uow.client.table("loans").select("loan_id, active_credit, officer_id, product_id").eq("branch_id", branch_id).lt("disbursement_date", s_d_str)
+        # 4. Opening Loans B/F (prior to month, exclude soft-deleted loans)
+        q_open_l = uow.client.table("loans").select("loan_id, active_credit, officer_id, product_id, is_deleted").eq("branch_id", branch_id).lt("disbursement_date", s_d_str)
         if target_product_id:
             q_open_l = q_open_l.eq("product_id", target_product_id)
-        open_loans = fetch_all_paginated(q_open_l)
+        open_loans = [l for l in fetch_all_paginated(q_open_l) if isinstance(l, dict) and not l.get("is_deleted")]
         q_open_r = uow.client.table("repayments").select("amount_paid, officer_id, loan_id").eq("branch_id", branch_id).lt("date", f"{s_d_str}T00:00:00")
         open_reps = fetch_all_paginated(q_open_r)
 
@@ -1070,27 +1070,87 @@ class ReportService:
         q_sav_m = uow.client.table("individual_savings").select("id, client_id, deposit_amount, withdrawal_amount, officer_id").eq("branch_id", branch_id).gte("posting_date", s_d_str).lte("posting_date", e_d_str)
         month_sav = fetch_all_paginated(q_sav_m)
 
-        # Opening savings prior to month
+        # Opening savings prior to month (deduplicate onboarding rows when OPENING-SAVINGS-BF exists)
         all_pre_sav = fetch_all_paginated(uow.client.table("individual_savings").select("deposit_amount, withdrawal_amount, officer_id, reference, posting_date").eq("branch_id", branch_id).lt("posting_date", s_d_str))
         has_bf_ref = any(s.get("reference") == "OPENING-SAVINGS-BF" for s in all_pre_sav)
         open_sav = []
         for s in all_pre_sav:
             p_d = str(s.get("posting_date") or "")[:10]
             ref = str(s.get("reference") or "")
-            if has_bf_ref and (ref.startswith("ONBOARDING") or p_d == "1970-01-01" or (ref != "OPENING-SAVINGS-BF" and p_d < "2026-08-31")):
+            if has_bf_ref and (ref.startswith("ONBOARDING") or p_d == "1970-01-01"):
                 continue
             open_sav.append(s)
 
-        # 7. Bank Deposits (Account 1050)
-        q_bd = uow.client.table("financial_ledger_entries").select("amount, financial_transactions!inner(officer_id, posting_date)").eq("account_code", "1050").eq("branch_id", branch_id).gte("financial_transactions.posting_date", s_d_str).lte("financial_transactions.posting_date", e_d_str)
-        bd_entries = fetch_all_paginated(q_bd)
+        # 7. Bank Deposits (Accounts 1050/1051/1052 — strictly BankDeposited DR minus BankDepositReversed CR)
+        from services.coa_catalog import BANK_ACCOUNT_CODES, CASHBOOK_OFFICE_EXPENSE_ACCOUNTS
+        q_bd = (
+            uow.client.table("financial_ledger_entries")
+            .select("amount, side, account_code, financial_transactions!inner(officer_id, posting_date, event_store(event_type))")
+            .in_("account_code", list(BANK_ACCOUNT_CODES))
+            .eq("branch_id", branch_id)
+            .gte("financial_transactions.posting_date", s_d_str)
+            .lte("financial_transactions.posting_date", e_d_str)
+        )
+        raw_bd_entries = fetch_all_paginated(q_bd)
+        bd_entries = []
+        for e in (raw_bd_entries or []):
+            if not isinstance(e, dict):
+                continue
+            tx = e.get("financial_transactions") or {}
+            ev = tx.get("event_store") if isinstance(tx, dict) else {}
+            if isinstance(ev, list):
+                ev = ev[0] if ev and isinstance(ev[0], dict) else {}
+            et = str((ev or {}).get("event_type") or "")
+            sd = str(e.get("side") or "").strip().lower()
+            amt = float(e.get("amount") or 0.0)
+            if et == "BankDeposited" and sd == "debit":
+                bd_entries.append({"amount": amt, "financial_transactions": tx})
+            elif et == "BankDepositReversed" and sd == "credit":
+                bd_entries.append({"amount": -amt, "financial_transactions": tx})
 
-        # 8. Office Expenses (Account 4000) & Categorical OpEx Breakdown
-        q_exp = uow.client.table("financial_ledger_entries").select("amount, financial_transactions!inner(posting_date)").eq("account_code", "4000").eq("branch_id", branch_id).gte("financial_transactions.posting_date", s_d_str).lte("financial_transactions.posting_date", e_d_str)
+        # 8. Office Expenses (All Annex-1 PB/PC/PD + legacy 4000, net DR - CR) & Categorical OpEx Breakdown
+        q_exp = (
+            uow.client.table("financial_ledger_entries")
+            .select("amount, side, account_code, financial_transactions!inner(officer_id, posting_date, event_store(event_type))")
+            .in_("account_code", sorted(CASHBOOK_OFFICE_EXPENSE_ACCOUNTS))
+            .eq("branch_id", branch_id)
+            .gte("financial_transactions.posting_date", s_d_str)
+            .lte("financial_transactions.posting_date", e_d_str)
+        )
         exp_entries = fetch_all_paginated(q_exp)
-        tot_exp = sum(float(e["amount"] or 0) for e in exp_entries)
+        tot_exp = 0.0
+        officer_exp_breakdown: Dict[str, Dict[str, float]] = {}
+        for e in (exp_entries or []):
+            if not isinstance(e, dict):
+                continue
+            tx = e.get("financial_transactions") or {}
+            ev = tx.get("event_store") if isinstance(tx, dict) else {}
+            if isinstance(ev, list):
+                ev = ev[0] if ev and isinstance(ev[0], dict) else {}
+            if str((ev or {}).get("event_type") or "") == "FiscalYearClosed":
+                continue
+            sd = str(e.get("side") or "").strip().lower()
+            amt = float(e.get("amount") or 0.0)
+            net_dr = amt if sd == "debit" else -amt
+            tot_exp += net_dr
+            code_e = str(e.get("account_code") or "")
+            oid_e = tx.get("officer_id") if isinstance(tx, dict) else None
+            if oid_e:
+                bk = officer_exp_breakdown.setdefault(str(oid_e), {
+                    "transport": 0.0, "stationery": 0.0, "entertainment": 0.0, "utilities": 0.0, "total": 0.0
+                })
+                bk["total"] += net_dr
+                if code_e in ("4301", "4302"):
+                    bk["transport"] += net_dr
+                elif code_e == "4203":
+                    bk["stationery"] += net_dr
+                elif code_e == "4204":
+                    bk["entertainment"] += net_dr
+                elif code_e in ("4202", "4206"):
+                    bk["utilities"] += net_dr
+        tot_exp = round(tot_exp, 2)
 
-        # Retrieve officer-specific operational expenses from co_cashbooks
+        # Fallback per-officer OpEx totals from co_cashbooks only if ledger entries have no officer breakdown
         q_cocb = uow.client.table("co_cashbooks").select("officer_id, office_expenses").eq("branch_id", branch_id).gte("date", s_d_str).lte("date", e_d_str)
         cocb_entries = fetch_all_paginated(q_cocb)
         co_exp_by_officer = {}
@@ -1098,10 +1158,6 @@ class ReportService:
             co_id = c.get("officer_id")
             if co_id:
                 co_exp_by_officer[co_id] = round(co_exp_by_officer.get(co_id, 0.0) + float(c.get("office_expenses") or 0.0), 2)
-
-        # Retrieve reconciliation data for categorized analyzed expenses
-        recon_data = ReportService.get_monthly_statement_reconciliation(uow, branch_id, year, month)
-        officer_exp_breakdown = recon_data.get("officer_expenses_breakdown") or {}
 
         # 9. General Ledger Check
         q_fle = uow.client.table("financial_ledger_entries").select("side, amount, financial_transactions!inner(posting_date)").eq("branch_id", branch_id).gte("financial_transactions.posting_date", s_d_str).lte("financial_transactions.posting_date", e_d_str)
@@ -1134,25 +1190,7 @@ class ReportService:
 
         table_data = {m: {} for m in metric_names}
         total_col_name = f"{branch_name} Branch Total"
-
-        # Prior month parity matrix for recursive B/F cascade
         prev_matrix_closing_credit = {}
-        if year > 2026 or (year == 2026 and month > 9):
-            prev_year = year if month > 1 else year - 1
-            prev_month = month - 1 if month > 1 else 12
-            for _attempt in range(3):
-                try:
-                    prev_m_data = ReportService.get_monthly_parity_matrix(uow, branch_id, prev_year, prev_month, product_name=product_name)
-                    for r in prev_m_data.get("rows", []):
-                        if r.get("metric") == "Closing Credit Balance":
-                            prev_matrix_closing_credit = r.get("values", {})
-                            break
-                    if prev_matrix_closing_credit:
-                        break
-                except Exception:
-                    import time
-                    time.sleep(0.5)
-            # Dynamic cascade from prior month closing balance
 
         for off in officers:
             oid = off["officer_id"]
@@ -1303,12 +1341,25 @@ class ReportService:
         """
         SOT-001 / SOT-004 Single Financial Source of Truth:
         Aggregates monthly inflows, outflows, remittances, bank movements, and cumulative
-        Account 1000 (Vault) / 1050 (Bank) positions directly from financial_ledger_entries,
-        financial_transactions, and event_store — never from master_cashbook projections.
+        Account 1000 (Vault) / 1050-1052 (Bank 1 & Bank 2) positions directly from
+        financial_ledger_entries, financial_transactions, and event_store.
         """
         import calendar
         from services.business_date_service import BusinessDateService
         from services.co_cashbook_projection_builder import CoCashbookProjectionBuilder
+        from services.coa_catalog import (
+            ALL_EXPENSE_SUB_ACCOUNTS,
+            ALL_SALARY_SUB_ACCOUNTS,
+            BANK1_CODES,
+            BANK2_CODES,
+            BANK_ACCOUNT_CODES,
+            BANK_CHARGES_CODE,
+            BANK_INTEREST_CODE,
+            CASH_AND_CARRY_CODE,
+            FUND_ACCOUNT_CODES,
+            LAPS_LIABILITY_CODE,
+            MARKUP_ACCOUNT_CODES,
+        )
         from services.overdue_metrics_service import OverdueMetricsService
 
         start_date_str = f"{year:04d}-{month:02d}-01"
@@ -1333,17 +1384,23 @@ class ReportService:
         gl_office_expenses = 0.0
         gl_cash_and_carry = 0.0
         gl_lapse_ret = 0.0
+        gl_markup_sub = 0.0
         gl_f_asset_rec = 0.0
         gl_f_asset_pay = 0.0
         gl_f_rec_ho = 0.0
         gl_f_rec_br = 0.0
         gl_f_rec_area = 0.0
+        gl_f_rec_internal = 0.0
         gl_f_pay_ho = 0.0
         gl_f_pay_br = 0.0
         gl_f_pay_area = 0.0
+        gl_f_pay_internal = 0.0
         gl_bank_deposits = 0.0
         gl_bank_withdrawals = 0.0
-        book_bank_balance = 0.0
+        gl_bank_interest = 0.0
+        gl_bank_charges = 0.0
+        bank1_book_balance = 0.0
+        bank2_book_balance = 0.0
         book_vault_balance = 0.0
         has_gl_entries = False
 
@@ -1379,9 +1436,11 @@ class ReportService:
                 net_debit = amt if side_l == "debit" else -amt
                 net_credit = amt if side_l == "credit" else -amt
 
-                # Cumulative Ledger Balances as of period end
-                if code == "1050":
-                    book_bank_balance += net_debit
+                # Cumulative liquid cash balances as of period end
+                if code in BANK1_CODES:
+                    bank1_book_balance += net_debit
+                elif code in BANK2_CODES:
+                    bank2_book_balance += net_debit
                 elif code == "1000":
                     book_vault_balance += net_debit
 
@@ -1396,37 +1455,42 @@ class ReportService:
                 elif not isinstance(ev, dict):
                     ev = {}
                 event_type = str(ev.get("event_type") or "")
+                if event_type == "FiscalYearClosed":
+                    continue
                 ev_p = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
                 narr_text = str(ev_p.get("narration") or tx.get("narration") or "")
                 narr_u = narr_text.upper()
                 tx_type = str(ev_p.get("transaction_type") or "").upper()
                 fee_type = str(ev_p.get("fee_type") or "")
 
-                if code == "4100":
+                if code in ALL_SALARY_SUB_ACCOUNTS:
                     gl_salary += net_debit
-                elif code == "4000":
+                elif code in ALL_EXPENSE_SUB_ACCOUNTS:
                     gl_office_expenses += net_debit
-                elif code == "3200":
+                elif code == BANK_CHARGES_CODE:
+                    gl_bank_charges += net_debit
+                elif code == BANK_INTEREST_CODE:
+                    gl_bank_interest += net_credit
+                elif code in MARKUP_ACCOUNT_CODES:
+                    gl_markup_sub += net_credit
+                elif code == CASH_AND_CARRY_CODE and event_type not in ("CashAndCarryClearedToAssetFund", "CashAndCarryClearedToAssetFund_Reversed", "CashAndCarryClearedReversed"):
                     gl_cash_and_carry += net_credit
-                elif code == "2030":
-                    if event_type == "LapsPaidOut" and side_l == "debit":
-                        gl_lapse_ret += amt
-                    elif event_type == "LapsPaidOutReversed" and side_l == "credit":
-                        gl_lapse_ret -= amt
-                elif code == "1050":
+                elif code == LAPS_LIABILITY_CODE:
+                    if event_type in ("LapsPaidOut", "LapsPaidOutReversed"):
+                        gl_lapse_ret += net_debit
+                elif code in BANK_ACCOUNT_CODES:
                     if event_type == "BankDeposited" and side_l == "debit":
                         gl_bank_deposits += amt
                     elif event_type == "BankDepositReversed" and side_l == "credit":
                         gl_bank_deposits -= amt
-                    elif event_type == "BankWithdrawn" and side_l == "credit":
+                    elif event_type in ("BankWithdrawn", "SalaryPaid", "BankExpenseRecorded", "ContingencyRemitted") and side_l == "credit":
                         gl_bank_withdrawals += amt
-                    elif event_type == "BankWithdrawalReversed" and side_l == "debit":
+                    elif event_type in ("BankWithdrawalReversed", "SalaryReversed", "BankExpenseReversed", "ContingencyRemittedReversed", "ContingencyRemitted_Reversed") and side_l == "debit":
                         gl_bank_withdrawals -= amt
                 elif code == "3000":
                     b_key = CoCashbookProjectionBuilder.classify_fee_bucket(narr_text, fee_type)
                     CoCashbookProjectionBuilder.apply_fee_bucket(totals, b_key, net_credit)
-                elif code == "3100":
-                    # Exclude inception B/F Equity credits/debits from operational transfer receipts/payments
+                elif code in FUND_ACCOUNT_CODES:
                     if event_type in (
                         "OpeningVaultCashBF",
                         "OpeningVaultCashBF_Reversed",
@@ -1434,53 +1498,58 @@ class ReportService:
                         "OpeningBankCashBF_Reversed",
                     ):
                         continue
-                    if event_type in ("CashTransferred_HO_In", "CashTransferred_HO_In_Reversed") or (
-                        not event_type and side_l == "credit" and "HO_IN" in str(tx.get("reference") or "").upper()
-                    ):
-                        if "INTER_BRANCH" in tx_type:
-                            gl_f_rec_br += net_credit
-                        elif "INTER_AREA" in tx_type:
-                            gl_f_rec_area += net_credit
-                        elif "ASSET" in tx_type or "ASSET PROGRAM" in narr_u or "ASSET" in str(tx.get("reference") or "").upper():
+                    is_in_ev = event_type in (
+                        "CashTransferred_HO_In", "CashTransferred_HO_In_Reversed",
+                        "VaultAdjusted_In", "VaultAdjusted_In_Reversed",
+                        "AssetFundReceived", "AssetFundReceived_Reversed",
+                        "AssetInventoryAllocatedFromHO", "AssetInventoryAllocatedFromHO_Reversed", "AssetInventoryAllocationReversed",
+                        "CashAndCarryClearedToAssetFund", "CashAndCarryClearedToAssetFund_Reversed", "CashAndCarryClearedReversed",
+                        "BranchFundReceived", "BranchFundReceived_Reversed",
+                        "AreaFundReceived", "AreaFundReceived_Reversed",
+                        "InternalFundReceived", "InternalFundReceived_Reversed",
+                    )
+                    is_out_ev = event_type in (
+                        "CashTransferred_HO_Out", "CashTransferred_HO_Out_Reversed",
+                        "AssetFundRemitted", "AssetFundRemitted_Reversed",
+                        "BranchFundTransferred", "BranchFundTransferred_Reversed",
+                        "AreaFundTransferred", "AreaFundTransferred_Reversed",
+                        "InternalFundTransferred", "InternalFundTransferred_Reversed",
+                    )
+                    if is_in_ev or (not event_type and side_l == "credit"):
+                        if code == "3110" or "ASSET" in tx_type or "ASSET PROGRAM" in narr_u:
                             gl_f_asset_rec += net_credit
+                        elif code == "3120" or "INTER_BRANCH" in tx_type:
+                            gl_f_rec_br += net_credit
+                        elif code == "3130" or "INTER_AREA" in tx_type:
+                            gl_f_rec_area += net_credit
+                        elif code == "3140" or "INTERNAL" in tx_type:
+                            gl_f_rec_internal += net_credit
                         else:
                             gl_f_rec_ho += net_credit
-                    elif event_type in ("CashTransferred_HO_Out", "CashTransferred_HO_Out_Reversed") or (
-                        not event_type and side_l == "debit" and "HO_OUT" in str(tx.get("reference") or "").upper()
-                    ):
-                        if "INTER_BRANCH" in tx_type:
-                            gl_f_pay_br += net_debit
-                        elif "INTER_AREA" in tx_type:
-                            gl_f_pay_area += net_debit
-                        elif "ASSET" in tx_type or "ASSET PROGRAM" in narr_u or "ASSET" in str(tx.get("reference") or "").upper():
+                    elif is_out_ev or (not event_type and side_l == "debit"):
+                        if code == "3110" or "ASSET" in tx_type or "ASSET PROGRAM" in narr_u:
                             gl_f_asset_pay += net_debit
+                        elif code == "3120" or "INTER_BRANCH" in tx_type:
+                            gl_f_pay_br += net_debit
+                        elif code == "3130" or "INTER_AREA" in tx_type:
+                            gl_f_pay_area += net_debit
+                        elif code == "3140" or "INTERNAL" in tx_type:
+                            gl_f_pay_internal += net_debit
                         else:
                             gl_f_pay_ho += net_debit
         except Exception:
             pass
 
+        # Include Daily, Weekly 11%/20%, AND Monthly risk_premium_returns markup
         gl_markup = (
-            totals["daily_11_pct"]
+            gl_markup_sub
+            + totals["daily_11_pct"]
             + totals["daily_20_pct"]
             + totals["weekly_11_pct"]
             + totals["weekly_20_pct"]
+            + totals["risk_premium_returns"]
         )
-        if gl_markup == 0.0:
-            try:
-                res_loans = (
-                    uow.client.table("loans")
-                    .select("loan_amount, total_due")
-                    .eq("branch_id", branch_id)
-                    .gte("date", start_date_str)
-                    .lte("date", end_date_str)
-                    .execute()
-                )
-                gl_markup = sum(
-                    max(0.0, float(L.get("total_due") or 0.0) - float(L.get("loan_amount") or 0.0))
-                    for L in (getattr(res_loans, "data", None) or [])
-                )
-            except Exception:
-                pass
+        book_bank_balance = round(bank1_book_balance + bank2_book_balance, 2)
 
         live_overdue_cf = 0.0
         try:
@@ -1508,15 +1577,21 @@ class ReportService:
             "cb_f_rec_ho": round(gl_f_rec_ho, 2),
             "cb_f_rec_br": round(gl_f_rec_br, 2),
             "cb_f_rec_area": round(gl_f_rec_area, 2),
+            "cb_f_rec_internal": round(gl_f_rec_internal, 2),
             "cb_f_pay_ho": round(gl_f_pay_ho, 2),
             "cb_f_pay_br": round(gl_f_pay_br, 2),
             "cb_f_pay_area": round(gl_f_pay_area, 2),
+            "cb_f_pay_internal": round(gl_f_pay_internal, 2),
             "sales_profit_markup_auto": round(gl_markup, 2),
             "gl_salary": round(gl_salary, 2),
             "gl_office_expenses": round(gl_office_expenses, 2),
             "gl_bank_deposits": round(max(0.0, gl_bank_deposits), 2),
             "gl_bank_withdrawals": round(max(0.0, gl_bank_withdrawals), 2),
-            "book_bank_balance": round(book_bank_balance, 2),
+            "gl_bank_interest": round(gl_bank_interest, 2),
+            "gl_bank_charges": round(gl_bank_charges, 2),
+            "bank1_book_balance": round(bank1_book_balance, 2),
+            "bank2_book_balance": round(bank2_book_balance, 2),
+            "book_bank_balance": book_bank_balance,
             "book_vault_balance": round(book_vault_balance, 2),
             "live_overdue_cf": live_overdue_cf,
         }
@@ -1657,6 +1732,8 @@ class ReportService:
                 curr_data["tb_fund_internal"] = internal_fund_auto
 
             tot_entered_bank = sum(float(b.get("closing_balance") or 0.0) for b in (curr_banks or []) if isinstance(b, dict))
+            curr_data["bank1_book_balance"] = gl["bank1_book_balance"]
+            curr_data["bank2_book_balance"] = gl["bank2_book_balance"]
             curr_data["book_bank_balance"] = book_bank_balance
             curr_data["book_vault_balance"] = book_vault_balance
             curr_data["bank_variance"] = round(tot_entered_bank - book_bank_balance, 2)
@@ -1665,6 +1742,8 @@ class ReportService:
             curr_data["ledger_expenses_month"] = gl["gl_office_expenses"]
             curr_data["ledger_bank_deposits_month"] = gl["gl_bank_deposits"]
             curr_data["ledger_bank_withdrawals_month"] = gl["gl_bank_withdrawals"]
+            curr_data["ledger_bank_interest_month"] = gl["gl_bank_interest"]
+            curr_data["ledger_bank_charges_month"] = gl["gl_bank_charges"]
             curr_data.setdefault("statement_reference", "")
             curr_data.setdefault("reconciliation_notes", "")
             curr_data["data_source"] = "financial_ledger_entries"
@@ -1745,6 +1824,8 @@ class ReportService:
             "tb_overdue": live_overdue_cf,
 
             # Live General Ledger Reconciliation Metadata
+            "bank1_book_balance": gl["bank1_book_balance"],
+            "bank2_book_balance": gl["bank2_book_balance"],
             "book_bank_balance": book_bank_balance,
             "book_vault_balance": book_vault_balance,
             "bank_variance": round(0.0 - book_bank_balance, 2),
@@ -1753,6 +1834,8 @@ class ReportService:
             "ledger_expenses_month": gl["gl_office_expenses"],
             "ledger_bank_deposits_month": gl["gl_bank_deposits"],
             "ledger_bank_withdrawals_month": gl["gl_bank_withdrawals"],
+            "ledger_bank_interest_month": gl["gl_bank_interest"],
+            "ledger_bank_charges_month": gl["gl_bank_charges"],
             "statement_reference": "",
             "reconciliation_notes": "",
             "data_source": "financial_ledger_entries",
@@ -1789,6 +1872,198 @@ class ReportService:
             return False
 
     @staticmethod
+    def _build_annex_1_from_rows(
+        rows: List[dict],
+        start_d_str: str,
+        end_d_str: str,
+        branch_name: str,
+        year: int,
+        month: int,
+    ) -> Dict[str, Any]:
+        """Pure helper computing Annex-1 from pre-fetched financial_ledger_entries rows."""
+        import calendar
+        from services.co_cashbook_projection_builder import CoCashbookProjectionBuilder
+        from services.coa_catalog import ANNEX1_PAYMENT_ITEMS, ANNEX1_RECEIPT_ITEMS
+
+        pay_net_dr: Dict[str, float] = {i["account_code"]: 0.0 for i in ANNEX1_PAYMENT_ITEMS}
+        pay_net_dr["4000"] = 0.0
+        pay_net_dr["4100"] = 0.0
+
+        rec_net_cr: Dict[str, float] = {i["account_code"]: 0.0 for i in ANNEX1_RECEIPT_ITEMS}
+        rec_net_cr["2050"] = 0.0
+        legacy_3000_uncat = 0.0
+
+        for r in (rows or []):
+            if not isinstance(r, dict):
+                continue
+            tx = r.get("financial_transactions")
+            if isinstance(tx, list):
+                tx = tx[0] if tx and isinstance(tx[0], dict) else {}
+            elif not isinstance(tx, dict):
+                tx = {}
+            p_date = str(tx.get("posting_date") or "")[:10]
+            if p_date and not (start_d_str <= p_date <= end_d_str):
+                continue
+            ev = tx.get("event_store")
+            if isinstance(ev, list):
+                ev = ev[0] if ev and isinstance(ev[0], dict) else {}
+            elif not isinstance(ev, dict):
+                ev = {}
+            event_type = str(ev.get("event_type") or "")
+            if event_type == "FiscalYearClosed":
+                continue
+            amt = float(r.get("amount") or 0.0)
+            if amt == 0.0:
+                continue
+            side_l = str(r.get("side") or "").strip().lower()
+            net_dr = amt if side_l == "debit" else -amt
+            net_cr = amt if side_l == "credit" else -amt
+            code = str(r.get("account_code") or "").strip()
+
+            if code in pay_net_dr:
+                pay_net_dr[code] += net_dr
+            elif code in rec_net_cr:
+                rec_net_cr[code] += net_cr
+            elif code == "3000":
+                ev_p = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+                narr_t = str(ev_p.get("narration") or tx.get("narration") or "")
+                ft = str(ev_p.get("fee_type") or "")
+                b_key = CoCashbookProjectionBuilder.classify_fee_bucket(narr_t, ft)
+                if b_key in ("daily_11_pct", "daily_20_pct", "weekly_11_pct", "weekly_20_pct", "risk_premium_returns"):
+                    continue
+                if b_key == "passbook":
+                    rec_net_cr["3041"] += net_cr
+                elif b_key == "app_fee":
+                    rec_net_cr["3043"] += net_cr
+                elif b_key == "credit_form_damage":
+                    rec_net_cr["3051"] += net_cr
+                elif b_key == "bonus":
+                    rec_net_cr["3052"] += net_cr
+                elif b_key == "contingency":
+                    rec_net_cr["3054"] += net_cr
+                else:
+                    legacy_3000_uncat += net_cr
+
+        ra1_amt = round(rec_net_cr["2051"] + rec_net_cr["2050"], 2)
+        ra2_amt = round(rec_net_cr["2052"], 2)
+
+        receipt_groups_spec = [
+            ("RA", "Staff Warranty Deposit", [
+                {"code": "RA1", "name": "Staff Warranty Deposit (Primary)", "amount": ra1_amt},
+                {"code": "RA2", "name": "Staff Warranty Deposit (Secondary)", "amount": ra2_amt},
+            ]),
+            ("RB", "Sale Proceeds of Publications", [
+                {"code": "RB1", "name": "Publications (Primary)", "amount": round(rec_net_cr["3031"], 2)},
+                {"code": "RB2", "name": "Publications (Secondary)", "amount": round(rec_net_cr["3032"], 2)},
+            ]),
+            ("RC", "Miscellaneous Income", [
+                {"code": "RC1", "name": "Sales of Passbooks", "amount": round(rec_net_cr["3041"], 2)},
+                {"code": "RC2", "name": "Sales of Old Goods and Scraps", "amount": round(rec_net_cr["3042"], 2)},
+                {"code": "RC3", "name": "Application Fees", "amount": round(rec_net_cr["3043"], 2)},
+            ]),
+            ("RD", "Other Income", [
+                {"code": "RD1", "name": "Damages and Fine", "amount": round(rec_net_cr["3051"], 2)},
+                {"code": "RD2", "name": "Round-Up Bonus", "amount": round(rec_net_cr["3052"], 2)},
+                {"code": "RD3", "name": "Premium", "amount": round(rec_net_cr["3053"], 2)},
+                {"code": "RD4", "name": "Contingency Income", "amount": round(rec_net_cr["3054"], 2)},
+            ]),
+        ]
+        if abs(legacy_3000_uncat) >= 0.01:
+            receipt_groups_spec[2][2].append({
+                "code": "RC0",
+                "name": "General Fee Income",
+                "amount": round(legacy_3000_uncat, 2),
+            })
+
+        sundry_receipts_groups = []
+        sundry_receipts_flat = []
+        for g_code, g_name, items in receipt_groups_spec:
+            sub = round(sum(float(i["amount"]) for i in items), 2)
+            sundry_receipts_groups.append({
+                "category_code": g_code,
+                "category_name": g_name,
+                "subtotal": sub,
+                "items": items,
+            })
+            sundry_receipts_flat.extend(items)
+        tot_receipts = round(sum(g["subtotal"] for g in sundry_receipts_groups), 2)
+
+        def _grp_items(group_code: str) -> List[dict]:
+            return [
+                {"code": i["annex_code"], "name": i["label"], "amount": round(pay_net_dr[i["account_code"]], 2)}
+                for i in ANNEX1_PAYMENT_ITEMS
+                if i["group_code"] == group_code
+            ]
+
+        pa_items = _grp_items("PA")
+        if abs(pay_net_dr["4100"]) >= 0.01:
+            pa_items.append({"code": "PA0", "name": "General Staff Salary", "amount": round(pay_net_dr["4100"], 2)})
+
+        pb_items = _grp_items("PB")
+        if abs(pay_net_dr["4000"]) >= 0.01:
+            pb_items.append({"code": "PB0", "name": "General Office Expense", "amount": round(pay_net_dr["4000"], 2)})
+
+        pc_items = _grp_items("PC")
+        pd_items = _grp_items("PD")
+
+        pay_groups = [
+            {"category_code": "PA", "category_name": "Personnel Gross Salary", "subtotal": round(sum(i["amount"] for i in pa_items), 2), "items": pa_items},
+            {"category_code": "PB", "category_name": "Office Expenses", "subtotal": round(sum(i["amount"] for i in pb_items), 2), "items": pb_items},
+            {"category_code": "PC", "category_name": "Transport", "subtotal": round(sum(i["amount"] for i in pc_items), 2), "items": pc_items},
+            {"category_code": "PD", "category_name": "Miscellaneous", "subtotal": round(sum(i["amount"] for i in pd_items), 2), "items": pd_items},
+        ]
+        tot_payments = round(sum(g["subtotal"] for g in pay_groups), 2)
+
+        return {
+            "branch_name": branch_name,
+            "year": year,
+            "month": month,
+            "month_label": f"{calendar.month_name[month]} {year}",
+            "sundry_receipts": sundry_receipts_flat,
+            "sundry_receipts_groups": sundry_receipts_groups,
+            "total_sundry_receipts": tot_receipts,
+            "sundry_payments_groups": pay_groups,
+            "total_sundry_payments": tot_payments,
+        }
+
+    @staticmethod
+    def get_annex_1_details(
+        uow: UnitOfWork,
+        branch_id: str,
+        year: int,
+        month: int
+    ) -> Dict[str, Any]:
+        """
+        Builds Annex-1 strictly from period General Ledger entries (RA-RD receipts, PA-PD payments).
+        Zero reliance on manual reconciliation JSON overrides or YTD guesses.
+        """
+        import calendar
+        start_d_str = f"{year:04d}-{month:02d}-01"
+        last_d = calendar.monthrange(year, month)[1]
+        end_d_str = f"{year:04d}-{month:02d}-{last_d:02d}"
+
+        res_b = uow.client.table("branches").select("name").eq("branch_id", branch_id).execute()
+        b_name = res_b.data[0]["name"] if res_b.data else "Branch"
+
+        rows: List[dict] = []
+        try:
+            q = (
+                uow.client.table("financial_ledger_entries")
+                .select(
+                    "account_code, side, amount, "
+                    "financial_transactions!inner(posting_date, narration, event_store(event_type, payload))"
+                )
+                .eq("branch_id", branch_id)
+                .gte("financial_transactions.posting_date", start_d_str)
+                .lte("financial_transactions.posting_date", end_d_str)
+            )
+            rows = fetch_all_paginated(q)
+        except Exception:
+            rows = []
+
+        return ReportService._build_annex_1_from_rows(rows, start_d_str, end_d_str, b_name, year, month)
+
+    @staticmethod
     def get_official_trial_balance_and_receipts_payments(
         uow: UnitOfWork,
         branch_id: str,
@@ -1798,326 +2073,522 @@ class ReportService:
         product_name: Optional[str] = None
     ) -> Dict[str, Any]:
         """
-        Builds the Official Executive Trial Balance & Receipts/Payments Account
-        dynamically fed by operational tables and user-entered bank reconciliations.
-        Equipped with automatic B/F carry-forwards and dual-mode YTD accumulation.
-        Supports filtering by officer and product.
+        Builds the Official Cumulative Trial Balance (Sections A-E), Monthly Receipts & Payments
+        Account, and Non-Cash Overdue Movement Memo strictly from financial_ledger_entries
+        (Single Source of Truth: SOT-001..SOT-004).
+        - Pure liquid cash opening/closing (Vault + Primary Bank + Secondary Bank).
+        - Strict reversal netting on every R&P line (no opposite-side inflation).
+        - Dynamic natural Dr/Cr placement on all 5 Inter-Entity Fund accounts (Section D).
+        - Cutover B/F equity isolated into Section A so Head Office (Main) is never polluted.
         """
         import calendar
-        month_label = f"{calendar.month_name[month]} {year}"
+        from services.business_date_service import BusinessDateService
+        from services.co_cashbook_projection_builder import CoCashbookProjectionBuilder
+        from services.coa_catalog import (
+            ALL_EXPENSE_SUB_ACCOUNTS,
+            BANK1_CODES,
+            BANK2_CODES,
+            BANK_ACCOUNT_CODES,
+            BANK_CHARGES_CODE,
+            BANK_INTEREST_CODE,
+            CASH_AND_CARRY_CODE,
+            CONTINGENCY_RESERVE_CODE,
+            CUTOVER_EQUITY_CODE,
+            DEPOSIT_LIABILITY_CODES,
+            FUND_ACCOUNT_CODES,
+            LAPS_LIABILITY_CODE,
+            MARKUP_ACCOUNT_CODES,
+            OVERDUE_LOAN_ACCOUNT,
+            PERFORMING_LOAN_ACCOUNT,
+            RETAINED_EARNINGS_CODE,
+            STAFF_WARRANTY_CODES,
+        )
+        from services.overdue_metrics_service import OverdueMetricsService
 
-        # 1. Fetch branch name
+        month_label = f"{calendar.month_name[month]} {year}"
+        start_d_str = f"{year:04d}-{month:02d}-01"
+        last_d = calendar.monthrange(year, month)[1]
+        end_d_str = f"{year:04d}-{month:02d}-{last_d:02d}"
+
         res_b = uow.client.table("branches").select("branch_id, name").eq("branch_id", branch_id).execute()
         b_data = res_b.data[0] if res_b.data else {}
-        branch_name = b_data.get("name") or "Unnamed Branch"
+        branch_name = b_data.get("name") or "Branch"
         from services.area_manager_service import AreaManagerService
         area_name = AreaManagerService.resolve_area_name(uow, branch_id=branch_id)
 
-        # 2. Get parity matrix for authoritative active credit & savings totals
-        matrix = ReportService.get_monthly_parity_matrix(uow, branch_id, year, month, officer_name=officer_name, product_name=product_name)
-        cards = matrix["summary_cards"]
+        # Optional bank display labels only (NEVER overrides balances)
+        bank1_label = "Primary Commercial Bank"
+        bank2_label = "Secondary Commercial Bank"
+        try:
+            res_rec = (
+                uow.client.table("monthly_statement_reconciliations")
+                .select("data")
+                .eq("branch_id", branch_id)
+                .eq("year", year)
+                .eq("month", month)
+                .limit(1)
+                .execute()
+            )
+            if res_rec.data and isinstance(res_rec.data[0].get("data"), dict):
+                b_list = res_rec.data[0]["data"].get("banks") or []
+                if len(b_list) > 0 and isinstance(b_list[0], dict) and str(b_list[0].get("bank_name") or "").strip():
+                    bank1_label = str(b_list[0]["bank_name"]).strip()
+                if len(b_list) > 1 and isinstance(b_list[1], dict) and str(b_list[1].get("bank_name") or "").strip():
+                    bank2_label = str(b_list[1]["bank_name"]).strip()
+        except Exception:
+            pass
 
-        # 3. Load dynamic reconciliation data (with B/F and prior YTD)
-        recon_data = ReportService.get_monthly_statement_reconciliation(uow, branch_id, year, month)
-        banks = recon_data.get("banks", [])
+        gl_rows: List[dict] = []
+        try:
+            q_gl = (
+                uow.client.table("financial_ledger_entries")
+                .select(
+                    "account_code, side, amount, "
+                    "financial_transactions!inner(transaction_id, posting_date, narration, reference, reversal_of, event_store(event_type, payload))"
+                )
+                .eq("branch_id", branch_id)
+                .lte("financial_transactions.posting_date", end_d_str)
+            )
+            gl_rows = fetch_all_paginated(q_gl)
+        except Exception:
+            gl_rows = []
 
-        tot_bank_opening = sum(float(b.get("opening_balance") or 0.0) for b in banks)
-        tot_bank_charges = sum(float(b.get("bank_charges") or 0.0) for b in banks)
-        tot_bank_interest = sum(float(b.get("bank_interest") or 0.0) for b in banks)
-        tot_bank_closing = sum(float(b.get("closing_balance") or 0.0) for b in banks)
+        cum_net_dr: Dict[str, float] = {}
+        legacy_bf_on_3100_net_dr = 0.0
+        legacy_3000_markup_cum = 0.0
+        legacy_3000_passbook_cum = 0.0
+        legacy_3000_app_cum = 0.0
+        legacy_3000_damage_cum = 0.0
+        legacy_3000_bonus_cum = 0.0
+        legacy_3000_cont_cum = 0.0
+        legacy_3000_other_cum = 0.0
 
-        active_banks = [b for b in banks if b.get("bank_name") or float(b.get("closing_balance") or 0.0) > 0 or float(b.get("opening_balance") or 0.0) > 0]
-        bank_names_str = " + ".join([b.get("bank_name") or f"Bank {i+1}" for i, b in enumerate(active_banks)]) if active_banks else "Bank Accounts"
-        bank_bf_sub = ", ".join([f"{b.get('bank_name') or f'Bank {i+1}'} ({b.get('account_number') or 'N/A'}): ₦{float(b.get('opening_balance') or 0.0):,.2f}" for i, b in enumerate(active_banks)])
-        bank_chg_sub = ", ".join([f"{b.get('bank_name') or f'Bank {i+1}'}: ₦{float(b.get('bank_charges') or 0.0):,.2f}" for i, b in enumerate(active_banks)])
-        bank_cf_sub = ", ".join([f"{b.get('bank_name') or f'Bank {i+1}'}: ₦{float(b.get('closing_balance') or 0.0):,.2f}" for i, b in enumerate(active_banks)])
+        open_bank1 = 0.0
+        open_bank2 = 0.0
+        open_vault = 0.0
+        close_bank1 = 0.0
+        close_bank2 = 0.0
+        close_vault = 0.0
 
-        cash_in_hand_bf = float(recon_data.get("cash_in_hand_bf") or 0.0)
-        overdue_bf = float(recon_data.get("overdue_bf") or 0.0)
-        overdue_cf = float(
-            recon_data.get("live_overdue_cf")
-            if float(recon_data.get("live_overdue_cf") or 0.0) > 0
-            else (recon_data.get("overdue_cf") or recon_data.get("tb_overdue") or 0.0)
+        ov_bf_1210 = 0.0
+        ov_new_1210 = 0.0
+        ov_rec_1210 = 0.0
+        ov_cf_1210 = 0.0
+
+        rp_markup = 0.0
+        rp_fund_in = {"ho_asset": 0.0, "ho_main": 0.0, "branch": 0.0, "other_area": 0.0, "internal": 0.0}
+        rp_fund_out = {"ho_asset": 0.0, "ho_main": 0.0, "branch": 0.0, "other_area": 0.0, "internal": 0.0}
+        rp_cc_in = 0.0
+        rp_cc_out = 0.0
+        rp_initial_deposit = 0.0
+        rp_savings_deposit = 0.0
+        rp_installments = 0.0
+        rp_lapse_in = 0.0
+        rp_bank_interest = 0.0
+        rp_other_in = 0.0
+        rp_finance_disbursed = 0.0
+        rp_savings_withdrawals = 0.0
+        rp_lapse_out = 0.0
+        rp_bank_charges = 0.0
+        rp_other_out = 0.0
+        rp_inventory_net_dr = 0.0
+
+        liquid_codes = set(BANK_ACCOUNT_CODES) | {"1000"}
+        cutover_events = {
+            "OpeningVaultCashBF",
+            "OpeningVaultCashBF_Reversed",
+            "OpeningBankCashBF",
+            "OpeningBankCashBF_Reversed",
+        }
+        fund_in_events = {
+            "CashTransferred_HO_In", "CashTransferred_HO_In_Reversed",
+            "VaultAdjusted_In", "VaultAdjusted_In_Reversed",
+            "AssetFundReceived", "AssetFundReceived_Reversed",
+            "AssetInventoryAllocatedFromHO", "AssetInventoryAllocatedFromHO_Reversed", "AssetInventoryAllocationReversed",
+            "CashAndCarryClearedToAssetFund", "CashAndCarryClearedToAssetFund_Reversed", "CashAndCarryClearedReversed",
+            "BranchFundReceived", "BranchFundReceived_Reversed",
+            "AreaFundReceived", "AreaFundReceived_Reversed",
+            "InternalFundReceived", "InternalFundReceived_Reversed",
+        }
+        fund_out_events = {
+            "CashTransferred_HO_Out", "CashTransferred_HO_Out_Reversed",
+            "AssetFundRemitted", "AssetFundRemitted_Reversed",
+            "BranchFundTransferred", "BranchFundTransferred_Reversed",
+            "AreaFundTransferred", "AreaFundTransferred_Reversed",
+            "InternalFundTransferred", "InternalFundTransferred_Reversed",
+        }
+        receipt_item_codes = {
+            "2050", "2051", "2052",
+            "3031", "3032",
+            "3041", "3042", "3043",
+            "3051", "3052", "3053", "3054",
+        }
+        all_expense_annex_codes = ALL_EXPENSE_SUB_ACCOUNTS | {
+            "4100", "4101", "4102", "4103", "4104", "4105",
+        }
+
+        for r in gl_rows:
+            if not isinstance(r, dict):
+                continue
+            amt = float(r.get("amount") or 0.0)
+            if amt == 0.0:
+                continue
+            code = str(r.get("account_code") or "").strip()
+            side_l = str(r.get("side") or "").strip().lower()
+            tx = r.get("financial_transactions")
+            if isinstance(tx, list):
+                tx = tx[0] if tx and isinstance(tx[0], dict) else {}
+            elif not isinstance(tx, dict):
+                tx = {}
+            p_date = str(tx.get("posting_date") or "")[:10]
+            if p_date and p_date > end_d_str:
+                continue
+
+            ev = tx.get("event_store")
+            if isinstance(ev, list):
+                ev = ev[0] if ev and isinstance(ev[0], dict) else {}
+            elif not isinstance(ev, dict):
+                ev = {}
+            event_type = str(ev.get("event_type") or "")
+            ev_p = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+            narr_text = str(ev_p.get("narration") or tx.get("narration") or "")
+            narr_u = narr_text.upper()
+            tx_type = str(ev_p.get("transaction_type") or "").upper()
+            fee_type = str(ev_p.get("fee_type") or "")
+
+            net_dr = amt if side_l == "debit" else -amt
+            net_cr = amt if side_l == "credit" else -amt
+
+            cum_net_dr[code] = cum_net_dr.get(code, 0.0) + net_dr
+            if code == "3100" and event_type in cutover_events:
+                legacy_bf_on_3100_net_dr += net_dr
+            if code == "3000" and event_type != "FiscalYearClosed":
+                bk = CoCashbookProjectionBuilder.classify_fee_bucket(narr_text, fee_type)
+                if bk in ("daily_11_pct", "daily_20_pct", "weekly_11_pct", "weekly_20_pct", "risk_premium_returns"):
+                    legacy_3000_markup_cum += net_cr
+                elif bk == "passbook":
+                    legacy_3000_passbook_cum += net_cr
+                elif bk == "app_fee":
+                    legacy_3000_app_cum += net_cr
+                elif bk == "credit_form_damage":
+                    legacy_3000_damage_cum += net_cr
+                elif bk == "bonus":
+                    legacy_3000_bonus_cum += net_cr
+                elif bk == "contingency":
+                    legacy_3000_cont_cum += net_cr
+                else:
+                    legacy_3000_other_cum += net_cr
+
+            in_prior = bool(p_date and p_date < start_d_str)
+            in_period = (not p_date) or (start_d_str <= p_date <= end_d_str)
+
+            if code in BANK1_CODES:
+                close_bank1 += net_dr
+                if in_prior or (in_period and event_type in cutover_events):
+                    open_bank1 += net_dr
+            elif code in BANK2_CODES:
+                close_bank2 += net_dr
+                if in_prior or (in_period and event_type in cutover_events):
+                    open_bank2 += net_dr
+            elif code == "1000":
+                close_vault += net_dr
+                if in_prior or (in_period and event_type in cutover_events):
+                    open_vault += net_dr
+            elif code == OVERDUE_LOAN_ACCOUNT:
+                ov_cf_1210 += net_dr
+                if in_prior:
+                    ov_bf_1210 += net_dr
+                elif in_period:
+                    if event_type in ("OverdueReclassified", "OverdueReclassificationReversed"):
+                        ov_new_1210 += net_dr
+                    else:
+                        ov_rec_1210 += net_cr
+
+            if not in_period:
+                continue
+            if event_type == "FiscalYearClosed":
+                continue
+            if event_type in cutover_events:
+                continue
+            if event_type in ("OverdueReclassified", "OverdueReclassificationReversed"):
+                continue
+            if event_type == "SavingsTransferred":
+                continue
+            if code in liquid_codes:
+                continue
+
+            if code in MARKUP_ACCOUNT_CODES:
+                rp_markup += net_cr
+            elif code == "3000":
+                bk = CoCashbookProjectionBuilder.classify_fee_bucket(narr_text, fee_type)
+                if bk in ("daily_11_pct", "daily_20_pct", "weekly_11_pct", "weekly_20_pct", "risk_premium_returns"):
+                    rp_markup += net_cr
+                else:
+                    rp_other_in += net_cr
+            elif code in FUND_ACCOUNT_CODES:
+                def _fund_bucket(c_code: str) -> str:
+                    if c_code == "3110" or "ASSET" in tx_type or "ASSET PROGRAM" in narr_u:
+                        return "ho_asset"
+                    if c_code == "3120" or "INTER_BRANCH" in tx_type:
+                        return "branch"
+                    if c_code == "3130" or "INTER_AREA" in tx_type:
+                        return "other_area"
+                    if c_code == "3140" or "INTERNAL" in tx_type:
+                        return "internal"
+                    return "ho_main"
+
+                fb = _fund_bucket(code)
+                if event_type in fund_in_events or (not event_type and side_l == "credit"):
+                    rp_fund_in[fb] += net_cr
+                elif event_type in fund_out_events or (not event_type and side_l == "debit"):
+                    rp_fund_out[fb] += net_dr
+                else:
+                    if side_l == "credit":
+                        rp_fund_in[fb] += net_cr
+                    else:
+                        rp_fund_out[fb] += net_dr
+            elif code == CASH_AND_CARRY_CODE:
+                if event_type in ("CashAndCarryClearedToAssetFund", "CashAndCarryClearedToAssetFund_Reversed", "CashAndCarryClearedReversed"):
+                    rp_cc_out += net_dr
+                else:
+                    rp_cc_in += net_cr
+            elif code in (PERFORMING_LOAN_ACCOUNT, OVERDUE_LOAN_ACCOUNT):
+                if event_type in ("GapFeeOffsetFromSavings", "GapFeeOffsetFromSavings_Reversed", "UpfrontGapFeePaid", "UpfrontGapFeePaid_Reversed"):
+                    rp_initial_deposit += net_cr
+                elif event_type in ("LoanDisbursed", "LOAN_DISBURSED", "LoanReversed", "LoanDisbursed_Reversed"):
+                    rp_finance_disbursed += net_dr
+                else:
+                    rp_installments += net_cr
+            elif code in DEPOSIT_LIABILITY_CODES:
+                if event_type in (
+                    "SavingsDeposited", "INDIVIDUAL_SAVINGS_DEPOSIT", "GROUP_SAVINGS_DEPOSIT",
+                    "SavingsDeposit", "SAVINGS_DEPOSIT", "INDIVIDUAL_SAVINGS", "GROUP_SAVINGS",
+                    "SavingsReversed", "SavingsDepositReversed",
+                    "LapsRestoredToSavings", "LapsRestoredToSavings_Reversed",
+                ):
+                    rp_savings_deposit += net_cr
+                else:
+                    rp_savings_withdrawals += net_dr
+            elif code == LAPS_LIABILITY_CODE:
+                if event_type in (
+                    "LapsDeposited", "LapsTransferred", "LapsTransferred_Reversed",
+                    "SavingsDeposited", "SavingsDepositReversed", "SavingsReversed", "LapsReversed",
+                ):
+                    rp_lapse_in += net_cr
+                else:
+                    rp_lapse_out += net_dr
+            elif code == BANK_INTEREST_CODE:
+                rp_bank_interest += net_cr
+            elif code == BANK_CHARGES_CODE:
+                rp_bank_charges += net_dr
+            elif code == CONTINGENCY_RESERVE_CODE:
+                if event_type in ("ContingencyRemitted", "ContingencyRemittedReversed", "ContingencyRemitted_Reversed"):
+                    rp_other_out += net_dr
+                else:
+                    rp_other_in += net_cr
+            elif code in receipt_item_codes:
+                rp_other_in += net_cr
+            elif code in all_expense_annex_codes:
+                rp_other_out += net_dr
+            elif code == "1300":
+                rp_inventory_net_dr += net_dr
+            else:
+                if net_cr > 0:
+                    rp_other_in += net_cr
+                else:
+                    rp_other_out += net_dr
+
+        rp_other_out += rp_inventory_net_dr
+
+        opening_liquid = round(open_bank1 + open_bank2 + open_vault, 2)
+        closing_liquid = round(close_bank1 + close_bank2 + close_vault, 2)
+
+        def _cash_detail(b1: float, b2: float, v: float) -> str:
+            parts = [f"{bank1_label}: NGN {b1:,.2f}"]
+            if abs(b2) >= 0.01:
+                parts.append(f"{bank2_label}: NGN {b2:,.2f}")
+            parts.append(f"Vault Cash: NGN {v:,.2f}")
+            return " | ".join(parts)
+
+        tot_fund_in = round(sum(rp_fund_in.values()), 2)
+        tot_fund_out = round(sum(rp_fund_out.values()), 2)
+
+        fund_in_detail = (
+            f"HO Asset: NGN {rp_fund_in['ho_asset']:,.0f}, "
+            f"HO Main: NGN {rp_fund_in['ho_main']:,.0f}, "
+            f"Branch: NGN {rp_fund_in['branch']:,.0f}, "
+            f"Other Area: NGN {rp_fund_in['other_area']:,.0f}, "
+            f"Internal: NGN {rp_fund_in['internal']:,.0f}"
+        )
+        fund_out_detail = (
+            f"HO Asset: NGN {rp_fund_out['ho_asset']:,.0f}, "
+            f"HO Main: NGN {rp_fund_out['ho_main']:,.0f}, "
+            f"Branch: NGN {rp_fund_out['branch']:,.0f}, "
+            f"Other Area: NGN {rp_fund_out['other_area']:,.0f}, "
+            f"Internal: NGN {rp_fund_out['internal']:,.0f}"
         )
 
-        row1_amount = tot_bank_opening + cash_in_hand_bf + overdue_bf
-        row1_sub = bank_bf_sub or "No commercial banks registered"
-        if cash_in_hand_bf > 0:
-            row1_sub += f", Cash in Hand B/F: ₦{cash_in_hand_bf:,.2f}"
-        if overdue_bf > 0:
-            row1_sub += f", Overdue B/F: ₦{overdue_bf:,.2f}"
-
-        # 4. Helper for dynamic dual-mode YTD accumulation
-        prev_data = dict(recon_data.get("prior_recon") or {})
-
-        # If future month (after Sept 2026), fetch computed prior month TB & RP for recursive YTD rollover
-        if year > 2026 or (year == 2026 and month > 9):
-            prev_year = year if month > 1 else year - 1
-            prev_month = month - 1 if month > 1 else 12
-            try:
-                prev_official = ReportService.get_official_trial_balance_and_receipts_payments(
-                    uow, branch_id, prev_year, prev_month, officer_name=officer_name, product_name=product_name
-                )
-                prev_tb_rows = {r["item"]: r for r in prev_official.get("trial_balance", {}).get("rows", [])}
-                for item, p_row in prev_tb_rows.items():
-                    val = p_row["debit"] if p_row["debit"] > 0 else p_row["credit"]
-                    if item == "Personnel Gross Salary": prev_data["tb_salary"] = val
-                    elif item == "Office Rent": prev_data["tb_rent"] = val
-                    elif item == "Electricity/Gas/Water": prev_data["tb_electricity"] = val
-                    elif item == "Stationery/Office Management/Service Staff": prev_data["tb_stationery"] = val
-                    elif item == "Entertainment": prev_data["tb_entertainment"] = val
-                    elif item == "Telephone/Postage": prev_data["tb_telephone"] = val
-                    elif item == "Repair Cost (Office)": prev_data["tb_repair_office"] = val
-                    elif item == "Transport Allowance": prev_data["tb_transport"] = val
-                    elif item == "Training Expenses": prev_data["tb_training"] = val
-                    elif item == "Bank Charges": prev_data["tb_bank_charges"] = val
-                    elif item == "Sales Profit": prev_data["tb_sales_profit"] = val
-                    elif item == "Bank interest": prev_data["tb_bank_interest"] = val
-                    elif item == "Retained Earnings": prev_data["retained_earnings"] = val
-                    elif item == "Damages and Fine": prev_data["tb_damages_fine"] = val
-                    elif item == "Passbook": prev_data["tb_passbook"] = val
-                    elif item == "Scraps Sales": prev_data["tb_scraps_sales"] = val
-                    elif item == "Application Fee": prev_data["tb_application_fee"] = val
-                    elif item == "Head Office (Asset Allocation)": prev_data["head_office_asset_allocation"] = val
-                    elif item == "Head Office (Main)": prev_data["tb_fund_ho_main"] = val
-                    elif item == "Branch Office": prev_data["tb_fund_branch"] = val
-                    elif item == "Other Area": prev_data["tb_fund_other_area"] = val
-                    elif item == "Internal": prev_data["tb_fund_internal"] = val
-                    elif item in ("Lapse Deposit", "Contingency") and val > 0: prev_data["lapse_deposit_reserve"] = val
-
-                prev_payments = prev_official.get("receipts_and_payments", {}).get("payments", [])
-                prev_closing_liquid = prev_payments[-1]["amount"] if prev_payments else 0.0
-                if tot_bank_opening == 0.0 and prev_closing_liquid > 0:
-                    tot_bank_opening = prev_closing_liquid
-                    row1_amount = round(tot_bank_opening + cash_in_hand_bf + overdue_bf, 2)
-            except Exception:
-                pass
-
-        def resolve_ytd_and_monthly(entered_val: float, prev_val: float) -> tuple[float, float]:
-            # Computes (ytd_total, monthly_activity).
-            if entered_val >= prev_val and prev_val > 0:
-                # user entered YTD amount directly (e.g. 4,453,447 >= 3,951,112)
-                ytd = entered_val
-                monthly = entered_val - prev_val
-            elif entered_val > 0:
-                # user entered monthly amount (e.g. 502,335)
-                monthly = entered_val
-                ytd = prev_val + entered_val
-            else:
-                ytd = prev_val
-                monthly = 0.0
-            return round(ytd, 2), round(monthly, 2)
-
-        # Operating Expenses (Section B & Annex-1 — auto-fed from GL 4100/4000 when no manual voucher breakdown saved)
-        raw_tb_salary = float(recon_data.get("tb_salary") or recon_data.get("ledger_salaries_month") or 0.0)
-        raw_tb_other_exp = float(recon_data.get("tb_other_expenses") or recon_data.get("ledger_expenses_month") or 0.0)
-        tb_salary, m_salary = resolve_ytd_and_monthly(raw_tb_salary, float(prev_data.get("tb_salary") or 0.0))
-        tb_rent, m_rent = resolve_ytd_and_monthly(float(recon_data.get("tb_rent") or 0.0), float(prev_data.get("tb_rent") or 0.0))
-        tb_electricity, m_elec = resolve_ytd_and_monthly(float(recon_data.get("tb_electricity") or 0.0), float(prev_data.get("tb_electricity") or 0.0))
-        tb_stationery, m_stat = resolve_ytd_and_monthly(float(recon_data.get("tb_stationery") or 0.0), float(prev_data.get("tb_stationery") or 0.0))
-        tb_entertainment, m_ent = resolve_ytd_and_monthly(float(recon_data.get("tb_entertainment") or 0.0), float(prev_data.get("tb_entertainment") or 0.0))
-        tb_telephone, m_tel = resolve_ytd_and_monthly(float(recon_data.get("tb_telephone") or 0.0), float(prev_data.get("tb_telephone") or 0.0))
-        tb_repair_office, m_rep = resolve_ytd_and_monthly(float(recon_data.get("tb_repair_office") or 0.0), float(prev_data.get("tb_repair_office") or 0.0))
-        tb_transport, m_trans = resolve_ytd_and_monthly(float(recon_data.get("tb_transport") or 0.0), float(prev_data.get("tb_transport") or 0.0))
-        tb_training, m_train = resolve_ytd_and_monthly(float(recon_data.get("tb_training") or 0.0), float(prev_data.get("tb_training") or 0.0))
-        tb_other_exp, m_other_exp = resolve_ytd_and_monthly(raw_tb_other_exp, float(prev_data.get("tb_other_expenses") or 0.0))
-
-        # Bank charges dynamic YTD accumulation
-        prev_bk_charges = float(prev_data.get("tb_bank_charges") or 0.0)
-        tb_bank_charges = round(prev_bk_charges + tot_bank_charges if prev_bk_charges > 0 or tot_bank_charges > 0 else float(recon_data.get("tb_bank_charges") or 0.0), 2)
-
-        # Sum of Monthly Annex-1 Operational Expenses (feeds Payments line 7)
-        tot_annex1_expenses = round(m_salary + m_rent + m_elec + m_stat + m_ent + m_tel + m_rep + m_trans + m_train + m_other_exp, 2)
-        paid_other_sources = float(recon_data.get("paid_to_other_sources") or 0.0)
-        if paid_other_sources == 0.0 and tot_annex1_expenses > 0:
-            paid_other_sources = tot_annex1_expenses
-
-        # Auxiliary Incomes (Section A & Annex-1 Inflows)
-        tb_passbook, m_passbook = resolve_ytd_and_monthly(float(recon_data.get("tb_passbook") or 0.0), float(prev_data.get("tb_passbook") or 0.0))
-        tb_app_fee, m_app_fee = resolve_ytd_and_monthly(float(recon_data.get("tb_application_fee") or 0.0), float(prev_data.get("tb_application_fee") or 0.0))
-        tb_scraps, m_scraps = resolve_ytd_and_monthly(float(recon_data.get("tb_scraps_sales") or 0.0), float(prev_data.get("tb_scraps_sales") or 0.0))
-        tb_damages, m_damages = resolve_ytd_and_monthly(float(recon_data.get("tb_damages_fine") or 0.0), float(prev_data.get("tb_damages_fine") or 0.0))
-
-        tot_annex1_receipts = round(m_passbook + m_app_fee + m_scraps + m_damages, 2)
-        rec_other_sources = float(recon_data.get("received_from_other_sources") or 0.0)
-        if rec_other_sources == 0.0 and tot_annex1_receipts > 0:
-            rec_other_sources = tot_annex1_receipts
-
-        # Bank interest dynamic YTD
-        prev_interest = float(prev_data.get("tb_bank_interest") or 0.0)
-        tb_bank_interest = round(prev_interest + tot_bank_interest if prev_interest > 0 else (tot_bank_interest or float(recon_data.get("tb_bank_interest") or 0.0)), 2)
-
-        # Operational figures derived authoritatively and dynamically from live operational cards
-        # Guarantees 100% dynamic parity across Parity Matrix, Statements A & B, Receipts & Payments, Cashbook & DB
-        disbursed_principal = round(cards.get("disbursed_principal", 0.0), 2)
-        upfront_fees = round(cards.get("upfront_fees", 0.0), 2)
-        savings_deposits = round(cards.get("savings_deposits", 0.0), 2)
-        collections = round(cards.get("collections", 0.0), 2)
-        deposit_wth_val = round(cards.get("savings_withdrawals", 0.0), 2)
-        closing_credit = round(cards.get("closing_credit", 0.0), 2)
-        closing_savings = round(cards.get("closing_savings", 0.0), 2)
-
-        sales_profit_markup = round(float(recon_data.get("sales_profit_markup") or 0.0), 2)
-        sales_cc = round(float(recon_data.get("sales_cash_and_carry") or 0.0), 2)
-        lapse_return = round(float(recon_data.get("lapse_deposit_return") or 0.0), 2)
-
-        fund_ho_asset_rec = round(float(recon_data.get("fund_cash_ho_asset_receipt") or 0.0), 2)
-        fund_ho_main_rec = round(float(recon_data.get("fund_cash_ho_main_receipt") or 0.0), 2)
-        fund_area_rec = round(float(recon_data.get("fund_cash_other_area_receipt") or 0.0), 2)
-        fund_br_rec = round(float(recon_data.get("fund_cash_branch_receipt") or 0.0), 2)
-        tot_fund_rec = round(fund_ho_asset_rec + fund_ho_main_rec + fund_area_rec + fund_br_rec, 2)
-
-        fund_ho_asset_pay = round(float(recon_data.get("fund_cash_ho_asset_payment") or 0.0), 2)
-        fund_ho_main_pay = round(float(recon_data.get("fund_cash_ho_main_payment") or 0.0), 2)
-        fund_br_pay = round(float(recon_data.get("fund_cash_branch_payment") or 0.0), 2)
-        tot_fund_pay = round(fund_ho_asset_pay + fund_ho_main_pay + fund_br_pay, 2)
-
-        # Capital Funds & Retained Earnings: Fall back directly to previous month if not explicitly overridden
-        retained_earnings = round(float(recon_data.get("retained_earnings") or prev_data.get("retained_earnings") or 0.0), 2)
-        ho_asset_alloc = round(float(recon_data.get("head_office_asset_allocation") or prev_data.get("head_office_asset_allocation") or 0.0), 2)
-        prev_lapse = float(prev_data.get("lapse_deposit_reserve") or 0.0)
-        tb_contingency_val = float(recon_data.get("tb_contingency") or 0.0)
-        if tb_contingency_val > 0.0:
-            lapse_deposit_res = 0.0
-        elif "lapse_deposit_reserve" in recon_data and recon_data.get("lapse_deposit_reserve") is not None:
-            lapse_deposit_res = float(recon_data["lapse_deposit_reserve"] or 0.0)
-        else:
-            lapse_deposit_res = round(max(0.0, prev_lapse - lapse_return) if prev_lapse > 0 else 0.0, 2)
-
-        # Funds YTD on Trial Balance (Dynamic flow: Prior YTD + Net current month cash movement)
-        tb_fund_ho_main = float(recon_data.get("tb_fund_ho_main") or 0.0)
-        if tb_fund_ho_main == 0.0 and float(prev_data.get("tb_fund_ho_main") or 0.0) != 0.0:
-            net_ho_flow = fund_ho_main_pay - fund_ho_main_rec
-            tb_fund_ho_main = float(prev_data.get("tb_fund_ho_main") or 0.0) + net_ho_flow
-        tb_fund_ho_main = round(tb_fund_ho_main, 2)
-
-        tb_fund_branch = float(recon_data.get("tb_fund_branch") or 0.0)
-        if tb_fund_branch == 0.0 and float(prev_data.get("tb_fund_branch") or 0.0) != 0.0:
-            net_br_flow = fund_br_rec - fund_br_pay
-            tb_fund_branch = float(prev_data.get("tb_fund_branch") or 0.0) - net_br_flow
-        tb_fund_branch = round(tb_fund_branch, 2)
-
-        tb_fund_other_area = float(recon_data.get("tb_fund_other_area") or 0.0)
-        if tb_fund_other_area == 0.0 and float(prev_data.get("tb_fund_other_area") or 0.0) != 0.0:
-            tb_fund_other_area = float(prev_data.get("tb_fund_other_area") or 0.0) + fund_area_rec
-        tb_fund_other_area = round(tb_fund_other_area, 2)
-
-        tb_fund_internal = round(float(recon_data.get("tb_fund_internal") or prev_data.get("tb_fund_internal") or 0.0), 2)
-
-        # Sales profit YTD on Trial Balance: Prior YTD + Current Month sales markup
-        tb_sales_profit = float(recon_data.get("tb_sales_profit") or 0.0)
-        if tb_sales_profit == 0.0 and float(prev_data.get("tb_sales_profit") or 0.0) != 0.0:
-            tb_sales_profit = float(prev_data.get("tb_sales_profit") or 0.0) + sales_profit_markup
-        tb_sales_profit = round(tb_sales_profit, 2)
-
-        # 5. Construct Monthly Receipts & Payments Rows
         receipts = [
-            {"item": "Bank Balances B/F", "sub_detail": row1_sub, "amount": row1_amount},
-            {"item": "Sales Profit / Finance Markup", "sub_detail": "Contract Margin", "amount": sales_profit_markup},
-            {"item": "Fund Cash (Head Office & Areas)", "sub_detail": f"Asset: ₦{fund_ho_asset_rec:,.0f}, Main: ₦{fund_ho_main_rec:,.0f}, Area: ₦{fund_area_rec:,.0f}, Branch: ₦{fund_br_rec:,.0f}", "amount": tot_fund_rec},
-            {"item": "Sales: Cash and Carry", "sub_detail": "Direct Asset Sales", "amount": sales_cc},
-            {"item": "Finance: Initial Deposit (Upfront Fees)", "sub_detail": "Weekly Origination Fees", "amount": upfront_fees},
-            {"item": "Deposit Savings (Monthly Deposits)", "sub_detail": "Client Member Deposits", "amount": savings_deposits},
-            {"item": "Installments (Finance Repayments)", "sub_detail": "Daily, Weekly, and Monthly collections", "amount": collections},
-            {"item": "Lapse Deposit Savings", "sub_detail": "LAPS Savings Collections", "amount": 0.0},
-            {"item": "Bank Interest", "sub_detail": f"Earned from {bank_names_str}", "amount": tot_bank_interest},
-            {"item": "Received from Other Sources (Annex-1)", "sub_detail": "Sundry cash inflows", "amount": rec_other_sources},
+            {"item": "Opening Cash & Bank Balances B/F", "sub_detail": _cash_detail(open_bank1, open_bank2, open_vault), "amount": opening_liquid},
+            {"item": "Sales Profit / Finance Markup", "sub_detail": "Daily, Weekly & Monthly Margin", "amount": round(rp_markup, 2)},
+            {"item": "Fund Cash Received", "sub_detail": fund_in_detail, "amount": tot_fund_in},
+            {"item": "Sales: Cash and Carry", "sub_detail": "Direct Asset Sales", "amount": round(rp_cc_in, 2)},
+            {"item": "Finance: Initial Deposit (Upfront Fees)", "sub_detail": "Origination Upfront Deposit", "amount": round(rp_initial_deposit, 2)},
+            {"item": "Deposit Savings", "sub_detail": "Member Personal & Group Deposits", "amount": round(rp_savings_deposit, 2)},
+            {"item": "Installments (Loan Repayments)", "sub_detail": "Performing & Overdue Principal Collections", "amount": round(rp_installments, 2)},
+            {"item": "Lapse Deposit Savings", "sub_detail": "LAPS Reserve Inflows", "amount": round(rp_lapse_in, 2)},
+            {"item": "Bank Interest", "sub_detail": "Interest Credited by Banks", "amount": round(rp_bank_interest, 2)},
+            {"item": "Received from Other Sources (Annex-1 & Reserves)", "sub_detail": "Sundry Receipts & Contingency Reserve", "amount": round(rp_other_in, 2)},
+        ]
+        payments = [
+            {"item": "Sales: Cash and Carry", "sub_detail": "Cleared to Head Office Asset Fund", "amount": round(rp_cc_out, 2)},
+            {"item": "Finance Disbursed (Principal & Asset Credit)", "sub_detail": "New Loan & Asset Credit Originations", "amount": round(rp_finance_disbursed, 2)},
+            {"item": "Fund Cash Transferred", "sub_detail": fund_out_detail, "amount": tot_fund_out},
+            {"item": "Deposit Withdrawals", "sub_detail": "Savings Payouts & Offsets", "amount": round(rp_savings_withdrawals, 2)},
+            {"item": "Lapse Deposit Returns", "sub_detail": "LAPS Maturities & Restorations", "amount": round(rp_lapse_out, 2)},
+            {"item": "Bank Charges", "sub_detail": "Bank Fees & Commissions", "amount": round(rp_bank_charges, 2)},
+            {"item": "Paid to Other Sources & Operational Expenses", "sub_detail": "Annex-1 Expenses & Contingency Remittance", "amount": round(rp_other_out, 2)},
+            {"item": "Closing Cash & Bank Balances C/F", "sub_detail": _cash_detail(close_bank1, close_bank2, close_vault), "amount": closing_liquid},
         ]
         tot_receipts = round(sum(r["amount"] for r in receipts), 2)
-
-        # Preliminary payments before closing liquid position
-        # Note: Cash & Carry sales are remitted inside Fund Cash Remitted (Asset Program),
-        # so Direct Asset Costs are 0.0 when Fund to Asset Program tracks Asset remittances.
-        payments = [
-            {"item": "Sales: Cash and Carry", "sub_detail": "Remitted via Asset Program", "amount": 0.0},
-            {"item": "Finance Disbursed (Principal Loans)", "sub_detail": "New Credit Originations", "amount": disbursed_principal},
-            {"item": "Fund Cash Remitted (Head Office & Branch)", "sub_detail": f"Asset: ₦{fund_ho_asset_pay:,.0f}, Main: ₦{fund_ho_main_pay:,.0f}, Branch: ₦{fund_br_pay:,.0f}", "amount": tot_fund_pay},
-            {"item": "Deposit Withdrawals (Savings Payouts)", "sub_detail": "Savings Withdrawals Handed to Clients", "amount": deposit_wth_val},
-            {"item": "Lapse Deposit Returns", "sub_detail": "LAPS Maturities Settled", "amount": lapse_return},
-            {"item": "Bank Charges", "sub_detail": bank_chg_sub or "Commercial Bank Charges", "amount": tot_bank_charges},
-            {"item": "Paid to Other Sources & Operational Expenses", "sub_detail": "Itemized Operational Outflows", "amount": paid_other_sources},
-            {"item": "Closing Liquid Position", "sub_detail": bank_cf_sub or "Statement Balances c/f", "amount": 0.0},
-        ]
-        payments_excl_closing = round(sum(p["amount"] for p in payments[:7]), 2)
-
-        # Closing liquid position in Payments line 8
-        if tot_bank_closing > 0:
-            closing_liquid_cf = round(tot_bank_closing + overdue_cf, 2)
-            closing_liquid_sub = bank_cf_sub or "Statement Balances c/f"
-            if overdue_cf > 0:
-                closing_liquid_sub += f", Overdue C/F: ₦{overdue_cf:,.2f}"
-            bank_accounts_tb = tot_bank_closing
-        else:
-            # Dynamically derive closing liquid position from net cash flow (Cashbook position)
-            closing_liquid_cf = max(0.0, round(tot_receipts - payments_excl_closing, 2))
-            closing_liquid_sub = f"Dynamic Cashbook Position c/f: ₦{closing_liquid_cf:,.2f}"
-            if overdue_cf > 0:
-                closing_liquid_sub += f", Overdue C/F: ₦{overdue_cf:,.2f}"
-            bank_accounts_tb = max(0.0, round(closing_liquid_cf - overdue_cf, 2))
-
-        payments[7]["amount"] = closing_liquid_cf
-        payments[7]["sub_detail"] = closing_liquid_sub
         tot_payments = round(sum(p["amount"] for p in payments), 2)
         variance_rp = round(abs(tot_receipts - tot_payments), 2)
 
-        # 6. Construct Official Trial Balance Rows (Dynamic Zero Hardcoding)
-        tb_rows = [
-            # A: INCOME (Normal Balance: Credit)
-            {"section": "A. INCOME", "item": "Sales Profit", "debit": 0.0, "credit": tb_sales_profit},
-            {"section": "A. INCOME", "item": "Bank interest", "debit": 0.0, "credit": tb_bank_interest},
-            {"section": "A. INCOME", "item": "Retained Earnings", "debit": 0.0, "credit": retained_earnings},
-            {"section": "A. INCOME", "item": "Damages and Fine", "debit": 0.0, "credit": tb_damages},
-            {"section": "A. INCOME", "item": "Passbook", "debit": 0.0, "credit": tb_passbook},
-            {"section": "A. INCOME", "item": "Scraps Sales", "debit": 0.0, "credit": tb_scraps},
-            {"section": "A. INCOME", "item": "Application Fee", "debit": 0.0, "credit": tb_app_fee},
+        live_sched_ov = 0.0
+        try:
+            today_wat = BusinessDateService.get_nigeria_today()
+            eval_d = min(date.fromisoformat(end_d_str), today_wat)
+            snap_ov = OverdueMetricsService.compute_overdue_and_par_snapshot(
+                uow, branch_id=branch_id, evaluation_date=eval_d.isoformat()
+            )
+            live_sched_ov = round(float(snap_ov.get("total_overdue_amount") or 0.0), 2)
+        except Exception:
+            live_sched_ov = 0.0
 
-            # B: EXPENSES (Normal Balance: Debit)
-            {"section": "B. EXPENSES", "item": "Bank Charges", "debit": tb_bank_charges, "credit": 0.0},
-            {"section": "B. EXPENSES", "item": "Personnel Gross Salary", "debit": tb_salary, "credit": 0.0},
-            {"section": "B. EXPENSES", "item": "Office Rent", "debit": tb_rent, "credit": 0.0},
-            {"section": "B. EXPENSES", "item": "Electricity/Gas/Water", "debit": tb_electricity, "credit": 0.0},
-            {"section": "B. EXPENSES", "item": "Stationery/Office Management/Service Staff", "debit": tb_stationery, "credit": 0.0},
-            {"section": "B. EXPENSES", "item": "Entertainment", "debit": tb_entertainment, "credit": 0.0},
-            {"section": "B. EXPENSES", "item": "Community Security", "debit": float(recon_data.get("tb_security") or 0.0), "credit": 0.0},
-            {"section": "B. EXPENSES", "item": "Telephone/Postage", "debit": tb_telephone, "credit": 0.0},
-            {"section": "B. EXPENSES", "item": "Repair Cost (Office)", "debit": tb_repair_office, "credit": 0.0},
-            {"section": "B. EXPENSES", "item": "Repair Cost (Goods)", "debit": float(recon_data.get("tb_repair_goods") or 0.0), "credit": 0.0},
-            {"section": "B. EXPENSES", "item": "Furniture/Signboard", "debit": float(recon_data.get("tb_furniture") or 0.0), "credit": 0.0},
-            {"section": "B. EXPENSES", "item": "Medical", "debit": float(recon_data.get("tb_medical") or 0.0), "credit": 0.0},
-            {"section": "B. EXPENSES", "item": "Transport Allowance", "debit": tb_transport, "credit": 0.0},
-            {"section": "B. EXPENSES", "item": "Trainee Allowance", "debit": float(recon_data.get("tb_trainee") or 0.0), "credit": 0.0},
-            {"section": "B. EXPENSES", "item": "Training Expenses", "debit": tb_training, "credit": 0.0},
-            {"section": "B. EXPENSES", "item": "Charity", "debit": float(recon_data.get("tb_charity") or 0.0), "credit": 0.0},
+        overdue_memo = {
+            "overdue_bf": round(ov_bf_1210, 2),
+            "newly_overdue": round(ov_new_1210, 2),
+            "overdue_recovered": round(ov_rec_1210, 2),
+            "overdue_cf": round(ov_cf_1210, 2),
+            "live_schedule_overdue_cf": live_sched_ov,
+        }
 
-            # C: LIABILITY RESERVED (Normal Balance: Credit)
-            {"section": "C. LIABILITY RESERVED", "item": "Deposit Balance", "debit": 0.0, "credit": closing_savings},
-            {"section": "C. LIABILITY RESERVED", "item": "Lapse Deposit", "debit": 0.0, "credit": 0.0},
-            {"section": "C. LIABILITY RESERVED", "item": "Contingency", "debit": 0.0, "credit": (tb_contingency_val if tb_contingency_val > 0.0 else lapse_deposit_res)},
+        def _nd(c: str) -> float:
+            return cum_net_dr.get(c, 0.0)
 
-            # D: FUND (CASH)
-            {"section": "D. FUND (CASH)", "item": "Head Office (Asset Allocation)", "debit": 0.0, "credit": ho_asset_alloc},
-            {"section": "D. FUND (CASH)", "item": "Head Office (Main)", "debit": tb_fund_ho_main, "credit": 0.0},
-            {"section": "D. FUND (CASH)", "item": "Branch Office", "debit": 0.0, "credit": tb_fund_branch},
-            {"section": "D. FUND (CASH)", "item": "Other Area", "debit": 0.0, "credit": tb_fund_other_area},
-            {"section": "D. FUND (CASH)", "item": "Internal", "debit": 0.0, "credit": tb_fund_internal},
+        def _place(net_dr_val: float) -> tuple[float, float]:
+            val = round(float(net_dr_val or 0.0), 2)
+            if abs(val) < 0.005:
+                return 0.0, 0.0
+            return (val, 0.0) if val > 0 else (0.0, round(abs(val), 2))
 
-            # E: ASSETS (Normal Balance: Debit)
-            {"section": "E. ASSETS", "item": "Credit Balance (Debtors)", "debit": closing_credit, "credit": 0.0},
-            {"section": "E. ASSETS", "item": "Overdue", "debit": overdue_cf, "credit": 0.0},
-            {"section": "E. ASSETS", "item": f"Bank Accounts ({bank_names_str})", "debit": bank_accounts_tb, "credit": 0.0},
-            {"section": "E. ASSETS", "item": "Vault Cash", "debit": cash_in_hand_bf, "credit": 0.0},
-        ]
+        def _tb_row(section: str, item: str, net_dr_val: float, omit_if_zero: bool = False) -> Optional[dict]:
+            dr, cr = _place(net_dr_val)
+            if omit_if_zero and dr == 0.0 and cr == 0.0:
+                return None
+            return {"section": section, "item": item, "debit": dr, "credit": cr}
 
-        for r in tb_rows:
-            r["debit"] = round(float(r["debit"] or 0.0), 2)
-            r["credit"] = round(float(r["credit"] or 0.0), 2)
+        mapped_codes: set[str] = set()
+
+        def _take(*codes: str) -> float:
+            for c in codes:
+                mapped_codes.add(c)
+            return sum(_nd(c) for c in codes)
+
+        tb_rows: List[dict] = []
+
+        # Section A. INCOME & EQUITY
+        sales_profit_nd = _take(*MARKUP_ACCOUNT_CODES) - legacy_3000_markup_cum
+        mapped_codes.add("3000")
+        cutover_nd = _take(CUTOVER_EQUITY_CODE) + legacy_bf_on_3100_net_dr
+        ho_main_nd = _take("3100") - legacy_bf_on_3100_net_dr
+
+        for candidate in [
+            _tb_row("A. INCOME", "Sales Profit", sales_profit_nd),
+            _tb_row("A. INCOME", "Bank Interest", _take(BANK_INTEREST_CODE)),
+            _tb_row("A. INCOME", "Retained Earnings", _take(RETAINED_EARNINGS_CODE)),
+            _tb_row("A. INCOME", "Opening Balance Cutover Equity", cutover_nd, omit_if_zero=True),
+            _tb_row("A. INCOME", "Sale Proceeds of Publications", _take("3031", "3032"), omit_if_zero=True),
+            _tb_row("A. INCOME", "Sales of Passbooks", _take("3041") - legacy_3000_passbook_cum),
+            _tb_row("A. INCOME", "Sales of Old Goods and Scraps", _take("3042")),
+            _tb_row("A. INCOME", "Application Fees", _take("3043") - legacy_3000_app_cum),
+            _tb_row("A. INCOME", "Damages and Fine", _take("3051") - legacy_3000_damage_cum),
+            _tb_row("A. INCOME", "Round-Up Bonus", _take("3052") - legacy_3000_bonus_cum),
+            _tb_row("A. INCOME", "Premium", _take("3053"), omit_if_zero=True),
+            _tb_row("A. INCOME", "Contingency Income", _take("3054") - legacy_3000_cont_cum, omit_if_zero=True),
+            _tb_row("A. INCOME", "Cash and Carry Clearing", _take(CASH_AND_CARRY_CODE), omit_if_zero=True),
+            _tb_row("A. INCOME", "General Fee Income", -legacy_3000_other_cum, omit_if_zero=True),
+        ]:
+            if candidate:
+                tb_rows.append(candidate)
+
+        # Section B. EXPENSES
+        for candidate in [
+            _tb_row("B. EXPENSES", "Bank Charges", _take(BANK_CHARGES_CODE)),
+            _tb_row("B. EXPENSES", "Personnel Gross Salary", _take("4100", "4101", "4102", "4103", "4104", "4105")),
+            _tb_row("B. EXPENSES", "Office Rent", _take("4201")),
+            _tb_row("B. EXPENSES", "Electricity, Gas & Water", _take("4202")),
+            _tb_row("B. EXPENSES", "Stationery & Office Management", _take("4203")),
+            _tb_row("B. EXPENSES", "Entertainment", _take("4204")),
+            _tb_row("B. EXPENSES", "Community Security", _take("4205")),
+            _tb_row("B. EXPENSES", "Telephone & Postage", _take("4206")),
+            _tb_row("B. EXPENSES", "Repair Costs (Office)", _take("4207")),
+            _tb_row("B. EXPENSES", "Repair Costs (Goods)", _take("4208")),
+            _tb_row("B. EXPENSES", "Furniture & Signboard", _take("4209")),
+            _tb_row("B. EXPENSES", "Medical Expenses", _take("4210")),
+            _tb_row("B. EXPENSES", "Service Staff", _take("4211")),
+            _tb_row("B. EXPENSES", "Field Transport & Travel", _take("4301", "4302")),
+            _tb_row("B. EXPENSES", "Trainee Allowance", _take("4401")),
+            _tb_row("B. EXPENSES", "Training Expenses", _take("4402")),
+            _tb_row("B. EXPENSES", "Charity", _take("4403")),
+            _tb_row("B. EXPENSES", "Contingency Expense", _take("4404")),
+            _tb_row("B. EXPENSES", "General Office Expense", _take("4000"), omit_if_zero=True),
+        ]:
+            if candidate:
+                tb_rows.append(candidate)
+
+        # Section C. LIABILITY RESERVED
+        for candidate in [
+            _tb_row("C. LIABILITY RESERVED", "Deposit Balance", _take(*DEPOSIT_LIABILITY_CODES)),
+            _tb_row("C. LIABILITY RESERVED", "Lapse Deposit", _take(LAPS_LIABILITY_CODE)),
+            _tb_row("C. LIABILITY RESERVED", "Contingency Reserve", _take(CONTINGENCY_RESERVE_CODE)),
+            _tb_row("C. LIABILITY RESERVED", "Staff Warranty Deposit", _take(*STAFF_WARRANTY_CODES), omit_if_zero=True),
+        ]:
+            if candidate:
+                tb_rows.append(candidate)
+
+        # Section D. FUND (CASH) — Dynamic natural Dr/Cr placement (NEVER negative, NEVER hardcoded)
+        for candidate in [
+            _tb_row("D. FUND (CASH)", "Head Office (Asset)", _take("3110")),
+            _tb_row("D. FUND (CASH)", "Head Office (Main)", ho_main_nd),
+            _tb_row("D. FUND (CASH)", "Branch Office", _take("3120")),
+            _tb_row("D. FUND (CASH)", "Other Area", _take("3130")),
+            _tb_row("D. FUND (CASH)", "Internal Fund", _take("3140")),
+        ]:
+            if candidate:
+                tb_rows.append(candidate)
+
+        # Section E. ASSETS
+        for candidate in [
+            _tb_row("E. ASSETS", "Performing Credit Balance", _take(PERFORMING_LOAN_ACCOUNT)),
+            _tb_row("E. ASSETS", "Overdue Loans Receivable", _take(OVERDUE_LOAN_ACCOUNT)),
+            _tb_row("E. ASSETS", "Asset Inventory", _take("1300"), omit_if_zero=True),
+            _tb_row("E. ASSETS", bank1_label, _take(*BANK1_CODES)),
+            _tb_row("E. ASSETS", bank2_label, _take(*BANK2_CODES), omit_if_zero=True),
+            _tb_row("E. ASSETS", "Vault Cash", _take("1000")),
+        ]:
+            if candidate:
+                tb_rows.append(candidate)
+
+        unmapped_nd = sum(v for k, v in cum_net_dr.items() if k not in mapped_codes)
+        if abs(unmapped_nd) >= 0.01:
+            tb_rows.append(_tb_row("A. INCOME", "Other Unclassified Accounts", unmapped_nd))
 
         tot_tb_debits = round(sum(r["debit"] for r in tb_rows), 2)
         tot_tb_credits = round(sum(r["credit"] for r in tb_rows), 2)
         tb_diff = round(abs(tot_tb_debits - tot_tb_credits), 2)
         df_tb = pd.DataFrame(tb_rows)
 
-        # Build Side-by-Side DataFrame
         max_len = max(len(receipts), len(payments))
         rp_combined = []
         for i in range(max_len):
@@ -2133,9 +2604,12 @@ class ReportService:
             })
         df_rp = pd.DataFrame(rp_combined)
 
-        # 7. Generate Statement A (Monthly Deposit Statement) & Statement B (Monthly Credit Statement)
-        deposit_statement = ReportService.get_monthly_deposit_statement(uow, branch_id, year, month, officer_name=officer_name, product_name=product_name)
-        credit_statement = ReportService.get_monthly_credit_statement(uow, branch_id, year, month, officer_name=officer_name, product_name=product_name)
+        deposit_statement = ReportService.get_monthly_deposit_statement(
+            uow, branch_id, year, month, officer_name=officer_name, product_name=product_name
+        )
+        credit_statement = ReportService.get_monthly_credit_statement(
+            uow, branch_id, year, month, officer_name=officer_name, product_name=product_name
+        )
 
         return {
             "branch_name": branch_name,
@@ -2148,8 +2622,8 @@ class ReportService:
                 "total_debits": tot_tb_debits,
                 "total_credits": tot_tb_credits,
                 "variance": tb_diff,
-                "is_balanced": (tb_diff == 0.0),
-                "dataframe": df_tb
+                "is_balanced": (tb_diff < 0.01),
+                "dataframe": df_tb,
             },
             "receipts_and_payments": {
                 "receipts": receipts,
@@ -2157,117 +2631,12 @@ class ReportService:
                 "total_receipts": tot_receipts,
                 "total_payments": tot_payments,
                 "variance": variance_rp,
-                "dataframe": df_rp
+                "overdue_movement_memo": overdue_memo,
+                "dataframe": df_rp,
             },
+            "overdue_movement_memo": overdue_memo,
             "deposit_statement": deposit_statement,
-            "credit_statement": credit_statement
-        }
-
-    @staticmethod
-    def get_annex_1_details(
-        uow: UnitOfWork,
-        branch_id: str,
-        year: int,
-        month: int
-    ) -> Dict[str, Any]:
-        """
-        Builds Annex-1: Detailed Sundry Receipts & Operating Expenses Analysis.
-        Matches Paper Image 4 & Image 8 statutory schedules.
-        Receipts: RC1 (Passbook), RC2 (Application Fees), RC3 (Scraps / Bonus).
-        Payments: PA (Personnel), PB (Office Running Costs), PC (Transport), PD (Training).
-        """
-        import calendar
-        recon_data = ReportService.get_monthly_statement_reconciliation(uow, branch_id, year, month)
-        prev_year = year if month > 1 else year - 1
-        prev_month = month - 1 if month > 1 else 12
-        prev_data = ReportService.get_monthly_statement_reconciliation(uow, branch_id, prev_year, prev_month)
-
-        def resolve_ytd_and_monthly(entered_val: float, prev_val: float) -> tuple[float, float]:
-            if entered_val >= prev_val and prev_val > 0:
-                ytd = entered_val
-                monthly = entered_val - prev_val
-            elif entered_val > 0:
-                monthly = entered_val
-                ytd = prev_val + entered_val
-            else:
-                ytd = prev_val
-                monthly = 0.0
-            return round(ytd, 2), round(monthly, 2)
-
-        # Inflows / Sundry Receipts
-        _, m_passbook = resolve_ytd_and_monthly(float(recon_data.get("tb_passbook") or 0.0), float(prev_data.get("tb_passbook") or 0.0))
-        _, m_app_fee = resolve_ytd_and_monthly(float(recon_data.get("tb_application_fee") or 0.0), float(prev_data.get("tb_application_fee") or 0.0))
-        _, m_scraps = resolve_ytd_and_monthly(float(recon_data.get("tb_scraps_sales") or 0.0), float(prev_data.get("tb_scraps_sales") or 0.0))
-        _, m_damages = resolve_ytd_and_monthly(float(recon_data.get("tb_damages_fine") or 0.0), float(prev_data.get("tb_damages_fine") or 0.0))
-
-        sundry_receipts = [
-            {"code": "RC1", "name": "Passbook Sales", "amount": m_passbook},
-            {"code": "RC2", "name": "Application Fees", "amount": m_app_fee},
-            {"code": "RC3", "name": "Scraps / Bonus Sales", "amount": m_scraps},
-        ]
-        if m_damages > 0:
-            sundry_receipts.append({"code": "RC4", "name": "Damages & Fines", "amount": m_damages})
-
-        tot_receipts = round(sum(r["amount"] for r in sundry_receipts), 2)
-
-        # Outflows / Sundry Operating Expenses
-        _, m_salary = resolve_ytd_and_monthly(float(recon_data.get("tb_salary") or 0.0), float(prev_data.get("tb_salary") or 0.0))
-        _, m_rent = resolve_ytd_and_monthly(float(recon_data.get("tb_rent") or 0.0), float(prev_data.get("tb_rent") or 0.0))
-        _, m_elec = resolve_ytd_and_monthly(float(recon_data.get("tb_electricity") or 0.0), float(prev_data.get("tb_electricity") or 0.0))
-        _, m_stat = resolve_ytd_and_monthly(float(recon_data.get("tb_stationery") or 0.0), float(prev_data.get("tb_stationery") or 0.0))
-        _, m_ent = resolve_ytd_and_monthly(float(recon_data.get("tb_entertainment") or 0.0), float(prev_data.get("tb_entertainment") or 0.0))
-        _, m_tel = resolve_ytd_and_monthly(float(recon_data.get("tb_telephone") or 0.0), float(prev_data.get("tb_telephone") or 0.0))
-        _, m_rep = resolve_ytd_and_monthly(float(recon_data.get("tb_repair_office") or 0.0), float(prev_data.get("tb_repair_office") or 0.0))
-        _, m_trans = resolve_ytd_and_monthly(float(recon_data.get("tb_transport") or 0.0), float(prev_data.get("tb_transport") or 0.0))
-        _, m_train = resolve_ytd_and_monthly(float(recon_data.get("tb_training") or 0.0), float(prev_data.get("tb_training") or 0.0))
-        _, m_other = resolve_ytd_and_monthly(float(recon_data.get("tb_other_expenses") or 0.0), float(prev_data.get("tb_other_expenses") or 0.0))
-
-        # Groups
-        pa_items = [{"code": "PA1", "name": "Gross Salaries & Wages", "amount": m_salary}]
-        pa_subtotal = round(m_salary, 2)
-
-        pb_items = [
-            {"code": "PB2", "name": "Electricity & Utilities", "amount": m_elec},
-            {"code": "PB3", "name": "Printing & Stationery", "amount": m_stat},
-            {"code": "PB4", "name": "Entertainment", "amount": m_ent},
-            {"code": "PB6", "name": "Telephone, Internet & Postage", "amount": m_tel},
-        ]
-        if m_rep > 0:
-            pb_items.append({"code": "PB10", "name": "Office Repairs & Maintenance", "amount": m_rep})
-        if m_rent > 0:
-            pb_items.append({"code": "PB11", "name": "Rent & Rates", "amount": m_rent})
-        if m_other > 0:
-            pb_items.append({"code": "PB12", "name": "Other Office Running Expenses", "amount": m_other})
-        pb_subtotal = round(sum(i["amount"] for i in pb_items), 2)
-
-        pc_items = [{"code": "PC1", "name": "Field Transportation / Travel Allowance", "amount": m_trans}]
-        pc_subtotal = round(m_trans, 2)
-
-        pd_items = [{"code": "PD1", "name": "Staff Training & Capacity Building", "amount": m_train}]
-        pd_subtotal = round(m_train, 2)
-
-        groups = [
-            {"category_code": "PA", "category_name": "Personnel Costs", "subtotal": pa_subtotal, "items": pa_items},
-            {"category_code": "PB", "category_name": "Office Running Costs", "subtotal": pb_subtotal, "items": pb_items},
-            {"category_code": "PC", "category_name": "Logistics & Field Costs", "subtotal": pc_subtotal, "items": pc_items},
-            {"category_code": "PD", "category_name": "Staff Development & Training", "subtotal": pd_subtotal, "items": pd_items},
-        ]
-
-        tot_payments = round(pa_subtotal + pb_subtotal + pc_subtotal + pd_subtotal, 2)
-
-        res_b = uow.client.table("branches").select("name").eq("branch_id", branch_id).execute()
-        b_name = res_b.data[0]["name"] if res_b.data else "Branch"
-        month_label = f"{calendar.month_name[month]} {year}"
-
-        return {
-            "branch_name": b_name,
-            "year": year,
-            "month": month,
-            "month_label": month_label,
-            "sundry_receipts": sundry_receipts,
-            "total_sundry_receipts": tot_receipts,
-            "sundry_payments_groups": groups,
-            "total_sundry_payments": tot_payments
+            "credit_statement": credit_statement,
         }
 
     @staticmethod
@@ -2382,7 +2751,7 @@ class ReportService:
                 prev = None
 
         # 1b. If no prior month M-1 baseline, check if this exact month has a stored statutory return (pre-September 2026 cutover baseline only)
-        if prev is None and (year < 2026 or (year == 2026 and month <= 8)) and not target_officer_id and not target_product_id:
+        if False:
             try:
                 res_curr = uow.client.table("monthly_statement_reconciliations") \
                     .select("data") \
@@ -2413,7 +2782,7 @@ class ReportService:
         # Check if Month M-1 live statement exists, or dynamically calculate baseline prior to s_str
         if prev is None:
             can_rollover = False
-            if (year > 2026 or (year == 2026 and month > 9)) and not target_officer_id and not target_product_id:
+            if False:
                 try:
                     prev_stmt = ReportService.get_monthly_deposit_statement(
                         uow, branch_id, prev_year, prev_month, officer_name=officer_name, product_name=product_name
@@ -2464,7 +2833,7 @@ class ReportService:
                         continue
                     p_d = str(s.get("posting_date") or "")[:10]
                     ref = str(s.get("reference") or "")
-                    if str(cid) in clients_with_bf_ref and (ref.startswith("ONBOARDING") or p_d == "1970-01-01" or (ref != "OPENING-SAVINGS-BF" and p_d < "2026-08-31")):
+                    if str(cid) in clients_with_bf_ref and (ref.startswith("ONBOARDING") or p_d == "1970-01-01"):
                         continue
 
                     cyc = target_product_cycle or get_cycle(cid)
@@ -2742,7 +3111,7 @@ class ReportService:
                 prev = None
 
         # 1b. If no prior month M-1 baseline, check if this exact month has a stored statutory return (pre-September 2026 cutover baseline only)
-        if prev is None and (year < 2026 or (year == 2026 and month <= 8)) and not target_officer_id and not target_product_id:
+        if False:
             try:
                 res_curr = uow.client.table("monthly_statement_reconciliations") \
                     .select("data") \
@@ -2806,7 +3175,7 @@ class ReportService:
         # Check if Month M-1 live statement exists, or dynamically calculate baseline prior to s_str
         if prev is None:
             can_rollover = False
-            if (year > 2026 or (year == 2026 and month > 9)) and not target_officer_id and not target_product_id:
+            if False:
                 try:
                     prev_stmt = ReportService.get_monthly_credit_statement(
                         uow, branch_id, prev_year, prev_month, officer_name=officer_name, product_name=product_name
@@ -3076,6 +3445,161 @@ class ReportService:
         return {"rows": rows}
 
     @staticmethod
+    def _fetch_monthly_cashbook_rows(uow: UnitOfWork, branch_id: str, year: int, month: int) -> List[dict]:
+        import calendar
+        start_d_str = f"{year:04d}-{month:02d}-01"
+        last_d = calendar.monthrange(year, month)[1]
+        end_d_str = f"{year:04d}-{month:02d}-{last_d:02d}"
+        try:
+            q = (
+                uow.client.table("master_cashbook")
+                .select("*")
+                .eq("branch_id", branch_id)
+                .gte("date", start_d_str)
+                .lte("date", end_d_str)
+                .order("date", desc=False)
+            )
+            rows = fetch_all_paginated(q)
+            return [r for r in (rows or []) if isinstance(r, dict)]
+        except Exception:
+            return []
+
+    @staticmethod
+    def generate_monthly_master_cashbook_pdf(
+        uow: UnitOfWork,
+        branch_id: str,
+        year: int,
+        month: int,
+    ) -> bytes:
+        """
+        Generates a Landscape A4 printable Monthly Master Cashbook PDF.
+        Zero emojis, zero raw GL codes, ASCII-safe NGN currency formatting.
+        """
+        import fitz
+        import calendar
+
+        res_b = uow.client.table("branches").select("name").eq("branch_id", branch_id).execute()
+        branch_name = res_b.data[0]["name"] if res_b.data else "Branch"
+        month_label = f"{calendar.month_name[month]} {year}"
+        rows = ReportService._fetch_monthly_cashbook_rows(uow, branch_id, year, month)
+
+        c_navy = (2 / 255, 44 / 255, 34 / 255)
+        c_dark = (15 / 255, 23 / 255, 42 / 255)
+        c_muted = (100 / 255, 116 / 255, 139 / 255)
+        c_bg = (248 / 255, 250 / 255, 252 / 255)
+        c_border = (203 / 255, 213 / 255, 225 / 255)
+
+        def fmt_short(v) -> str:
+            try:
+                return f"{float(v or 0.0):,.0f}"
+            except Exception:
+                return "0"
+
+        doc = fitz.open()
+        cols = [
+            ("Date", 24, 52),
+            ("Open", 78, 52),
+            ("Savings", 132, 50),
+            ("Repay", 184, 52),
+            ("Fees", 238, 46),
+            ("Funds In", 286, 52),
+            ("Bank WD", 340, 50),
+            ("Tot In", 392, 54),
+            ("Disb.", 448, 52),
+            ("Sav WD", 502, 48),
+            ("Salary", 552, 48),
+            ("Off Exp", 602, 46),
+            ("Funds Out", 650, 52),
+            ("Bank Dep", 704, 52),
+            ("Closing", 758, 60),
+        ]
+
+        def _new_page():
+            p = doc.new_page(width=842, height=595)
+            p.draw_rect(fitz.Rect(20, 20, 822, 64), color=c_navy, fill=c_navy)
+            p.insert_text((32, 42), "ICARE CORE BANKING - MONTHLY MASTER CASHBOOK", fontsize=13, color=(1, 1, 1), fontname="helv")
+            p.insert_text((32, 56), f"Branch: {branch_name}  |  Period: {month_label}", fontsize=9, color=(203 / 255, 213 / 255, 225 / 255), fontname="helv")
+            p.draw_rect(fitz.Rect(20, 74, 822, 92), color=c_border, fill=c_bg)
+            for label, x, _ in cols:
+                p.insert_text((x, 86), label, fontsize=7.5, color=c_navy, fontname="helv")
+            return p
+
+        page = _new_page()
+        y = 106
+        totals = {k: 0.0 for k in ("sav", "rep", "fees", "fin", "bwd", "tin", "disb", "swd", "sal", "exp", "fout", "bdep")}
+        first_open = float(rows[0].get("opening_balance") or 0.0) if rows else 0.0
+        last_close = float(rows[-1].get("closing_balance") or 0.0) if rows else 0.0
+
+        if not rows:
+            page.insert_text((32, y + 12), "No daily Master Cashbook records recorded for this period.", fontsize=9, color=c_muted, fontname="helv")
+        else:
+            for idx, r in enumerate(rows):
+                if y > 530:
+                    page = _new_page()
+                    y = 106
+                if idx % 2 == 1:
+                    page.draw_rect(fitz.Rect(20, y - 9, 822, y + 5), color=None, fill=c_bg)
+                sav = float(r.get("savings_deposit") or 0.0)
+                rep = sum(float(r.get(k) or 0.0) for k in ("rep_daily", "rep_120_days", "rep_12_weeks", "rep_24_weeks", "rep_monthly"))
+                fees = sum(float(r.get(k) or 0.0) for k in ("daily_11_pct", "daily_20_pct", "weekly_11_pct", "weekly_20_pct", "risk_premium_returns", "app_fee", "passbook", "bonus", "credit_form_damage"))
+                fin = sum(float(r.get(k) or 0.0) for k in ("funds_received_ho", "funds_received_other_branch", "funds_received_other_area", "loan_received_asset"))
+                bwd = float(r.get("bank_withdrawal") or 0.0)
+                tin = float(r.get("total_inflows") or 0.0)
+                disb = sum(float(r.get(k) or 0.0) for k in ("disb_60d", "disb_120d", "disb_12w", "disb_24w", "disb_mth"))
+                swd = max(float(r.get("product_withdrawal") or 0.0), float(r.get("savings_withdrawal") or 0.0))
+                sal = float(r.get("staff_salaries") or 0.0)
+                exp = float(r.get("office_expenses") or 0.0)
+                fout = sum(float(r.get(k) or 0.0) for k in ("fund_transferred_ho", "fund_transferred_other_branch", "fund_to_other_area", "fund_to_asset_program"))
+                bdep = float(r.get("bank_deposit") or 0.0)
+                cls_b = float(r.get("closing_balance") or 0.0)
+                op_b = float(r.get("opening_balance") or 0.0)
+
+                vals = [
+                    str(r.get("date") or "")[:10],
+                    fmt_short(op_b), fmt_short(sav), fmt_short(rep), fmt_short(fees),
+                    fmt_short(fin), fmt_short(bwd), fmt_short(tin),
+                    fmt_short(disb), fmt_short(swd), fmt_short(sal), fmt_short(exp),
+                    fmt_short(fout), fmt_short(bdep), fmt_short(cls_b),
+                ]
+                for (_, x, _), val_txt in zip(cols, vals):
+                    page.insert_text((x, y), val_txt, fontsize=6.8, color=c_dark, fontname="helv")
+                totals["sav"] += sav
+                totals["rep"] += rep
+                totals["fees"] += fees
+                totals["fin"] += fin
+                totals["bwd"] += bwd
+                totals["tin"] += (tin - op_b)
+                totals["disb"] += disb
+                totals["swd"] += swd
+                totals["sal"] += sal
+                totals["exp"] += exp
+                totals["fout"] += fout
+                totals["bdep"] += bdep
+                y += 14
+
+            page.draw_rect(fitz.Rect(20, y - 6, 822, y + 10), color=c_navy, fill=c_bg)
+            tot_vals = [
+                "MONTH TOT",
+                fmt_short(first_open), fmt_short(totals["sav"]), fmt_short(totals["rep"]),
+                fmt_short(totals["fees"]), fmt_short(totals["fin"]), fmt_short(totals["bwd"]),
+                fmt_short(first_open + totals["tin"]), fmt_short(totals["disb"]),
+                fmt_short(totals["swd"]), fmt_short(totals["sal"]), fmt_short(totals["exp"]),
+                fmt_short(totals["fout"]), fmt_short(totals["bdep"]), fmt_short(last_close),
+            ]
+            for (_, x, _), val_txt in zip(cols, tot_vals):
+                page.insert_text((x, y + 5), val_txt, fontsize=6.6, color=c_navy, fontname="helv")
+
+        total_pages = len(doc)
+        for p_idx, p in enumerate(doc):
+            p.draw_line(fitz.Point(32, 558), fitz.Point(240, 558), color=c_muted)
+            p.insert_text((32, 569), "Branch Manager Signature & Date", fontsize=7.5, color=c_muted, fontname="helv")
+            p.draw_line(fitz.Point(300, 558), fitz.Point(510, 558), color=c_muted)
+            p.insert_text((300, 569), "Area Manager Verification & Date", fontsize=7.5, color=c_muted, fontname="helv")
+            p.insert_text((730, 569), f"Page {p_idx + 1} of {total_pages}", fontsize=7.5, color=c_muted, fontname="helv")
+
+        return doc.tobytes()
+
+    @staticmethod
     def generate_monthly_executive_pdf(
         uow: UnitOfWork,
         branch_id: str,
@@ -3084,136 +3608,309 @@ class ReportService:
         officer_name: Optional[str] = None,
         product_name: Optional[str] = None
     ) -> bytes:
-        """Generates an official paper-grade executive monthly financial statement PDF using PyMuPDF (fitz)."""
+        """
+        Generates a multi-page printable Official Monthly Financial Package PDF:
+        Page 1: Monthly Report on Receipts & Payments Account + Overdue Movement Memo + Sign-Off
+        Page 2: Annex-1 Details of Monthly Other Receipts & Payments Account
+        Page 3: Official Cumulative Trial Balance (Sections A-E)
+        Page 4: Monthly Master Cashbook Summary & Deposit/Credit Statements Summary
+        Zero emojis, zero raw GL codes, zero hardcoded placeholder figures.
+        """
         import fitz
         import calendar
 
-        parity_data = ReportService.get_monthly_parity_matrix(
-            uow, branch_id=branch_id, year=year, month=month, officer_name=officer_name, product_name=product_name
-        )
         stmts_data = ReportService.get_official_trial_balance_and_receipts_payments(
             uow, branch_id=branch_id, year=year, month=month, officer_name=officer_name, product_name=product_name
         )
+        annex_data = ReportService.get_annex_1_details(uow, branch_id=branch_id, year=year, month=month)
+        parity_data = ReportService.get_monthly_parity_matrix(
+            uow, branch_id=branch_id, year=year, month=month, officer_name=officer_name, product_name=product_name
+        )
+        cb_rows = ReportService._fetch_monthly_cashbook_rows(uow, branch_id, year, month)
 
-        cards = parity_data.get("summary_cards", {})
-        branch_name = parity_data.get("branch_name", "Branch")
+        branch_name = stmts_data.get("branch_name", "Branch")
+        area_name = stmts_data.get("area_name", "")
         month_label = f"{calendar.month_name[month]} {year}"
 
-        doc = fitz.open()
-        page = doc.new_page(width=595, height=842) # A4
+        c_navy = (2 / 255, 44 / 255, 34 / 255)
+        c_green = (4 / 255, 120 / 255, 87 / 255)
+        c_red = (185 / 255, 28 / 255, 28 / 255)
+        c_dark = (15 / 255, 23 / 255, 42 / 255)
+        c_muted = (100 / 255, 116 / 255, 139 / 255)
+        c_bg = (248 / 255, 250 / 255, 252 / 255)
+        c_border = (226 / 255, 232 / 255, 240 / 255)
 
-        # Institutional Palette
-        c_emerald_dark = (2/255, 44/255, 34/255)
-        c_emerald_accent = (16/255, 185/255, 129/255)
-        c_text_dark = (15/255, 23/255, 42/255)
-        c_text_muted = (100/255, 116/255, 139/255)
-        c_bg_light = (248/255, 250/255, 252/255)
-        c_border = (226/255, 232/255, 240/255)
-
-        def fmt(val):
+        def fmt(val) -> str:
             try:
-                num = float(val or 0)
-                return f"NGN {num:,.2f}"
+                return f"NGN {float(val or 0.0):,.2f}"
             except Exception:
                 return "NGN 0.00"
 
-        # 1. Official Header Bar
-        page.draw_rect(fitz.Rect(30, 30, 565, 80), color=c_emerald_dark, fill=c_emerald_dark)
-        page.insert_text((45, 54), "ICARE CORE BANKING SYSTEM", fontsize=15, color=(1, 1, 1), fontname="helv")
-        page.insert_text((45, 70), "Official Monthly Executive Financial Statement", fontsize=10, color=(167/255, 243/255, 208/255), fontname="helv")
-        page.insert_text((385, 54), f"PERIOD: {month_label.upper()}", fontsize=9.5, color=(1, 1, 1), fontname="helv")
-        page.insert_text((385, 70), f"BRANCH: {branch_name.upper()} BRANCH", fontsize=9.5, color=(203/255, 213/255, 225/255), fontname="helv")
+        def _header(p, subtitle: str):
+            p.draw_rect(fitz.Rect(28, 24, 567, 74), color=c_navy, fill=c_navy)
+            p.insert_text((40, 46), "ICARE CORE BANKING SYSTEM", fontsize=14, color=(1, 1, 1), fontname="helv")
+            p.insert_text((40, 62), subtitle, fontsize=9.5, color=(167 / 255, 243 / 255, 208 / 255), fontname="helv")
+            p.insert_text((390, 46), f"PERIOD: {month_label.upper()}", fontsize=8.8, color=(1, 1, 1), fontname="helv")
+            area_tag = f" ({area_name})" if area_name else ""
+            p.insert_text((390, 62), f"BRANCH: {branch_name.upper()}{area_tag}", fontsize=8.2, color=(203 / 255, 213 / 255, 225 / 255), fontname="helv")
 
-        # 2. Executive Highlights Box
-        page.draw_rect(fitz.Rect(30, 95, 565, 235), color=c_border, fill=c_bg_light)
-        page.insert_text((45, 115), "1. EXECUTIVE SUMMARY & KEY FINANCIAL RATIOS", fontsize=11, color=c_emerald_dark, fontname="helv")
+        doc = fitz.open()
 
-        gl_status = "[BALANCED] Debits == Credits" if cards.get("is_gl_balanced", True) else "[OUT OF BALANCE]"
+        # ---------------- PAGE 1: RECEIPTS & PAYMENTS + OVERDUE MEMO + SIGN-OFF ----------------
+        p1 = doc.new_page(width=595, height=842)
+        _header(p1, "Monthly Report on Receipts & Payments Account")
 
-        metrics = [
-            ("Principal Disbursed", fmt(cards.get("disbursed_principal")), "Net Active Credit", fmt(cards.get("net_active_credit"))),
-            ("Upfront Fees (5%)", fmt(cards.get("upfront_fees")), "Period Collections", fmt(cards.get("collections"))),
-            ("Closing Credit Portfolio", fmt(cards.get("closing_credit")), "Closing Savings Balance", fmt(cards.get("closing_savings"))),
-            ("Transit Bank Deposits", fmt(cards.get("bank_deposits")), "GL Balance Integrity", gl_status),
-        ]
-
-        y = 135
-        for m in metrics:
-            page.insert_text((45, y), m[0], fontsize=8.5, color=c_text_muted, fontname="helv")
-            page.insert_text((180, y), m[1], fontsize=8.5, color=c_text_dark, fontname="helv")
-            page.insert_text((315, y), m[2], fontsize=8.5, color=c_text_muted, fontname="helv")
-            page.insert_text((440, y), m[3], fontsize=8.5, color=(4/255, 120/255, 87/255) if "BALANCED" in m[3] else c_text_dark, fontname="helv")
-            y += 24
-            page.draw_line(fitz.Point(45, y - 10), fitz.Point(550, y - 10), color=c_border)
-
-        # 3. Receipts & Payments Cashbook Summary
         rp = stmts_data.get("receipts_and_payments", {})
-        page.draw_rect(fitz.Rect(30, 250, 565, 410), color=c_border, fill=(1, 1, 1))
-        page.insert_text((45, 270), "2. RECEIPTS & PAYMENTS CASHBOOK SUMMARY (PRIMARY VAULT LEDGER)", fontsize=11, color=c_emerald_dark, fontname="helv")
+        receipts = rp.get("receipts", [])
+        payments = rp.get("payments", [])
 
-        page.draw_rect(fitz.Rect(45, 280, 290, 300), color=c_border, fill=c_bg_light)
-        page.insert_text((55, 294), "CASH RECEIPTS (INFLOWS)", fontsize=9, color=c_emerald_dark, fontname="helv")
-        page.draw_rect(fitz.Rect(305, 280, 550, 300), color=c_border, fill=c_bg_light)
-        page.insert_text((315, 294), "CASH PAYMENTS (OUTFLOWS)", fontsize=9, color=c_emerald_dark, fontname="helv")
+        p1.draw_rect(fitz.Rect(28, 90, 294, 112), color=c_border, fill=c_bg)
+        p1.insert_text((36, 104), "RECEIPTS (INFLOWS)", fontsize=8.8, color=c_navy, fontname="helv")
+        p1.insert_text((228, 104), "AMOUNT", fontsize=8.2, color=c_navy, fontname="helv")
 
-        rp_lines = [
-            ("• Loan Repayments", fmt(cards.get("collections")), "• Loan Disbursements", fmt(cards.get("disbursed_principal"))),
-            ("• Savings Deposits", fmt(cards.get("savings_deposits")), "• Savings Withdrawals", fmt(cards.get("savings_withdrawals"))),
-            ("• Bank Withdrawals", "NGN 0.00", "• Transit Bank Deposits", fmt(cards.get("bank_deposits"))),
-            ("• Total Inflows", fmt(rp.get("total_receipts", 0)), "• Total Outflows", fmt(rp.get("total_payments", 0))),
+        p1.draw_rect(fitz.Rect(301, 90, 567, 112), color=c_border, fill=c_bg)
+        p1.insert_text((309, 104), "PAYMENTS (OUTFLOWS)", fontsize=8.8, color=c_navy, fontname="helv")
+        p1.insert_text((500, 104), "AMOUNT", fontsize=8.2, color=c_navy, fontname="helv")
+
+        max_rows = max(len(receipts), len(payments))
+        y = 126
+        for idx in range(max_rows):
+            if idx % 2 == 1:
+                p1.draw_rect(fitz.Rect(28, y - 10, 567, y + 18), color=None, fill=c_bg)
+            if idx < len(receipts):
+                ri = receipts[idx]
+                p1.insert_text((36, y), str(ri.get("item") or "")[:34], fontsize=7.6, color=c_dark, fontname="helv")
+                p1.insert_text((36, y + 10), str(ri.get("sub_detail") or "")[:50], fontsize=6.2, color=c_muted, fontname="helv")
+                p1.insert_text((206, y + 2), fmt(ri.get("amount")), fontsize=7.4, color=c_dark, fontname="helv")
+            if idx < len(payments):
+                pi = payments[idx]
+                p1.insert_text((309, y), str(pi.get("item") or "")[:34], fontsize=7.6, color=c_dark, fontname="helv")
+                p1.insert_text((309, y + 10), str(pi.get("sub_detail") or "")[:50], fontsize=6.2, color=c_muted, fontname="helv")
+                p1.insert_text((479, y + 2), fmt(pi.get("amount")), fontsize=7.4, color=c_dark, fontname="helv")
+            p1.draw_line(fitz.Point(28, y + 18), fitz.Point(567, y + 18), color=c_border)
+            y += 30
+
+        p1.draw_rect(fitz.Rect(28, y - 8, 567, y + 14), color=c_navy, fill=c_bg)
+        p1.insert_text((36, y + 6), "TOTAL RECEIPTS", fontsize=8.4, color=c_navy, fontname="helv")
+        p1.insert_text((200, y + 6), fmt(rp.get("total_receipts")), fontsize=8.2, color=c_navy, fontname="helv")
+        p1.insert_text((309, y + 6), "TOTAL PAYMENTS", fontsize=8.4, color=c_navy, fontname="helv")
+        p1.insert_text((474, y + 6), fmt(rp.get("total_payments")), fontsize=8.2, color=c_navy, fontname="helv")
+        y += 28
+
+        rp_var = float(rp.get("variance") or 0.0)
+        p1.insert_text(
+            (36, y),
+            f"Receipts & Payments Variance: {fmt(rp_var)} ({'BALANCED' if rp_var < 0.01 else 'REVIEW REQUIRED'})",
+            fontsize=8.2,
+            color=(c_green if rp_var < 0.01 else c_red),
+            fontname="helv",
+        )
+        y += 20
+
+        memo = stmts_data.get("overdue_movement_memo") or {}
+        p1.draw_rect(fitz.Rect(28, y, 567, y + 84), color=c_border, fill=c_bg)
+        p1.insert_text((40, y + 18), "OVERDUE MOVEMENT MEMO (NON-CASH - PHYSICAL CASH & BANK EXCLUDED)", fontsize=9, color=c_navy, fontname="helv")
+        memo_cols = [
+            ("Opening Overdue B/F", fmt(memo.get("overdue_bf")), 40),
+            ("Newly Overdue", fmt(memo.get("newly_overdue")), 172),
+            ("Overdue Recovered", fmt(memo.get("overdue_recovered")), 304),
+            ("Closing Overdue C/F", fmt(memo.get("overdue_cf")), 436),
         ]
+        for lbl, val_s, mx in memo_cols:
+            p1.insert_text((mx, y + 40), lbl, fontsize=7.6, color=c_muted, fontname="helv")
+            p1.insert_text((mx, y + 54), val_s, fontsize=8.6, color=c_dark, fontname="helv")
+        p1.insert_text(
+            (40, y + 73),
+            f"Live Schedule Overdue Position (Memo Reference): {fmt(memo.get('live_schedule_overdue_cf'))}",
+            fontsize=7.4,
+            color=c_muted,
+            fontname="helv",
+        )
+        y += 106
 
-        y = 320
-        for r in rp_lines:
-            page.insert_text((55, y), r[0], fontsize=8.5, color=c_text_dark, fontname="helv")
-            page.insert_text((195, y), r[1], fontsize=8.5, color=c_text_dark, fontname="helv")
-            page.insert_text((315, y), r[2], fontsize=8.5, color=c_text_dark, fontname="helv")
-            page.insert_text((455, y), r[3], fontsize=8.5, color=c_text_dark, fontname="helv")
-            y += 20
+        sign_y = max(y, 620)
+        p1.draw_rect(fitz.Rect(28, sign_y, 290, sign_y + 132), color=c_border, fill=c_bg)
+        p1.insert_text((40, sign_y + 20), "BRANCH MANAGER CERTIFICATION", fontsize=8.6, color=c_navy, fontname="helv")
+        p1.insert_text((40, sign_y + 38), "I certify that these monthly books, cash balances,", fontsize=7.5, color=c_muted, fontname="helv")
+        p1.insert_text((40, sign_y + 50), "and statements agree with underlying branch records.", fontsize=7.5, color=c_muted, fontname="helv")
+        p1.draw_line(fitz.Point(40, sign_y + 102), fitz.Point(272, sign_y + 102), color=c_muted)
+        p1.insert_text((40, sign_y + 116), "Signature / Date:", fontsize=7.5, color=c_muted, fontname="helv")
 
-        # 4. Deposit & Credit Portfolio Breakdown
-        page.draw_rect(fitz.Rect(30, 425, 565, 555), color=c_border, fill=c_bg_light)
-        page.insert_text((45, 445), "3. DEPOSIT & CREDIT PORTFOLIO BREAKDOWN", fontsize=11, color=c_emerald_dark, fontname="helv")
+        p1.draw_rect(fitz.Rect(305, sign_y, 567, sign_y + 132), color=c_border, fill=c_bg)
+        p1.insert_text((317, sign_y + 20), "SUPERVISOR / AREA MANAGER ENDORSEMENT", fontsize=8.6, color=c_navy, fontname="helv")
+        p1.insert_text((317, sign_y + 38), "I confirm that I have reviewed the general ledger", fontsize=7.5, color=c_muted, fontname="helv")
+        p1.insert_text((317, sign_y + 50), "trial balance and approve these monthly statements.", fontsize=7.5, color=c_muted, fontname="helv")
+        p1.draw_line(fitz.Point(317, sign_y + 102), fitz.Point(549, sign_y + 102), color=c_muted)
+        p1.insert_text((317, sign_y + 116), "Signature / Seal / Date:", fontsize=7.5, color=c_muted, fontname="helv")
 
-        dep_credit_lines = [
-            ("Active Savers Count", f"{cards.get('active_savers', 0)} Savers", "Active Loans Count", f"{cards.get('active_loans', 0)} Loans"),
-            ("Opening Savings Balance", fmt(cards.get("opening_savings")), "Opening Credit Balance", fmt(cards.get("opening_credit"))),
-            ("Month Deposit Inflows", fmt(cards.get("savings_deposits")), "Month Principal Disbursed", fmt(cards.get("disbursed_principal"))),
-            ("Month Payout Outflows", fmt(cards.get("savings_withdrawals")), "Month Collections Settled", fmt(cards.get("collections"))),
-            ("Closing Savings Balance", fmt(cards.get("closing_savings")), "Closing Credit Outstanding", fmt(cards.get("closing_credit"))),
+        # ---------------- PAGE 2: ANNEX-1 DETAILS ----------------
+        p2 = doc.new_page(width=595, height=842)
+        _header(p2, "Annex-1: Details of Monthly Other Receipts & Operational Payments")
+
+        p2.draw_rect(fitz.Rect(28, 90, 292, 110), color=c_border, fill=c_bg)
+        p2.insert_text((36, 103), "OTHER RECEIPTS (RA - RD)", fontsize=8.8, color=c_navy, fontname="helv")
+        p2.draw_rect(fitz.Rect(303, 90, 567, 110), color=c_border, fill=c_bg)
+        p2.insert_text((311, 103), "OPERATIONAL PAYMENTS (PA - PD)", fontsize=8.8, color=c_navy, fontname="helv")
+
+        yl = 124
+        for grp in annex_data.get("sundry_receipts_groups", []):
+            p2.insert_text((36, yl), f"{grp['category_code']} - {grp['category_name']}", fontsize=7.8, color=c_navy, fontname="helv")
+            yl += 13
+            for item in grp.get("items", []):
+                p2.insert_text((42, yl), f"{item['code']}  {str(item['name'])[:26]}", fontsize=7.2, color=c_dark, fontname="helv")
+                p2.insert_text((208, yl), fmt(item.get("amount")), fontsize=7.2, color=c_dark, fontname="helv")
+                yl += 12
+            p2.insert_text((42, yl), f"Subtotal ({grp['category_code']})", fontsize=7.2, color=c_muted, fontname="helv")
+            p2.insert_text((208, yl), fmt(grp.get("subtotal")), fontsize=7.2, color=c_navy, fontname="helv")
+            yl += 18
+        p2.draw_rect(fitz.Rect(28, yl - 8, 292, yl + 12), color=c_navy, fill=c_bg)
+        p2.insert_text((36, yl + 5), "TOTAL OTHER RECEIPTS", fontsize=8.0, color=c_navy, fontname="helv")
+        p2.insert_text((202, yl + 5), fmt(annex_data.get("total_sundry_receipts")), fontsize=8.0, color=c_navy, fontname="helv")
+
+        yr = 124
+        for grp in annex_data.get("sundry_payments_groups", []):
+            p2.insert_text((311, yr), f"{grp['category_code']} - {grp['category_name']}", fontsize=7.8, color=c_navy, fontname="helv")
+            yr += 13
+            for item in grp.get("items", []):
+                p2.insert_text((317, yr), f"{item['code']}  {str(item['name'])[:28]}", fontsize=7.1, color=c_dark, fontname="helv")
+                p2.insert_text((482, yr), fmt(item.get("amount")), fontsize=7.1, color=c_dark, fontname="helv")
+                yr += 12
+            p2.insert_text((317, yr), f"Subtotal ({grp['category_code']})", fontsize=7.2, color=c_muted, fontname="helv")
+            p2.insert_text((482, yr), fmt(grp.get("subtotal")), fontsize=7.2, color=c_navy, fontname="helv")
+            yr += 16
+        p2.draw_rect(fitz.Rect(303, yr - 8, 567, yr + 12), color=c_navy, fill=c_bg)
+        p2.insert_text((311, yr + 5), "TOTAL OTHER PAYMENTS", fontsize=8.0, color=c_navy, fontname="helv")
+        p2.insert_text((476, yr + 5), fmt(annex_data.get("total_sundry_payments")), fontsize=8.0, color=c_navy, fontname="helv")
+
+        # ---------------- PAGE 3: OFFICIAL CUMULATIVE TRIAL BALANCE ----------------
+        p3 = doc.new_page(width=595, height=842)
+        _header(p3, "Official Cumulative Trial Balance (Sections A - E)")
+
+        tb = stmts_data.get("trial_balance", {})
+        tb_rows = tb.get("rows", [])
+
+        p3.draw_rect(fitz.Rect(28, 86, 567, 106), color=c_border, fill=c_bg)
+        p3.insert_text((38, 99), "ACCOUNT / LINE ITEM", fontsize=8.2, color=c_navy, fontname="helv")
+        p3.insert_text((365, 99), "DEBIT (NGN)", fontsize=8.2, color=c_navy, fontname="helv")
+        p3.insert_text((475, 99), "CREDIT (NGN)", fontsize=8.2, color=c_navy, fontname="helv")
+
+        yt = 119
+        current_section = None
+        for r_tb in tb_rows:
+            if yt > 760:
+                p3 = doc.new_page(width=595, height=842)
+                _header(p3, "Official Cumulative Trial Balance (Continued)")
+                yt = 96
+            sec = str(r_tb.get("section") or "")
+            if sec != current_section:
+                current_section = sec
+                p3.draw_rect(fitz.Rect(28, yt - 9, 567, yt + 5), color=None, fill=(236 / 255, 253 / 255, 245 / 255))
+                p3.insert_text((38, yt + 1), sec, fontsize=7.8, color=c_navy, fontname="helv")
+                yt += 15
+            p3.insert_text((46, yt), str(r_tb.get("item") or "")[:48], fontsize=7.3, color=c_dark, fontname="helv")
+            dr_v = float(r_tb.get("debit") or 0.0)
+            cr_v = float(r_tb.get("credit") or 0.0)
+            if dr_v > 0:
+                p3.insert_text((360, yt), f"{dr_v:,.2f}", fontsize=7.3, color=c_dark, fontname="helv")
+            if cr_v > 0:
+                p3.insert_text((470, yt), f"{cr_v:,.2f}", fontsize=7.3, color=c_dark, fontname="helv")
+            p3.draw_line(fitz.Point(28, yt + 4), fitz.Point(567, yt + 4), color=c_border)
+            yt += 14
+
+        yt += 4
+        p3.draw_rect(fitz.Rect(28, yt - 8, 567, yt + 14), color=c_navy, fill=c_bg)
+        p3.insert_text((38, yt + 6), "TRIAL BALANCE GRAND TOTALS", fontsize=8.4, color=c_navy, fontname="helv")
+        p3.insert_text((352, yt + 6), fmt(tb.get("total_debits")), fontsize=8.2, color=c_navy, fontname="helv")
+        p3.insert_text((462, yt + 6), fmt(tb.get("total_credits")), fontsize=8.2, color=c_navy, fontname="helv")
+        tb_var = float(tb.get("variance") or 0.0)
+        p3.insert_text(
+            (38, yt + 28),
+            f"Trial Balance Variance: {fmt(tb_var)} ({'BALANCED' if tb_var < 0.01 else 'OUT OF BALANCE'})",
+            fontsize=8.2,
+            color=(c_green if tb_var < 0.01 else c_red),
+            fontname="helv",
+        )
+
+        # ---------------- PAGE 4: MASTER CASHBOOK & PORTFOLIO STATEMENTS SUMMARY ----------------
+        p4 = doc.new_page(width=595, height=842)
+        _header(p4, "Monthly Master Cashbook & Portfolio Statements Summary")
+
+        cb_open = float(cb_rows[0].get("opening_balance") or 0.0) if cb_rows else 0.0
+        cb_close = float(cb_rows[-1].get("closing_balance") or 0.0) if cb_rows else 0.0
+        cb_in = sum(float(r.get("total_inflows") or 0.0) - float(r.get("opening_balance") or 0.0) for r in cb_rows)
+        cb_out = sum(float(r.get("total_outflows") or 0.0) for r in cb_rows)
+
+        p4.draw_rect(fitz.Rect(28, 90, 567, 168), color=c_border, fill=c_bg)
+        p4.insert_text((40, 108), "1. MONTHLY MASTER CASHBOOK SUMMARY", fontsize=9.5, color=c_navy, fontname="helv")
+        for lbl, val_s, mx in [
+            ("Opening Balance", fmt(cb_open), 40),
+            ("Month Inflows", fmt(cb_in), 172),
+            ("Month Outflows", fmt(cb_out), 304),
+            ("Closing Balance", fmt(cb_close), 436),
+        ]:
+            p4.insert_text((mx, 130), lbl, fontsize=7.6, color=c_muted, fontname="helv")
+            p4.insert_text((mx, 146), val_s, fontsize=8.4, color=c_dark, fontname="helv")
+        p4.insert_text((40, 160), f"Recorded Working Days in Cashbook: {len(cb_rows)}", fontsize=7.2, color=c_muted, fontname="helv")
+
+        dep_rows = (stmts_data.get("deposit_statement") or {}).get("rows", [])
+        yd = 190
+        p4.insert_text((36, yd), "2. STATEMENT A - MONTHLY DEPOSIT STATEMENT SUMMARY", fontsize=9.5, color=c_navy, fontname="helv")
+        yd += 14
+        p4.draw_rect(fitz.Rect(28, yd - 8, 567, yd + 8), color=c_border, fill=c_bg)
+        for lbl, dx in [("Programme", 36), ("Members", 130), ("Deposits (Cum.)", 205), ("Withdrawals", 325), ("Returns", 415), ("Closing Bal.", 490)]:
+            p4.insert_text((dx, yd + 3), lbl, fontsize=7.2, color=c_navy, fontname="helv")
+        yd += 18
+        for dr_row in dep_rows:
+            p4.insert_text((36, yd), str(dr_row.get("programme") or ""), fontsize=7.4, color=c_dark, fontname="helv")
+            p4.insert_text((130, yd), str(dr_row.get("member_total") or 0), fontsize=7.4, color=c_dark, fontname="helv")
+            p4.insert_text((205, yd), fmt(dr_row.get("deposit_total")), fontsize=7.2, color=c_dark, fontname="helv")
+            p4.insert_text((325, yd), fmt(dr_row.get("withdrawal_total_amount")), fontsize=7.2, color=c_dark, fontname="helv")
+            p4.insert_text((415, yd), fmt(dr_row.get("return_total_amount")), fontsize=7.2, color=c_dark, fontname="helv")
+            p4.insert_text((490, yd), fmt(dr_row.get("balance_amount")), fontsize=7.2, color=c_dark, fontname="helv")
+            p4.draw_line(fitz.Point(28, yd + 4), fitz.Point(567, yd + 4), color=c_border)
+            yd += 15
+
+        cr_rows = (stmts_data.get("credit_statement") or {}).get("rows", [])
+        yc = yd + 18
+        p4.insert_text((36, yc), "3. STATEMENT B - MONTHLY CREDIT STATEMENT SUMMARY", fontsize=9.5, color=c_navy, fontname="helv")
+        yc += 14
+        p4.draw_rect(fitz.Rect(28, yc - 8, 567, yc + 8), color=c_border, fill=c_bg)
+        for lbl, cx in [("Metric", 36), ("Monthly", 265), ("Weekly", 355), ("Daily", 435), ("Total", 505)]:
+            p4.insert_text((cx, yc + 3), lbl, fontsize=7.2, color=c_navy, fontname="helv")
+        yc += 18
+        for cr_r in cr_rows:
+            if yc > 640:
+                break
+            item_lbl = str(cr_r.get("item") or "")[:38]
+            is_cnt = "Count" in item_lbl
+            p4.insert_text((36, yc), item_lbl, fontsize=6.9, color=c_dark, fontname="helv")
+            for k, cx in [("monthly", 265), ("weekly", 355), ("daily", 435), ("total", 505)]:
+                v = cr_r.get(k) or 0
+                txt = str(int(v)) if is_cnt else f"{float(v):,.0f}"
+                p4.insert_text((cx, yc), txt, fontsize=6.9, color=c_dark, fontname="helv")
+            yc += 13
+
+        cards = parity_data.get("summary_cards", {})
+        yk = max(yc + 18, 665)
+        p4.draw_rect(fitz.Rect(28, yk, 567, yk + 88), color=c_border, fill=c_bg)
+        p4.insert_text((40, yk + 18), "4. BRANCH OPERATIONAL PARITY HIGHLIGHTS", fontsize=9.0, color=c_navy, fontname="helv")
+        highlights = [
+            ("Principal Disbursed", fmt(cards.get("disbursed_principal")), "Period Collections", fmt(cards.get("collections"))),
+            ("Opening Credit", fmt(cards.get("opening_credit")), "Closing Credit", fmt(cards.get("closing_credit"))),
+            ("Bank Deposits Remitted", fmt(cards.get("bank_deposits")), "Operating Expenses", fmt(cards.get("office_expenses"))),
+            ("Active Loans", str(cards.get("active_loans", 0)), "Active Savers", str(cards.get("active_savers", 0))),
         ]
+        yh = yk + 36
+        for h in highlights:
+            p4.insert_text((40, yh), h[0], fontsize=7.2, color=c_muted, fontname="helv")
+            p4.insert_text((170, yh), h[1], fontsize=7.4, color=c_dark, fontname="helv")
+            p4.insert_text((310, yh), h[2], fontsize=7.2, color=c_muted, fontname="helv")
+            p4.insert_text((440, yh), h[3], fontsize=7.4, color=c_dark, fontname="helv")
+            yh += 13
 
-        y = 465
-        for dc in dep_credit_lines:
-            page.insert_text((45, y), dc[0], fontsize=8.5, color=c_text_muted, fontname="helv")
-            page.insert_text((180, y), dc[1], fontsize=8.5, color=c_text_dark, fontname="helv")
-            page.insert_text((315, y), dc[2], fontsize=8.5, color=c_text_muted, fontname="helv")
-            page.insert_text((440, y), dc[3], fontsize=8.5, color=c_text_dark, fontname="helv")
-            y += 17
-
-        # 5. Supervisory Endorsements & Audit Certification
-        page.draw_rect(fitz.Rect(30, 570, 565, 760), color=c_border, fill=(1, 1, 1))
-        page.insert_text((45, 590), "4. SUPERVISORY ENDORSEMENTS & AUDIT CERTIFICATION", fontsize=11, color=c_emerald_dark, fontname="helv")
-
-        page.draw_rect(fitz.Rect(45, 605, 290, 740), color=c_border, fill=c_bg_light)
-        page.insert_text((55, 625), "BRANCH MANAGER CERTIFICATION", fontsize=9, color=c_emerald_dark, fontname="helv")
-        page.insert_text((55, 645), "I hereby certify that the cashbooks, trial balances,", fontsize=8, color=c_text_muted, fontname="helv")
-        page.insert_text((55, 657), "and portfolio registers for this period are complete,", fontsize=8, color=c_text_muted, fontname="helv")
-        page.insert_text((55, 669), "reconciled with vault cash, and true in all aspects.", fontsize=8, color=c_text_muted, fontname="helv")
-        page.draw_line(fitz.Point(55, 715), fitz.Point(280, 715), color=c_text_muted)
-        page.insert_text((55, 727), "Signature / Date: ________________________", fontsize=8, color=c_text_muted, fontname="helv")
-
-        page.draw_rect(fitz.Rect(305, 605, 550, 740), color=c_border, fill=c_bg_light)
-        page.insert_text((315, 625), "AREA MANAGER SUPERVISORY ENDORSEMENT", fontsize=9, color=c_emerald_dark, fontname="helv")
-        page.insert_text((315, 645), "I confirm that I have reviewed the branch books,", fontsize=8, color=c_text_muted, fontname="helv")
-        page.insert_text((315, 657), "verified the double-entry GL balance integrity, and", fontsize=8, color=c_text_muted, fontname="helv")
-        page.insert_text((315, 669), "endorse these financial statements for executive record.", fontsize=8, color=c_text_muted, fontname="helv")
-        page.draw_line(fitz.Point(315, 715), fitz.Point(540, 715), color=c_text_muted)
-        page.insert_text((315, 727), "Supervisory Seal / Date: __________________", fontsize=8, color=c_text_muted, fontname="helv")
-
-        # Footer
-        page.insert_text((45, 790), "Generated via ICARE Core Banking Engine v2.4.0 — Confidential & Privileged Financial Document", fontsize=7.5, color=c_text_muted, fontname="helv")
-        page.insert_text((470, 790), "Page 1 of 1", fontsize=7.5, color=c_text_muted, fontname="helv")
+        total_pages = len(doc)
+        for p_idx, p in enumerate(doc):
+            p.insert_text((32, 816), "ICARE Core Banking System - Confidential Financial Statement (Generated from General Ledger)", fontsize=7.2, color=c_muted, fontname="helv")
+            p.insert_text((505, 816), f"Page {p_idx + 1} of {total_pages}", fontsize=7.2, color=c_muted, fontname="helv")
 
         return doc.tobytes()
-

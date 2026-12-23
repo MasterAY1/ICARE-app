@@ -232,6 +232,12 @@ class CoApiService {
     return response.data as Map<String, dynamic>;
   }
 
+  /// GET /api/v1/bm/cashbook/expense-categories
+  Future<Map<String, dynamic>> getExpenseCategories() async {
+    final response = await _client.get('/api/v1/bm/cashbook/expense-categories');
+    return response.data as Map<String, dynamic>;
+  }
+
   /// POST /api/v1/co/cashbook/bank-deposit
   Future<Map<String, dynamic>> postBankDeposit({
     required double amount,
@@ -239,6 +245,7 @@ class CoApiService {
     String? reference,
     String? date,
     String? officer,
+    String? bankAccountCode,
   }) async {
     final response = await _client.post(
       '/api/v1/co/cashbook/bank-deposit',
@@ -248,6 +255,7 @@ class CoApiService {
         if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
         if (date != null && date.isNotEmpty) 'date': date,
         if (officer != null && officer.isNotEmpty) 'officer': officer,
+        if (bankAccountCode != null && bankAccountCode.isNotEmpty) 'bank_account_code': bankAccountCode,
       },
     );
     return response.data as Map<String, dynamic>;
@@ -260,6 +268,7 @@ class CoApiService {
     String? reference,
     String? date,
     String? officer,
+    String? subAccountCode,
   }) async {
     final response = await _client.post(
       '/api/v1/co/cashbook/cash-expense-request',
@@ -269,6 +278,7 @@ class CoApiService {
         if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
         if (date != null && date.isNotEmpty) 'date': date,
         if (officer != null && officer.isNotEmpty) 'officer': officer,
+        if (subAccountCode != null && subAccountCode.isNotEmpty) 'sub_account_code': subAccountCode,
       },
     );
     return response.data as Map<String, dynamic>;

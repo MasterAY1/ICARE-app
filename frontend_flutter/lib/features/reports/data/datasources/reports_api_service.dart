@@ -768,4 +768,101 @@ class ReportsApiService {
             e as Map<String, dynamic>))
         .toList();
   }
+
+  /// Download Printable Landscape Monthly Master Cashbook PDF
+  Future<List<int>> downloadMonthlyCashbookPdf({
+    String? branchName,
+    required int year,
+    required int month,
+  }) async {
+    final params = <String, dynamic>{'year': year, 'month': month};
+    if (branchName != null && branchName.isNotEmpty && !branchName.startsWith('All')) {
+      params['branch_name'] = branchName;
+    }
+    final response = await _apiClient.get(
+      '/api/v1/reports/export/monthly-cashbook-pdf',
+      queryParameters: params,
+      options: Options(responseType: ResponseType.bytes),
+    );
+    return _extractBytes(response.data);
+  }
+
+  /// Download Monthly Master Cashbook Excel (.xlsx)
+  Future<List<int>> downloadMonthlyCashbookExcel({
+    String? branchName,
+    required int year,
+    required int month,
+  }) async {
+    final params = <String, dynamic>{'year': year, 'month': month};
+    if (branchName != null && branchName.isNotEmpty && !branchName.startsWith('All')) {
+      params['branch_name'] = branchName;
+    }
+    final response = await _apiClient.get(
+      '/api/v1/reports/export/monthly-cashbook-excel',
+      queryParameters: params,
+      options: Options(responseType: ResponseType.bytes),
+    );
+    return _extractBytes(response.data);
+  }
+
+  /// Post real Bank Interest or Bank Charges journal entry directly from Bank Reconciliation
+  Future<Map<String, dynamic>> postBankReconciliationItem({
+    String? branchName,
+    String? branchId,
+    required String date,
+    required String entryType, // BANK_INTEREST | BANK_CHARGES
+    required double amount,
+    String? bankAccountCode,
+    required String reason,
+    String? reference,
+  }) async {
+    final response = await _apiClient.post(
+      '/api/v1/reports/bank-reconciliation/post-bank-item',
+      data: {
+        if (branchName != null && branchName.isNotEmpty) 'branch_name': branchName,
+        if (branchId != null && branchId.isNotEmpty) 'branch_id': branchId,
+        'date': date,
+        'entry_type': entryType,
+        'amount': amount,
+        if (bankAccountCode != null && bankAccountCode.isNotEmpty) 'bank_account_code': bankAccountCode,
+        'reason': reason,
+        if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
+      },
+    );
+    return response.data as Map<String, dynamic>;
+  }
+
+  /// Query Fiscal Year-End Close status for a branch
+  Future<Map<String, dynamic>> getFiscalYearCloseStatus({
+    String? branchName,
+    String? branchId,
+    required int fiscalYear,
+  }) async {
+    final params = <String, dynamic>{'fiscal_year': fiscalYear};
+    if (branchName != null && branchName.isNotEmpty && !branchName.startsWith('All')) {
+      params['branch_name'] = branchName;
+    }
+    if (branchId != null && branchId.isNotEmpty) params['branch_id'] = branchId;
+    final response = await _apiClient.get('/api/v1/reports/fiscal-year-close/status', queryParameters: params);
+    return response.data as Map<String, dynamic>;
+  }
+
+  /// Admin / Super Admin only: Execute Fiscal Year-End Close into Retained Earnings
+  Future<Map<String, dynamic>> executeFiscalYearClose({
+    String? branchName,
+    String? branchId,
+    required int fiscalYear,
+    String? notes,
+  }) async {
+    final response = await _apiClient.post(
+      '/api/v1/reports/fiscal-year-close',
+      data: {
+        if (branchName != null && branchName.isNotEmpty && !branchName.startsWith('All')) 'branch_name': branchName,
+        if (branchId != null && branchId.isNotEmpty) 'branch_id': branchId,
+        'fiscal_year': fiscalYear,
+        if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+      },
+    );
+    return response.data as Map<String, dynamic>;
+  }
 }

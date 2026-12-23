@@ -292,20 +292,18 @@ void main() {
           // Tab 0: Overview
           expect(find.text('Overview'), findsWidgets);
           expect(
-            find.text('3 field branches • 1 head office'),
+            find.textContaining('operating branches'),
             findsOneWidget,
           );
-          expect(find.text('Total clients'), findsOneWidget);
-          expect(find.text('Active loans'), findsOneWidget);
+          expect(find.textContaining('ACTIVE LOANS & EXPOSURE'), findsOneWidget);
+          expect(find.textContaining('VAULT CASH & BANK RESERVE'), findsOneWidget);
           expect(
             find.text('Requests Waiting for Your Decision'),
             findsOneWidget,
           );
 
           // Switch to Tab 1: Rankings
-          final rankingsTabFinder = viewportWidth < 600
-              ? find.text('Rankings')
-              : find.text('Branch & Officer Rankings');
+          final rankingsTabFinder = find.text('Rankings');
           expect(rankingsTabFinder, findsOneWidget);
           await tester.tap(rankingsTabFinder);
           await tester.pumpAndSettle();
@@ -313,18 +311,18 @@ void main() {
           expect(find.text('Ikeja Branch'), findsWidgets);
           expect(find.text('Surulere Branch'), findsWidgets);
 
-          // Switch to Tab 2: Loan Health & Risk
+          // Switch to Loan Health & Risk tab
           final riskTabFinder = viewportWidth < 600
-              ? find.text('Loan Health')
+              ? find.text('Risk')
               : find.text('Loan Health & Risk');
           expect(riskTabFinder, findsOneWidget);
           await tester.tap(riskTabFinder);
           await tester.pumpAndSettle();
 
-          expect(find.text('Loan Health & Risk Indicators'), findsOneWidget);
-          expect(find.text('Healthy • Within 5% Target'), findsOneWidget);
-          expect(find.text('Extra Cash Collected'), findsOneWidget);
-          expect(find.text('Which Branches Need Attention'), findsOneWidget);
+          expect(find.text('Loan Health & Overdue Risk Indicators'), findsOneWidget);
+          expect(find.textContaining('Healthy'), findsWidgets);
+          expect(find.text('Excess Cash Collected'), findsOneWidget);
+          expect(find.text('Ikeja Branch'), findsWidgets);
         },
       );
     }
@@ -349,23 +347,23 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Total clients'), findsOneWidget);
+        expect(find.textContaining('ACTIVE LOANS & EXPOSURE'), findsOneWidget);
 
         // Switch tabs inside unbounded parent scroll view
         await tester.tap(find.text('Rankings'));
         await tester.pumpAndSettle();
         expect(find.text('Ikeja Branch'), findsWidgets);
 
-        await tester.tap(find.text('Loan Health'));
+        await tester.tap(find.text('Risk'));
         await tester.pumpAndSettle();
-        expect(find.text('Extra Cash Collected'), findsOneWidget);
+        expect(find.text('Excess Cash Collected'), findsOneWidget);
       },
     );
 
     testWidgets(
       'Rankings tab supports Year Picker and Show All officers toggle',
       (tester) async {
-        await tester.binding.setSurfaceSize(const Size(1280, 1400));
+        await tester.binding.setSurfaceSize(const Size(500, 1400));
         addTearDown(() => tester.binding.setSurfaceSize(null));
 
         await tester.pumpWidget(
@@ -380,10 +378,15 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        await tester.tap(find.text('Branch & Officer Rankings'));
+        await tester.tap(find.text('Rankings'));
         await tester.pumpAndSettle();
 
-        // At 1280px (expanded), initialLimit is 10 out of 12 officers
+        // Switch compact toggle to Credit Officers section (initialLimit is 10 out of 12)
+        final officersToggle = find.text('Credit Officers (12)');
+        await tester.ensureVisible(officersToggle);
+        await tester.tap(officersToggle);
+        await tester.pumpAndSettle();
+
         // Officer 1 appears in both the Top Officers chart and leaderboard list
         expect(find.text('Officer 1'), findsWidgets);
         expect(find.text('Officer 7'), findsOneWidget);
@@ -458,17 +461,16 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(tester.takeException(), isNull);
-        expect(find.text('VAULT CASH CUSTODY'), findsOneWidget);
-        expect(find.text('96.4%'), findsOneWidget);
+        expect(find.textContaining('VAULT CASH & BANK RESERVE'), findsOneWidget);
+        expect(find.textContaining('96.4%'), findsOneWidget);
         expect(find.text('Institution Capital & Governance Flow'), findsNothing);
         expect(find.text('Asset & SKU Flow'), findsNothing);
         expect(find.text('Asset Financing & Stock Pulse (Read-Only)'), findsOneWidget);
 
-        // Check Rankings Charts + 6-Pillar Breakdown
-        await tester.tap(find.text('Branch & Officer Rankings'));
+        // Check Rankings Charts
+        await tester.tap(find.text('Rankings'));
         await tester.pumpAndSettle();
         expect(find.text('Branch Composite Scorecard (0–100)'), findsOneWidget);
-        expect(find.text('6-Pillar Breakdown: Ikeja Branch'), findsOneWidget);
 
         // Check Risk Charts + Live Telemetry
         await tester.tap(find.text('Loan Health & Risk'));

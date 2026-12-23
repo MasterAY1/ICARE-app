@@ -169,6 +169,10 @@ class PendingBranchWithdrawalItem(BaseModel):
     requested_by_name: str = "Branch Manager"
     status: str = "PENDING_AM"
     status_label: str = "Pending Area Manager"
+    sub_account_code: Optional[str] = None
+    sub_account_label: Optional[str] = None
+    bank_account_code: Optional[str] = None
+    bank_account_label: Optional[str] = None
     created_at: str = ""
 
 

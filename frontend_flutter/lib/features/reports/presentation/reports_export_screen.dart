@@ -16,7 +16,10 @@ import 'widgets/admin_reports_export_view.dart';
 import 'widgets/am_reports_export_view.dart';
 import 'widgets/bank_reconciliation_form_widget.dart';
 import 'widgets/bm_reports_export_view.dart';
+import 'reports_navigation.dart';
 import 'package:frontend_flutter/core/theme/icare_motion.dart';
+
+export 'reports_navigation.dart';
 
 /// Target branch filter passed from external navigation (AM Dashboard, AM Portfolio, etc.)
 final reportsTargetBranchProvider = StateProvider<String?>((ref) => null);
@@ -36,10 +39,6 @@ class ReportsExportScreen extends ConsumerStatefulWidget {
 }
 
 class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
-  // Navigation
-  int _selectedTabIndex = 0;
-  int _adminTabIndex = 0;
-
   // Filter State
   String? _selectedBranchName;
   String _selectedProductName = 'All Products';
@@ -111,31 +110,37 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
       _selectedBranchName = targetBranch;
     }
     final targetTab = ref.read(reportsTargetTabProvider);
-    if (targetTab != null) {
-      final auth = ref.read(authControllerProvider);
-      final u = auth is AuthStateAuthenticated ? auth.user : null;
-      final isAmUser = u?.role == 'Area Manager' || u?.role == 'AM';
-      if (_isExecutiveAdminRole(u?.role ?? '')) {
-        _adminTabIndex = targetTab.clamp(0, 2);
-      } else if (isAmUser) {
-        if (targetTab == 0) {
-          _selectedTabIndex = 1; // Branch Statements & Sign-Off
-        } else if (targetTab == 1) {
-          _selectedTabIndex = 0; // Regional Comparison
-        } else {
-          _selectedTabIndex = 2; // Data Exports
-        }
-      } else {
-        _selectedTabIndex = targetTab;
-      }
-    }
     final targetSubTab = ref.read(reportsTargetSubTabProvider);
+    ReportSection? initialTargetSection;
     if (targetSubTab != null) {
       _selectedExecSubTab = targetSubTab;
+      initialTargetSection = sectionForSubTabIndex(targetSubTab);
+    } else if (targetTab != null) {
+      final auth = ref.read(authControllerProvider);
+      final u = auth is AuthStateAuthenticated ? auth.user : null;
+      final roleStr = u?.role ?? '';
+      final isAmUser = roleStr == 'Area Manager' || roleStr == 'AM';
+      if (_isHoOversightRole(roleStr)) {
+        initialTargetSection = targetTab == 1
+            ? ReportSection.depositStatement
+            : (targetTab == 2 ? ReportSection.exports : ReportSection.overview);
+      } else if (isAmUser) {
+        initialTargetSection = targetTab == 0
+            ? ReportSection.depositStatement
+            : (targetTab == 2 ? ReportSection.exports : ReportSection.overview);
+      } else {
+        initialTargetSection =
+            targetTab == 1 ? ReportSection.exports : ReportSection.overview;
+      }
     }
 
     Future.microtask(() {
       if (mounted) {
+        if (initialTargetSection != null) {
+          ref.read(activeReportSectionProvider.notifier).state =
+              initialTargetSection;
+          ref.read(reportsSidebarExpandedProvider.notifier).state = true;
+        }
         ref.read(reportsTargetBranchProvider.notifier).state = null;
         ref.read(reportsTargetTabProvider.notifier).state = null;
         ref.read(reportsTargetSubTabProvider.notifier).state = null;
@@ -401,31 +406,51 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
       if (next != null) {
         final auth = ref.read(authControllerProvider);
         final u = auth is AuthStateAuthenticated ? auth.user : null;
-        final isAmUser = u?.role == 'Area Manager' || u?.role == 'AM';
-        if (_isHoOversightRole(u?.role ?? '')) {
-          setState(() => _adminTabIndex = next.clamp(0, 2));
+        final roleStr = u?.role ?? '';
+        final isAmUser = roleStr == 'Area Manager' || roleStr == 'AM';
+        final ReportSection mapped;
+        if (_isHoOversightRole(roleStr)) {
+          mapped = next == 1
+              ? ReportSection.depositStatement
+              : (next == 2 ? ReportSection.exports : ReportSection.overview);
+        } else if (isAmUser) {
+          mapped = next == 0
+              ? ReportSection.depositStatement
+              : (next == 2 ? ReportSection.exports : ReportSection.overview);
         } else {
-          final resolvedIndex =
-              isAmUser ? (next == 0 ? 1 : (next == 1 ? 0 : 2)) : next;
-          setState(() => _selectedTabIndex = resolvedIndex);
+          mapped = next == 1 ? ReportSection.exports : ReportSection.overview;
         }
-        _refreshCurrentTabData();
         Future.microtask(() {
-          if (mounted) ref.read(reportsTargetTabProvider.notifier).state = null;
+          if (mounted) {
+            ref.read(activeReportSectionProvider.notifier).state = mapped;
+            ref.read(reportsSidebarExpandedProvider.notifier).state = true;
+            ref.read(reportsTargetTabProvider.notifier).state = null;
+          }
         });
+        _refreshCurrentTabData();
       }
     });
 
     ref.listen<int?>(reportsTargetSubTabProvider, (prev, next) {
       if (next != null) {
         setState(() => _selectedExecSubTab = next);
-        _refreshCurrentTabData();
         Future.microtask(() {
-          if (mounted)
+          if (mounted) {
+            ref.read(activeReportSectionProvider.notifier).state =
+                sectionForSubTabIndex(next);
+            ref.read(reportsSidebarExpandedProvider.notifier).state = true;
             ref.read(reportsTargetSubTabProvider.notifier).state = null;
+          }
         });
+        _refreshCurrentTabData();
       }
     });
+
+    final ReportSection activeSection = ref.watch(activeReportSectionProvider);
+    final int? mappedSubTab = subTabIndexForSection(activeSection);
+    if (mappedSubTab != null && _selectedExecSubTab != mappedSubTab) {
+      _selectedExecSubTab = mappedSubTab;
+    }
 
     final authState = ref.watch(authControllerProvider);
     final user = authState is AuthStateAuthenticated ? authState.user : null;
@@ -487,7 +512,7 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
       return AdminReportsExportView(
         selectedYear: _selectedExecYear,
         selectedMonth: _selectedExecMonth,
-        activeTabIndex: _adminTabIndex,
+        activeSection: activeSection,
         selectedBranchName: _selectedBranchName,
         selectedProductName: _selectedProductName,
         selectedOfficerName: _selectedOfficerName,
@@ -496,7 +521,7 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
         isWorkflowSubmitting: _isWorkflowSubmitting,
         isReadOnlyOversight: !isExecutiveAdmin,
         workspaceTitle: title,
-        onTabChanged: (idx) => setState(() => _adminTabIndex = idx),
+        onSectionChanged: _selectReportSection,
         onPeriodChanged: (year, month) {
           setState(() {
             _selectedExecYear = year;
@@ -508,7 +533,7 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
           _loadStatementsForVerifiedBranch(api, branch.branchName);
         },
         onInspectBranch: (branch) {
-          setState(() => _adminTabIndex = 1);
+          _selectReportSection(ReportSection.depositStatement);
           _loadStatementsForVerifiedBranch(api, branch.branchName);
         },
         onLockReport: (branch) => _lockSignedBranchFromAdminQueue(branch),
@@ -536,7 +561,7 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
       return AmReportsExportView(
         selectedYear: _selectedExecYear,
         selectedMonth: _selectedExecMonth,
-        activeTabIndex: _selectedTabIndex.clamp(0, 2),
+        activeSection: activeSection,
         selectedBranchName: _selectedBranchName,
         selectedProductName: _selectedProductName,
         selectedOfficerName: _selectedOfficerName,
@@ -550,7 +575,7 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
         parityFuture: _parityFuture,
         workflowStatusFuture: _workflowStatusFuture,
         isWorkflowSubmitting: _isWorkflowSubmitting,
-        onTabChanged: (idx) => setState(() => _selectedTabIndex = idx),
+        onSectionChanged: _selectReportSection,
         onPeriodChanged: (year, month) {
           setState(() {
             _selectedExecYear = year;
@@ -565,8 +590,8 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
         onInspectBranchName: (branchName) {
           setState(() {
             _selectedBranchName = branchName;
-            _selectedTabIndex = 1;
           });
+          _selectReportSection(ReportSection.depositStatement);
           _refreshCurrentTabData();
         },
         onProductChanged: (product) {
@@ -606,7 +631,7 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
         branchName: effectiveBmBranch,
         selectedYear: _selectedExecYear,
         selectedMonth: _selectedExecMonth,
-        activeTabIndex: _selectedTabIndex.clamp(0, 1),
+        activeSection: activeSection,
         selectedProductName: _selectedProductName,
         selectedOfficerName: _selectedOfficerName,
         dateMode: _dateMode,
@@ -617,7 +642,7 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
         parityFuture: _parityFuture,
         workflowStatusFuture: _workflowStatusFuture,
         isWorkflowSubmitting: _isWorkflowSubmitting,
-        onTabChanged: (idx) => setState(() => _selectedTabIndex = idx),
+        onSectionChanged: _selectReportSection,
         onPeriodChanged: (year, month) {
           setState(() {
             _selectedExecYear = year;
@@ -674,63 +699,78 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
     );
   }
 
+  void _selectReportSection(ReportSection section) {
+    final int? subIdx = subTabIndexForSection(section);
+    if (subIdx != null && _selectedExecSubTab != subIdx) {
+      setState(() => _selectedExecSubTab = subIdx);
+    }
+    ref.read(activeReportSectionProvider.notifier).state = section;
+  }
+
   // ---------------------------------------------------------------------------
-  // 1. Identity Banner
+  // Focused Statement Renderer (sub-tabs live in side menu / single section bar)
   // ---------------------------------------------------------------------------
-  Widget _buildAuditedStatementsSubTabsPanel() {
+  Widget _buildAuditedStatementsSubTabsPanel({
+    bool showInternalSubTabBar = false,
+  }) {
     final tokens = IcareSurfaceTokens.of(context);
+    final int activeIdx =
+        subTabIndexForSection(ref.watch(activeReportSectionProvider)) ??
+            _selectedExecSubTab;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          width: double.infinity,
-          decoration: BoxDecoration(
-            color: tokens.surfaceHover,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: tokens.borderSubtle),
-          ),
-          padding: const EdgeInsets.all(4),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
-            child: Row(
-              children: [
-                _buildSubTabButton('A. Deposit Statement', 0,
-                    icon: Icons.savings_outlined),
-                const SizedBox(width: 4),
-                _buildSubTabButton('B. Credit Statement', 1,
-                    icon: Icons.credit_card_outlined),
-                const SizedBox(width: 4),
-                _buildSubTabButton('Receipts & Payments Account', 2,
-                    icon: Icons.receipt_long_outlined),
-                const SizedBox(width: 4),
-                _buildSubTabButton('Annex-1 Sundry', 3,
-                    icon: Icons.pie_chart_outline),
-                const SizedBox(width: 4),
-                _buildSubTabButton('Official Trial Balance', 4,
-                    icon: Icons.balance_outlined),
-                const SizedBox(width: 4),
-                _buildSubTabButton('Credit Officers Summary', 5,
-                    icon: Icons.people_alt_outlined),
-                const SizedBox(width: 4),
-                _buildSubTabButton('Bank & Treasury Reconciliation', 6,
-                    icon: Icons.account_balance_outlined),
-              ],
+        if (showInternalSubTabBar) ...[
+          Container(
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: tokens.surfaceHover,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: tokens.borderSubtle),
+            ),
+            padding: const EdgeInsets.all(4),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              child: Row(
+                children: [
+                  _buildSubTabButton('A. Deposit Statement', 0,
+                      icon: Icons.savings_outlined),
+                  const SizedBox(width: 4),
+                  _buildSubTabButton('B. Credit Statement', 1,
+                      icon: Icons.credit_card_outlined),
+                  const SizedBox(width: 4),
+                  _buildSubTabButton('Receipts & Payments Account', 2,
+                      icon: Icons.receipt_long_outlined),
+                  const SizedBox(width: 4),
+                  _buildSubTabButton('Annex-1 Sundry', 3,
+                      icon: Icons.pie_chart_outline),
+                  const SizedBox(width: 4),
+                  _buildSubTabButton('Official Trial Balance', 4,
+                      icon: Icons.balance_outlined),
+                  const SizedBox(width: 4),
+                  _buildSubTabButton('Credit Officers Summary', 5,
+                      icon: Icons.people_alt_outlined),
+                  const SizedBox(width: 4),
+                  _buildSubTabButton('Bank & Treasury Reconciliation', 6,
+                      icon: Icons.account_balance_outlined),
+                ],
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: 14),
-        if (_selectedExecSubTab == 0)
+          const SizedBox(height: 14),
+        ],
+        if (activeIdx == 0)
           _buildDepositStatementView()
-        else if (_selectedExecSubTab == 1)
+        else if (activeIdx == 1)
           _buildCreditStatementView()
-        else if (_selectedExecSubTab == 2)
+        else if (activeIdx == 2)
           _buildReceiptsAndPaymentsView()
-        else if (_selectedExecSubTab == 3)
+        else if (activeIdx == 3)
           _buildAnnex1View()
-        else if (_selectedExecSubTab == 4)
+        else if (activeIdx == 4)
           _buildOfficialTrialBalanceView()
-        else if (_selectedExecSubTab == 5)
+        else if (activeIdx == 5)
           FutureBuilder<MonthlyParityData>(
             future: _parityFuture,
             builder: (context, snapshot) {
@@ -1989,30 +2029,86 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
                         ],
                       ),
                       const Divider(height: 20),
-                      ...data.sundryReceipts.map((r) => Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 4.0),
-                            child: Row(
-                              children: [
-                                Icon(Icons.subdirectory_arrow_right,
-                                    size: 14, color: tokens.textMuted),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                    child: Text(r.name,
+                      if (data.sundryReceiptsGroups.isNotEmpty)
+                        ...data.sundryReceiptsGroups.map((rg) => Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          '${rg.categoryCode} - ${rg.categoryName}',
+                                          style: TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: tokens.textPrimary),
+                                        ),
+                                      ),
+                                      Text(
+                                        _formatNgn(rg.subtotal),
                                         style: TextStyle(
                                             fontSize: 12,
-                                            fontWeight: FontWeight.w500,
-                                            color: tokens.textSecondary))),
-                                Text(_formatNgn(r.amount),
-                                    style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                        color: tokens.textPrimary,
-                                        fontFeatures: const [
-                                          FontFeature.tabularFigures()
-                                        ])),
-                              ],
-                            ),
-                          )),
+                                            fontWeight: FontWeight.w700,
+                                            color: tokens.successText,
+                                            fontFeatures: const [FontFeature.tabularFigures()]),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 3),
+                                  ...rg.items.map((r) => Padding(
+                                        padding: const EdgeInsets.symmetric(vertical: 3.0),
+                                        child: Row(
+                                          children: [
+                                            Icon(Icons.subdirectory_arrow_right,
+                                                size: 14, color: tokens.textMuted),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                                child: Text(r.name,
+                                                    style: TextStyle(
+                                                        fontSize: 12,
+                                                        fontWeight: FontWeight.w500,
+                                                        color: tokens.textSecondary))),
+                                            Text(_formatNgn(r.amount),
+                                                style: TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: tokens.textPrimary,
+                                                    fontFeatures: const [
+                                                      FontFeature.tabularFigures()
+                                                    ])),
+                                          ],
+                                        ),
+                                      )),
+                                ],
+                              ),
+                            ))
+                      else
+                        ...data.sundryReceipts.map((r) => Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 4.0),
+                              child: Row(
+                                children: [
+                                  Icon(Icons.subdirectory_arrow_right,
+                                      size: 14, color: tokens.textMuted),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                      child: Text(r.name,
+                                          style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w500,
+                                              color: tokens.textSecondary))),
+                                  Text(_formatNgn(r.amount),
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: tokens.textPrimary,
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures()
+                                          ])),
+                                ],
+                              ),
+                            )),
                     ],
                   ),
                 ),
@@ -2325,24 +2421,33 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Row(
-                                  children: [
-                                    Icon(_getSectionIcon(secName),
-                                        size: 16, color: tokens.brandPrimary),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      secName,
-                                      style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w800,
-                                          color: tokens.textPrimary),
-                                    ),
-                                  ],
+                                Expanded(
+                                  child: Row(
+                                    children: [
+                                      Icon(_getSectionIcon(secName),
+                                          size: 16, color: tokens.brandPrimary),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          secName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w800,
+                                              color: tokens.textPrimary),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
+                                const SizedBox(width: 8),
                                 Text(
                                   secDebits > 0
                                       ? _formatNgn(secDebits)
                                       : _formatNgn(secCredits),
+                                  softWrap: false,
+                                  maxLines: 1,
                                   style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w800,
@@ -2740,6 +2845,47 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
                       items: rp.payments,
                       totalAmount: rp.totalPayments,
                       isReceipt: false,
+                    ),
+                  ],
+                  if (rp.overdueMovementMemo != null) ...[
+                    const SizedBox(height: 16),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: tokens.surfaceSubtle,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: tokens.borderSubtle),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Overdue Movement Summary (Non-Cash Memo)',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: tokens.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Tracked separately from physical vault cash and bank balances.',
+                            style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 12,
+                            runSpacing: 8,
+                            children: [
+                              _buildMetricCard('Opening Overdue B/F', _formatNgn(rp.overdueMovementMemo!.overdueBf), width: 170),
+                              _buildMetricCard('Newly Overdue', _formatNgn(rp.overdueMovementMemo!.newlyOverdue), width: 170),
+                              _buildMetricCard('Overdue Recovered', _formatNgn(rp.overdueMovementMemo!.overdueRecovered), width: 170),
+                              _buildMetricCard('Closing Overdue C/F', _formatNgn(rp.overdueMovementMemo!.overdueCf), width: 170),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ],

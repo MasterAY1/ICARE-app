@@ -53,6 +53,7 @@ class MasterCashbookOutflows(BaseModel):
     office_expenses: float = 0.0
     laps_returns: float = 0.0
     bank_deposit: float = 0.0
+    contingency_out: float = 0.0
     adjustment_out: float = 0.0
 
 
@@ -132,6 +133,10 @@ class BranchTreasuryRequestItem(BaseModel):
     reviewed_at: Optional[str] = None
     review_notes: Optional[str] = None
     posted_treasury_id: Optional[str] = None
+    sub_account_code: Optional[str] = None
+    sub_account_label: Optional[str] = None
+    bank_account_code: Optional[str] = None
+    bank_account_label: Optional[str] = None
     created_at: str = ""
 
 
@@ -180,6 +185,7 @@ class BankDepositCreateRequest(BaseModel):
     reason: str
     officer: Optional[str] = None
     reference: Optional[str] = None
+    bank_account_code: Optional[str] = None
 
 
 class CashExpenseDirectCreateRequest(BaseModel):
@@ -188,6 +194,7 @@ class CashExpenseDirectCreateRequest(BaseModel):
     reason: str
     officer: Optional[str] = None
     reference: Optional[str] = None
+    sub_account_code: Optional[str] = None
 
 
 class BankFundingInCreateRequest(BaseModel):
@@ -196,6 +203,7 @@ class BankFundingInCreateRequest(BaseModel):
     amount: float
     reason: str
     reference: Optional[str] = None
+    bank_account_code: Optional[str] = None
 
 
 class BranchBankWithdrawalCreateRequest(BaseModel):
@@ -205,6 +213,8 @@ class BranchBankWithdrawalCreateRequest(BaseModel):
     reason: str
     beneficiary: Optional[str] = None
     reference: Optional[str] = None
+    sub_account_code: Optional[str] = None
+    bank_account_code: Optional[str] = None
 
 
 class TreasuryRequestReviewRequest(BaseModel):
@@ -298,6 +308,7 @@ class MonthlyLedgerRow(BaseModel):
     office_expenses: float = 0.0
     laps_returns: float = 0.0
     bank_deposit: float = 0.0
+    contingency_out: float = 0.0
     adjustment_out: float = 0.0
     total_outflows: float = 0.0
     closing_balance: float = 0.0

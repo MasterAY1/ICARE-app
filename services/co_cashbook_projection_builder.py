@@ -197,10 +197,18 @@ class CoCashbookProjectionBuilder:
         asset_credit_sales = cash_and_carry = contingency = credit_form_damage = 0.0
         bonus = misc_fees = 0.0
 
+        from services.coa_catalog import (
+            BANK_ACCOUNT_CODES,
+            CASHBOOK_OFFICE_EXPENSE_ACCOUNTS,
+            CASHBOOK_SALARY_ACCOUNTS,
+            CONTINGENCY_RESERVE_CODE,
+        )
         savings_withdrawal = laps_returns = bank_deposit = bank_withdrawal = product_withdrawal = 0.0
+        contingency_out = 0.0
         weekly_active = weekly_24_active = daily_active_60d = daily_active_120d = monthly_active = 0.0
         finance_loan_principal = asset_loan_principal = 0.0
         office_expenses = 0.0
+        staff_salaries = 0.0
 
         processed_pwd_events = set()
         processed_bwd_events = set()
@@ -208,6 +216,7 @@ class CoCashbookProjectionBuilder:
         processed_laps_ret_events = set()
         processed_disb_events = set()
         processed_exp_events = set()
+        processed_cont_events = set()
 
         fee_buckets = {
             "passbook": 0.0,
@@ -275,12 +284,31 @@ class CoCashbookProjectionBuilder:
                     processed_pwd_events.add(ev_id)
                 continue
 
-            if event_type == "FeeOffsetFromSavings" and ((acc in ["2000", "2010", "2020"] and side == "Debit") or (acc == "3000" and side == "Credit")):
-                if ev_id not in processed_pwd_events:
+            if event_type == "ContingencyReservedFromSavings" and ((acc in ["2000", "2010", "2020"] and side == "Debit") or (acc == CONTINGENCY_RESERVE_CODE and side == "Credit")):
+                if ev_id not in processed_cont_events:
+                    contingency += amount
+                    contingency_out += amount
+                    processed_cont_events.add(ev_id)
+                continue
+
+            if event_type == "ContingencyReservedFromSavings_Reversed" and ((acc in ["2000", "2010", "2020"] and side == "Credit") or (acc == CONTINGENCY_RESERVE_CODE and side == "Debit")):
+                if ev_id not in processed_cont_events:
+                    contingency -= amount
+                    contingency_out -= amount
+                    processed_cont_events.add(ev_id)
+                continue
+
+            if event_type == "FeeOffsetFromSavings" and ((acc in ["2000", "2010", "2020"] and side == "Debit") or (acc in ("3000", CONTINGENCY_RESERVE_CODE) and side == "Credit")):
+                fee_type_val = str(ev_payload.get("fee_type") or ev_payload.get("classification") or "")
+                prod_hint = f"{ev_payload.get('product_type') or ''} {narr}".strip()
+                b_key = CoCashbookProjectionBuilder.classify_fee_bucket(prod_hint, fee_type_val)
+                if b_key == "contingency":
+                    if ev_id not in processed_cont_events:
+                        contingency += amount
+                        contingency_out += amount
+                        processed_cont_events.add(ev_id)
+                elif ev_id not in processed_pwd_events:
                     product_withdrawal += amount
-                    fee_type_val = str(ev_payload.get("fee_type") or ev_payload.get("classification") or "")
-                    prod_hint = f"{ev_payload.get('product_type') or ''} {narr}".strip()
-                    b_key = CoCashbookProjectionBuilder.classify_fee_bucket(prod_hint, fee_type_val)
                     CoCashbookProjectionBuilder.apply_fee_bucket(fee_buckets, b_key, amount)
                     processed_pwd_events.add(ev_id)
                 continue
@@ -299,7 +327,7 @@ class CoCashbookProjectionBuilder:
                     processed_pwd_events.add(ev_id)
                 continue
 
-            if event_type in ["LoanDisbursed", "LOAN_DISBURSED"] and side == "Credit" and acc in ("1000", "1050", "1300"):
+            if event_type in ["LoanDisbursed", "LOAN_DISBURSED"] and side == "Credit" and acc in ("1000", *BANK_ACCOUNT_CODES, "1300"):
                 if ev_id not in processed_disb_events:
                     processed_disb_events.add(ev_id)
                     raw_cat = str(ev_payload.get("product_category") or "")
@@ -342,8 +370,8 @@ class CoCashbookProjectionBuilder:
                     processed_bwd_events.add(ev_id)
                 continue
 
-            # Bank-funded Savings & LAPS payouts (CR 1050) balance Right outflow with Bank Withdrawal inflow
-            if acc == "1050" and side == "Credit":
+            # Bank-funded Savings & LAPS payouts (CR Bank 1050/1051/1052) balance Right outflow with Bank Withdrawal inflow
+            if acc in BANK_ACCOUNT_CODES and side == "Credit":
                 if event_type in ["SavingsWithdrawn", "INDIVIDUAL_SAVINGS_WITHDRAWAL", "AUTOMATIC_DEDUCTION"]:
                     is_auto_deduction = CoCashbookProjectionBuilder._is_auto_deduction_withdrawal(event_type, narr, ev_payload)
                     if ev_id not in processed_pwd_events:
@@ -388,7 +416,7 @@ class CoCashbookProjectionBuilder:
                         bank_withdrawal -= amount
                         processed_bwd_events.add(ev_id)
                     continue
-                if acc == "1050" and side == "Debit":
+                if acc in BANK_ACCOUNT_CODES and side == "Debit":
                     if is_laps_rev:
                         if ev_id not in processed_laps_ret_events:
                             laps_returns -= amount
@@ -405,13 +433,21 @@ class CoCashbookProjectionBuilder:
                             processed_bwd_events.add(ev_id)
                     continue
 
-            # Account 4000 Office Expenses (strictly physical field cash ExpenseRecorded / ExpenseReversed, never BankExpenseRecorded)
-            if acc == "4000":
+            # Office, Transport & Miscellaneous Expense Sub-Accounts (strictly physical field cash ExpenseRecorded / ExpenseReversed)
+            if acc in CASHBOOK_OFFICE_EXPENSE_ACCOUNTS or acc in CASHBOOK_SALARY_ACCOUNTS:
+                sub_c = str(ev_payload.get("sub_account_code") or "")
+                is_sal = (acc in CASHBOOK_SALARY_ACCOUNTS) or (sub_c in CASHBOOK_SALARY_ACCOUNTS)
                 if side == "Debit" and event_type == "ExpenseRecorded" and ("ExpenseRecorded", ev_id) not in processed_exp_events:
-                    office_expenses += amount
+                    if is_sal:
+                        staff_salaries += amount
+                    else:
+                        office_expenses += amount
                     processed_exp_events.add(("ExpenseRecorded", ev_id))
                 elif side == "Credit" and event_type == "ExpenseReversed" and ("ExpenseReversed", ev_id) not in processed_exp_events:
-                    office_expenses -= amount
+                    if is_sal:
+                        staff_salaries -= amount
+                    else:
+                        office_expenses -= amount
                     processed_exp_events.add(("ExpenseReversed", ev_id))
                 continue
 
@@ -450,6 +486,10 @@ class CoCashbookProjectionBuilder:
                 elif event_type in ["FeeCharged", "MARKUP", "MARKUP_11", "MARKUP_20", "CONTINGENCY", "PROCESSING_FEE", "PASSBOOK"]:
                     b_key = CoCashbookProjectionBuilder.classify_fee_bucket(narr, str(ev_payload.get("fee_type") or ""))
                     CoCashbookProjectionBuilder.apply_fee_bucket(fee_buckets, b_key, amount)
+                elif event_type == "ContingencyCollectedCash":
+                    contingency += amount
+                elif event_type in ("ContingencyRemittedReversed", "ContingencyRemitted_Reversed"):
+                    contingency_out -= amount
 
                 elif event_type == "BankWithdrawn":
                     bank_withdrawal += amount
@@ -457,7 +497,11 @@ class CoCashbookProjectionBuilder:
                     bank_deposit -= amount
                 elif event_type == "ExpenseReversed":
                     if ("ExpenseReversed", ev_id) not in processed_exp_events:
-                        office_expenses -= amount
+                        sub_c = str(ev_payload.get("sub_account_code") or "")
+                        if sub_c in CASHBOOK_SALARY_ACCOUNTS:
+                            staff_salaries -= amount
+                        else:
+                            office_expenses -= amount
                         processed_exp_events.add(("ExpenseReversed", ev_id))
                 elif event_type in ("SavingsWithdrawalReversed", "LapsPaidOutReversed"):
                     is_auto_deduction = CoCashbookProjectionBuilder._is_auto_deduction_withdrawal(event_type, narr, ev_payload)
@@ -499,9 +543,17 @@ class CoCashbookProjectionBuilder:
                 if event_type == "FeeReversed":
                     b_key = CoCashbookProjectionBuilder.classify_fee_bucket(narr, str(ev_payload.get("fee_type") or ""))
                     CoCashbookProjectionBuilder.apply_fee_bucket(fee_buckets, b_key, -amount)
+                elif event_type == "ContingencyCollectedCash_Reversed":
+                    contingency -= amount
+                elif event_type == "ContingencyRemitted":
+                    contingency_out += amount
                 elif event_type == "ExpenseRecorded":
                     if ("ExpenseRecorded", ev_id) not in processed_exp_events:
-                        office_expenses += amount
+                        sub_c = str(ev_payload.get("sub_account_code") or "")
+                        if sub_c in CASHBOOK_SALARY_ACCOUNTS:
+                            staff_salaries += amount
+                        else:
+                            office_expenses += amount
                         processed_exp_events.add(("ExpenseRecorded", ev_id))
                 elif event_type in ["SavingsReversed", "SavingsDepositReversed"]:
                     agg_type = entry.get("aggregate_type") or ev_store.get("aggregate_type")
@@ -577,7 +629,7 @@ class CoCashbookProjectionBuilder:
         total_outflows = (
             product_withdrawal +
             weekly_active + weekly_24_active + daily_active + monthly_active +
-            office_expenses + bank_deposit + laps_returns
+            contingency_out + staff_salaries + office_expenses + bank_deposit + laps_returns
         )
         closing_balance = total_inflows - total_outflows
 
@@ -630,12 +682,13 @@ class CoCashbookProjectionBuilder:
             "_finance_loan_principal": finance_loan_principal,
             "_asset_loan_principal": asset_loan_principal,
             "savings_withdrawal": savings_withdrawal,
-            "staff_salaries": 0.0,
+            "staff_salaries": staff_salaries,
             "office_expenses": office_expenses,
             "laps_returns": laps_returns,
             "bank_deposit": bank_deposit,
             "bank_withdrawal": bank_withdrawal,
             "product_withdrawal": product_withdrawal,
+            "contingency_out": contingency_out,
             "total_inflows": total_inflows,
             "total_outflows": total_outflows,
             "closing_balance": closing_balance,

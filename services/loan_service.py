@@ -175,10 +175,54 @@ class LoanService:
                 }
             )
             add_event(event_cc)
+            # Clear Cash & Carry proceeds (DR 3200) directly into Head Office Asset Fund (CR 3110)
+            event_cc_clear = DomainEvent(
+                event_id=str(uuid.uuid4()),
+                aggregate_id=loan.id,
+                aggregate_type="Asset",
+                event_type="CashAndCarryClearedToAssetFund",
+                payload={
+                    "branch": loan.branch,
+                    "branch_id": b_uuid_resolved,
+                    "officer": loan.credit_officer,
+                    "officer_id": user_id,
+                    "client_id": c_uuid_valid,
+                    "amount": loan.amount,
+                    "date": b_date.isoformat(),
+                    "reference": f"CLR-{ref_id}",
+                    "classification": "Cash and Carry Clearing",
+                    "product_category": "Asset",
+                    "narration": f"Cash & Carry clearing to Head Office Asset Fund for client {loan.client_name}"
+                }
+            )
+            add_event(event_cc_clear)
         else:
             act_cr_val = float(extra.get("active_credit") if extra.get("active_credit") is not None else (loan.total_payable or loan.amount))
             # For Asset loans, LoanDisbursed tracks active_credit financed while downpayments post via AssetSoldCash/LoanOffsetFromSavings
             disb_amt = act_cr_val if is_asset_loan else float(loan.amount)
+            if is_asset_loan and disb_amt > 0:
+                # Adjustment #3: Allocate Asset Inventory (DR 1300 / CR 3110) strictly at disbursement
+                # for exact disbursed amount so Δ1300 nets to 0 on R&P and Trial Balance.
+                event_asset_alloc = DomainEvent(
+                    event_id=str(uuid.uuid4()),
+                    aggregate_id=loan.id,
+                    aggregate_type="Asset",
+                    event_type="AssetInventoryAllocatedFromHO",
+                    payload={
+                        "branch": loan.branch,
+                        "branch_id": b_uuid_resolved,
+                        "officer": loan.credit_officer,
+                        "officer_id": user_id,
+                        "client_id": c_uuid_valid,
+                        "amount": disb_amt,
+                        "date": b_date.isoformat(),
+                        "reference": f"ALLOC-{ref_id}",
+                        "classification": "Asset Allocation",
+                        "product_category": "Asset",
+                        "narration": f"HO Asset allocation for {loan.product_type} ({loan.client_name})"
+                    }
+                )
+                add_event(event_asset_alloc)
             event_disbursed = DomainEvent(
                 event_id=str(uuid.uuid4()),
                 aggregate_id=loan.id,
@@ -215,12 +259,19 @@ class LoanService:
                     total_upfront = upfront_interest + gap_fee
 
                 if markup_val > 0:
+                    from services.coa_catalog import resolve_markup_sub_account
                     rate = float(setup.get("rate", 0.12) or 0.0)
                     markup_pct = float(setup.get("markup_rate_pct") if setup.get("markup_rate_pct") is not None else max(0.0, round(rate * 100.0 - 1.0, 2)))
                     markup_pct_str = f"{markup_pct:g}%"
                     prod_lower = (loan.product_type or "").lower()
                     is_20_pct = (rate >= 0.16) or (markup_pct >= 15.0) or "120" in prod_lower or "24" in prod_lower or "6m" in prod_lower or "6 month" in prod_lower
                     markup_class = TransactionClassification.MARKUP_20.value if is_20_pct else TransactionClassification.MARKUP_11.value
+                    markup_sub_acc = resolve_markup_sub_account(
+                        product_type=loan.product_type or "",
+                        cycle=setup.get("freq", ""),
+                        rate=rate,
+                        duration=int(setup.get("duration", loan.duration or 0) or 0),
+                    )
 
                     event_markup = DomainEvent(
                         event_id=str(uuid.uuid4()),
@@ -239,6 +290,7 @@ class LoanService:
                             "date": b_date.isoformat(),
                             "reference": ref_id,
                             "fee_type": markup_class,
+                            "sub_account_code": markup_sub_acc,
                             "product_type": loan.product_type,
                             "classification": markup_class,
                             "cash_paid": False,
@@ -263,11 +315,12 @@ class LoanService:
                     })
 
                 if cont_val > 0:
+                    # Adjustment #4: Standardize 1% Contingency deterministically into 2040 (Contingency Reserve)
                     event_cont = DomainEvent(
                         event_id=str(uuid.uuid4()),
                         aggregate_id=loan.id,
                         aggregate_type="Loan",
-                        event_type="FeeOffsetFromSavings",
+                        event_type="ContingencyReservedFromSavings",
                         payload={
                             "branch": loan.branch,
                             "branch_id": b_uuid_resolved,
@@ -280,10 +333,11 @@ class LoanService:
                             "date": b_date.isoformat(),
                             "reference": ref_id,
                             "fee_type": "CONTINGENCY",
+                            "sub_account_code": "2040",
                             "product_type": loan.product_type,
                             "classification": TransactionClassification.CONTINGENCY.value,
                             "cash_paid": False,
-                            "narration": f"Upfront Contingency Fee Charged for client {loan.client_name}"
+                            "narration": f"Upfront Contingency Reserve (1%) for client {loan.client_name}"
                         }
                     )
                     add_event(event_cont)

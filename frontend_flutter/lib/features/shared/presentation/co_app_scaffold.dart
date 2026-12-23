@@ -68,6 +68,9 @@ class CoAppScaffold extends ConsumerWidget {
 
   void _selectPage(WidgetRef ref, String nextPage) {
     final current = ref.read(activeCoPageProvider);
+    if (nextPage == 'Reports & Export') {
+      ref.read(reportsSidebarExpandedProvider.notifier).state = true;
+    }
     if (current == nextPage) return;
     final haptics = ref.read(themeControllerProvider).hapticsEnabled;
     IcareFluidMotion.selectionHaptic(haptics);
@@ -316,6 +319,8 @@ class CoAppScaffold extends ConsumerWidget {
     }
 
     ref.read(activeCoPageProvider.notifier).state = 'Dashboard';
+    ref.read(activeReportSectionProvider.notifier).state = ReportSection.overview;
+    ref.read(reportsSidebarExpandedProvider.notifier).state = false;
     ref.read(activeProcurementTabProvider.notifier).state = 0;
     ref.read(activeProcurementStockOpModeProvider.notifier).state = 0;
     ref.read(activeProcurementCostFilterProvider.notifier).state = 'ALL';
@@ -829,6 +834,9 @@ class CoAppScaffold extends ConsumerWidget {
                 badgeColor,
                 navItems,
                 resolvedPage,
+                isBm: isBm,
+                isAm: isAm,
+                isHoOversight: isAdmin || isDirector || isAuditor || isAccountManager,
                 isHeadOfficeOrArea: isHeadOfficeOrArea,
                 headOfficeUnitName: hoUnitName,
               ),
@@ -938,18 +946,21 @@ class CoAppScaffold extends ConsumerWidget {
                                 ],
 
                                 // Active View Dispatcher
-                                _buildTransitionedActiveView(
-                                  context,
-                                  ref,
-                                  resolvedPage,
-                                  isBm,
-                                  isAm,
-                                  isAdmin,
-                                  isDirector: isDirector,
-                                  isAuditor: isAuditor,
-                                  isHr: isHr,
-                                  isAccountManager: isAccountManager,
-                                  isProcurement: isProcurement,
+                                ReportsShellScope(
+                                  hasSidebarNavigation: true,
+                                  child: _buildTransitionedActiveView(
+                                    context,
+                                    ref,
+                                    resolvedPage,
+                                    isBm,
+                                    isAm,
+                                    isAdmin,
+                                    isDirector: isDirector,
+                                    isAuditor: isAuditor,
+                                    isHr: isHr,
+                                    isAccountManager: isAccountManager,
+                                    isProcurement: isProcurement,
+                                  ),
                                 ),
                               ],
                             ),
@@ -1000,18 +1011,21 @@ class CoAppScaffold extends ConsumerWidget {
                           ],
 
                           // Active View Dispatcher
-                          _buildTransitionedActiveView(
-                            context,
-                            ref,
-                            resolvedPage,
-                            isBm,
-                            isAm,
-                            isAdmin,
-                            isDirector: isDirector,
-                            isAuditor: isAuditor,
-                            isHr: isHr,
-                            isAccountManager: isAccountManager,
-                            isProcurement: isProcurement,
+                          ReportsShellScope(
+                            hasSidebarNavigation: false,
+                            child: _buildTransitionedActiveView(
+                              context,
+                              ref,
+                              resolvedPage,
+                              isBm,
+                              isAm,
+                              isAdmin,
+                              isDirector: isDirector,
+                              isAuditor: isAuditor,
+                              isHr: isHr,
+                              isAccountManager: isAccountManager,
+                              isProcurement: isProcurement,
+                            ),
                           ),
                         ],
                       ),
@@ -1197,6 +1211,9 @@ class CoAppScaffold extends ConsumerWidget {
     Color badgeColor,
     List<String> navItems,
     String activePage, {
+    required bool isBm,
+    required bool isAm,
+    required bool isHoOversight,
     bool isHeadOfficeOrArea = false,
     String headOfficeUnitName = '',
   }) {
@@ -1319,6 +1336,17 @@ class CoAppScaffold extends ConsumerWidget {
               ),
               const SizedBox(height: 4),
               ...navItems.map((item) {
+                if (item == 'Reports & Export') {
+                  return _buildReportsExpandableNavGroup(
+                    context: context,
+                    ref: ref,
+                    activePage: activePage,
+                    isBm: isBm,
+                    isAm: isAm,
+                    isHoOversight: isHoOversight,
+                    closeDrawerOnSelect: true,
+                  );
+                }
                 final isSelected = activePage == item;
                 return _buildModernNavItem(
                   context: context,
@@ -1787,6 +1815,17 @@ class CoAppScaffold extends ConsumerWidget {
             // Modern Navigation Items
             Column(
               children: navItems.map((item) {
+                if (item == 'Reports & Export') {
+                  return _buildReportsExpandableNavGroup(
+                    context: context,
+                    ref: ref,
+                    activePage: activePage,
+                    isBm: isBm,
+                    isAm: isAm,
+                    isHoOversight: isAdmin || isDirector || isAuditor || isAccountManager,
+                    closeDrawerOnSelect: false,
+                  );
+                }
                 final isSelected = activePage == item;
                 return _buildModernNavItem(
                   context: context,
@@ -1835,6 +1874,181 @@ class CoAppScaffold extends ConsumerWidget {
               ),
             ),
           ],
+        ),
+      ],
+    );
+  }
+
+  /// Expandable `Reports & Export` side-menu group exposing role-scoped sub-tabs.
+  Widget _buildReportsExpandableNavGroup({
+    required BuildContext context,
+    required WidgetRef ref,
+    required String activePage,
+    required bool isBm,
+    required bool isAm,
+    required bool isHoOversight,
+    required bool closeDrawerOnSelect,
+  }) {
+    final tokens = IcareSurfaceTokens.of(context);
+    final bool isParentActive = activePage == 'Reports & Export';
+    final bool isExpanded = ref.watch(reportsSidebarExpandedProvider);
+    final ReportSection activeSection = ref.watch(activeReportSectionProvider);
+    final List<ReportNavItem> subItems = reportNavItemsForRole(
+      isBm: isBm,
+      isAm: isAm,
+      isHoOversight: isHoOversight,
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 3),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              key: const ValueKey<String>('reports_nav_parent'),
+              onTap: () {
+                final haptics = ref.read(themeControllerProvider).hapticsEnabled;
+                IcareFluidMotion.selectionHaptic(haptics);
+                if (!isParentActive) {
+                  ref.read(reportsSidebarExpandedProvider.notifier).state = true;
+                  ref.read(activeCoPageProvider.notifier).state = 'Reports & Export';
+                } else {
+                  ref.read(reportsSidebarExpandedProvider.notifier).state = !isExpanded;
+                }
+              },
+              borderRadius: BorderRadius.circular(8),
+              child: AnimatedContainer(
+                duration: IcareFluidMotion.resolveDuration(context, IcareFluidMotion.microDuration),
+                curve: IcareFluidMotion.standardCurve,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                decoration: BoxDecoration(
+                  color: isParentActive ? tokens.brandSoftBg : Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: isParentActive ? tokens.brandSoftBorder : Colors.transparent,
+                    width: 0.9,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    AnimatedContainer(
+                      duration: IcareFluidMotion.resolveDuration(context, IcareFluidMotion.microDuration),
+                      curve: IcareFluidMotion.standardCurve,
+                      width: 3.5,
+                      height: isParentActive ? 16 : 0,
+                      decoration: BoxDecoration(
+                        color: isParentActive ? tokens.brandPrimary : Colors.transparent,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Icon(
+                      _getNavIcon('Reports & Export', active: isParentActive),
+                      size: 18,
+                      color: isParentActive ? tokens.brandSoftText : tokens.textMuted,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Reports & Export',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: isParentActive ? FontWeight.w700 : FontWeight.w500,
+                          color: isParentActive ? tokens.brandSoftText : tokens.textPrimary,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      isExpanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
+                      size: 18,
+                      color: isParentActive ? tokens.brandSoftText : tokens.textMuted,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        AnimatedSize(
+          duration: IcareFluidMotion.resolveDuration(context, IcareFluidMotion.microDuration),
+          curve: IcareFluidMotion.standardCurve,
+          alignment: Alignment.topCenter,
+          child: isExpanded
+              ? Container(
+                  margin: const EdgeInsets.only(left: 20, bottom: 6),
+                  padding: const EdgeInsets.only(left: 10, top: 2, bottom: 2),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      left: BorderSide(color: tokens.borderSubtle, width: 1.5),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: subItems.map((sub) {
+                      final bool isSubSelected = isParentActive && activeSection == sub.section;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            key: ValueKey<String>('reports_subnav_${sub.section.name}'),
+                            onTap: () {
+                              final haptics = ref.read(themeControllerProvider).hapticsEnabled;
+                              IcareFluidMotion.selectionHaptic(haptics);
+                              ref.read(activeReportSectionProvider.notifier).state = sub.section;
+                              ref.read(reportsSidebarExpandedProvider.notifier).state = true;
+                              ref.read(activeCoPageProvider.notifier).state = 'Reports & Export';
+                              if (closeDrawerOnSelect) {
+                                Navigator.of(context).pop();
+                              }
+                            },
+                            borderRadius: BorderRadius.circular(7),
+                            child: AnimatedContainer(
+                              duration: IcareFluidMotion.resolveDuration(context, IcareFluidMotion.microDuration),
+                              curve: IcareFluidMotion.standardCurve,
+                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+                              decoration: BoxDecoration(
+                                color: isSubSelected ? tokens.brandSoftBg : Colors.transparent,
+                                borderRadius: BorderRadius.circular(7),
+                                border: Border.all(
+                                  color: isSubSelected ? tokens.brandSoftBorder : Colors.transparent,
+                                  width: 0.8,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    isSubSelected ? sub.activeIcon : sub.icon,
+                                    size: 15,
+                                    color: isSubSelected ? tokens.brandPrimary : tokens.textMuted,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      sub.label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: isSubSelected ? FontWeight.w700 : FontWeight.w500,
+                                        color: isSubSelected ? tokens.brandSoftText : tokens.textSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                )
+              : const SizedBox.shrink(),
         ),
       ],
     );

@@ -101,21 +101,35 @@ class OverdueMetricsService:
         Recovery rollups for any institutional, regional, branch, or officer scope.
         """
         eval_date = ScheduleService._parse_date(evaluation_date) or ScheduleService._get_wat_today()
+        today_wat = ScheduleService._get_wat_today()
+        is_historical = eval_date < today_wat
+        eval_date_iso = eval_date.isoformat()
         rec_start_iso = cls._to_iso_date(recovery_start_date)
         rec_end_iso = cls._to_iso_date(recovery_end_date)
 
         # Explicit empty branch_ids scope (e.g., AM with 0 assigned branches) must fail closed.
         empty_scope = (branch_ids is not None and len(branch_ids) == 0 and not branch_id)
         allowed_branch_set = {str(b) for b in branch_ids} if branch_ids is not None else None
+        hist_statuses = list(cls.OPEN_STATUSES) + ["Completed", "COMPLETED", "Closed", "CLOSED"]
+        hist_status_set = {s.lower() for s in hist_statuses}
+
+        def _originated_by_eval(loan_row: dict) -> bool:
+            if not is_historical:
+                return True
+            raw_s = loan_row.get("start_date") or loan_row.get("created_at")
+            sd = ScheduleService._parse_date(raw_s)
+            return (sd is None) or (sd <= eval_date)
 
         if empty_scope:
             open_loans: List[dict] = []
         elif preloaded_loans is not None:
+            valid_status_set = hist_status_set if is_historical else cls._OPEN_STATUS_SET
             open_loans = [
                 l for l in preloaded_loans
                 if isinstance(l, dict)
                 and not l.get("is_deleted")
-                and str(l.get("status") or "").strip().lower() in cls._OPEN_STATUS_SET
+                and str(l.get("status") or "").strip().lower() in valid_status_set
+                and _originated_by_eval(l)
                 and (not branch_id or str(l.get("branch_id") or "") == str(branch_id))
                 and (allowed_branch_set is None or str(l.get("branch_id") or "") in allowed_branch_set)
                 and (not officer_id or str(l.get("officer_id") or "") == str(officer_id))
@@ -126,7 +140,8 @@ class OverdueMetricsService:
                 "loan_amount, start_date, expected_end_date, created_at, status, is_deleted, extra_fields, "
                 "loan_products(name, repayment_cycle, installments)"
             )
-            q_loans = uow.client.table("loans").select(loan_cols).in_("status", list(cls.OPEN_STATUSES))
+            statuses_to_query = hist_statuses if is_historical else list(cls.OPEN_STATUSES)
+            q_loans = uow.client.table("loans").select(loan_cols).in_("status", statuses_to_query)
             if branch_id:
                 q_loans = q_loans.eq("branch_id", str(branch_id))
             elif branch_ids:
@@ -134,11 +149,13 @@ class OverdueMetricsService:
             if officer_id:
                 q_loans = q_loans.eq("officer_id", str(officer_id))
             raw_loans = fetch_all_paginated(q_loans)
+            valid_status_set = hist_status_set if is_historical else cls._OPEN_STATUS_SET
             open_loans = [
                 l for l in raw_loans
                 if isinstance(l, dict)
                 and not l.get("is_deleted")
-                and str(l.get("status") or "").strip().lower() in cls._OPEN_STATUS_SET
+                and str(l.get("status") or "").strip().lower() in valid_status_set
+                and _originated_by_eval(l)
             ]
 
         loan_ids = [str(l["loan_id"]) for l in open_loans if l.get("loan_id")]
@@ -166,7 +183,7 @@ class OverdueMetricsService:
                 except Exception:
                     pass
 
-        # Bulk-fetch cumulative paid repayments per loan
+        # Bulk-fetch cumulative paid repayments per loan (strictly <= eval_date for historical snapshots)
         if preloaded_repayments is not None:
             rep_paid_by_lid = preloaded_repayments
         else:
@@ -174,12 +191,19 @@ class OverdueMetricsService:
             for i in range(0, len(loan_ids), 100):
                 chunk = loan_ids[i:i + 100]
                 try:
-                    rows_r = fetch_all_paginated(
+                    q_reps = (
                         uow.client.table("repayments")
-                        .select("loan_id, amount_paid")
+                        .select("loan_id, amount_paid, date")
                         .in_("loan_id", chunk)
                     )
+                    if is_historical:
+                        q_reps = q_reps.lte("date", f"{eval_date_iso}T23:59:59+01:00")
+                    rows_r = fetch_all_paginated(q_reps)
                     for r in rows_r:
+                        if is_historical and r.get("date"):
+                            r_d_iso = cls._to_iso_date(r.get("date"))
+                            if r_d_iso and r_d_iso > eval_date_iso:
+                                continue
                         lid = str(r.get("loan_id") or "")
                         if lid:
                             rep_paid_by_lid[lid] = rep_paid_by_lid.get(lid, 0.0) + float(r.get("amount_paid") or 0.0)
@@ -251,10 +275,15 @@ class OverdueMetricsService:
             is_defaulter = (st_low == "defaulter")
 
             act_cred = float(l.get("active_credit") or l.get("loan_amount") or 0.0)
+            tot_due_base = float(l.get("total_due") if l.get("total_due") is not None else act_cred)
             sch_rows = sched_by_lid.get(lid, [])
             sch_paid = sum(float(r.get("paid_amount") or 0.0) for r in sch_rows) if sch_rows else 0.0
             rep_paid = float(rep_paid_by_lid.get(lid, 0.0))
-            paid_amt = max(sch_paid, rep_paid)
+            # Historical snapshots MUST use only repayments dated <= eval_date (never today's cumulative paid_amount on loan_schedule)
+            paid_amt = rep_paid if is_historical else max(sch_paid, rep_paid)
+
+            if is_historical and tot_due_base > 0.0 and paid_amt >= (tot_due_base - 0.01):
+                continue
 
             bd = ScheduleService.get_loan_due_breakdown(
                 uow=uow,

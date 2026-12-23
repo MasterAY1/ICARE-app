@@ -225,6 +225,20 @@ class MonthlyReportWorkflowService:
             if curr_status in ["AM_VERIFIED", "AREA_SEALED", "ADMIN_LOCKED"]:
                 raise ValueError(f"Cannot submit: Month {year}-{month:02d} is already {curr_status} and locked.")
 
+        # 2.5 Idempotent Month-End Overdue GL Reclassification (guarded against already-closed EOD or subsequent 1210 recoveries)
+        try:
+            from services.overdue_reclassification_service import OverdueReclassificationService
+            _, m_end_date, _ = MonthlyReportWorkflowService._month_window(year, month)
+            OverdueReclassificationService.reclassify_branch_overdue_principal(
+                uow=uow,
+                branch_id=branch_id,
+                posting_date=m_end_date,
+                actor_id=bm_user_id,
+                is_month_end_guard=True,
+            )
+        except Exception:
+            pass
+
         # 3. Compute live financial snapshot
         matrix = ReportService.get_monthly_parity_matrix(uow, branch_id=branch_id, year=year, month=month)
         cards = matrix.get("summary_cards")

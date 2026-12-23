@@ -170,7 +170,7 @@ class MasterCashbookProjectionBuilder:
             "fund_transferred_other_branch", "fund_transferred_ho", "fund_to_other_area",
             "fund_to_asset_program", "fund_to_product_finance", "savings_withdrawal",
             "staff_salaries", "office_expenses", "laps_returns", "bank_deposit",
-            "product_withdrawal",
+            "product_withdrawal", "contingency_out",
             "disb_60d", "disb_120d", "disb_12w", "disb_24w", "disb_mth"
         ]
 
@@ -202,6 +202,13 @@ class MasterCashbookProjectionBuilder:
 
         # 4. Fetch Branch Treasury Activities from Ledger
         from services.co_cashbook_projection_builder import CoCashbookProjectionBuilder
+        from services.coa_catalog import (
+            BANK_ACCOUNT_CODES,
+            CASHBOOK_OFFICE_EXPENSE_ACCOUNTS,
+            CASHBOOK_SALARY_ACCOUNTS,
+            get_sub_account_label,
+            resolve_fee_sub_account,
+        )
         branch_treasury_finance = 0.0
         branch_treasury_asset = 0.0
         co_non_loan_asset_credit = 0.0
@@ -209,6 +216,55 @@ class MasterCashbookProjectionBuilder:
         has_opening_vault_bf_gl = False
         bf_tx_ids: set[str] = set()
         rev_origin_cache: dict[str, str] = {}
+
+        def _apply_fund_in(ev_type: str, tx_type_val: Optional[str], delta: float, is_bank: bool = False) -> None:
+            if ev_type in ("AssetFundReceived", "AssetFundReceived_Reversed"):
+                totals["loan_received_asset"] += delta
+            elif ev_type in ("BranchFundReceived", "BranchFundReceived_Reversed"):
+                totals["funds_received_other_branch"] += delta
+            elif ev_type in ("AreaFundReceived", "AreaFundReceived_Reversed"):
+                totals["funds_received_other_area"] += delta
+            elif ev_type in ("InternalFundReceived", "InternalFundReceived_Reversed"):
+                nonlocal gl_vault_adj_in
+                if not is_bank:
+                    gl_vault_adj_in += delta
+                else:
+                    gl_vault_adj_in += delta
+            elif tx_type_val == "INTER_BRANCH_IN":
+                totals["funds_received_other_branch"] += delta
+            elif tx_type_val == "INTER_AREA_IN":
+                totals["funds_received_other_area"] += delta
+            elif tx_type_val == "ASSET_PROGRAM_IN":
+                totals["loan_received_asset"] += delta
+            elif tx_type_val == "INTERNAL_FUND_IN":
+                gl_vault_adj_in += delta
+            else:
+                totals["funds_received_ho"] += delta
+            if is_bank:
+                totals["bank_deposit"] += delta
+
+        def _apply_fund_out(ev_type: str, tx_type_val: Optional[str], delta: float, is_bank: bool = False) -> None:
+            if ev_type in ("AssetFundRemitted", "AssetFundRemitted_Reversed"):
+                totals["fund_to_asset_program"] += delta
+            elif ev_type in ("BranchFundTransferred", "BranchFundTransferred_Reversed"):
+                totals["fund_transferred_other_branch"] += delta
+            elif ev_type in ("AreaFundTransferred", "AreaFundTransferred_Reversed"):
+                totals["fund_to_other_area"] += delta
+            elif ev_type in ("InternalFundTransferred", "InternalFundTransferred_Reversed"):
+                nonlocal gl_vault_adj_in
+                gl_vault_adj_in -= delta
+            elif tx_type_val == "INTER_BRANCH_OUT":
+                totals["fund_transferred_other_branch"] += delta
+            elif tx_type_val == "INTER_AREA_OUT":
+                totals["fund_to_other_area"] += delta
+            elif tx_type_val == "ASSET_PROGRAM":
+                totals["fund_to_asset_program"] += delta
+            elif tx_type_val == "INTERNAL_FUND_OUT":
+                gl_vault_adj_in -= delta
+            else:
+                totals["fund_transferred_ho"] += delta
+            if is_bank:
+                totals["bank_withdrawal"] += delta
         try:
             res_ledger = uow.client.table("financial_ledger_entries") \
                 .select("*, financial_transactions!inner(transaction_id, reversal_of, officer_id, event_store(event_type, payload))") \
@@ -279,14 +335,8 @@ class MasterCashbookProjectionBuilder:
                 
                 # Branch Inflows (Debit 1000)
                 if side == "Debit":
-                    if event_type == "CashTransferred_HO_In":
-                        tx_type = payload.get("transaction_type")
-                        if tx_type == "INTER_BRANCH_IN":
-                            totals["funds_received_other_branch"] += amt
-                        elif tx_type == "INTER_AREA_IN":
-                            totals["funds_received_other_area"] += amt
-                        else:
-                            totals["funds_received_ho"] += amt
+                    if event_type in ("CashTransferred_HO_In", "AssetFundReceived", "BranchFundReceived", "AreaFundReceived", "InternalFundReceived"):
+                        _apply_fund_in(event_type, payload.get("transaction_type"), amt, is_bank=False)
                     elif event_type in ("VaultAdjusted_In", "OpeningVaultCashBF"):
                         gl_vault_adj_in += amt
                         if event_type == "OpeningVaultCashBF":
@@ -298,16 +348,8 @@ class MasterCashbookProjectionBuilder:
                     elif event_type == "JournalEntryReversed" and _is_bf_reversal(tx.get("reversal_of")):
                         gl_vault_adj_in += amt
                         has_opening_vault_bf_gl = True
-                    elif event_type == "CashTransferred_HO_Out_Reversed":
-                        tx_type = payload.get("transaction_type")
-                        if tx_type == "INTER_BRANCH_OUT":
-                            totals["fund_transferred_other_branch"] -= amt
-                        elif tx_type == "INTER_AREA_OUT":
-                            totals["fund_to_other_area"] -= amt
-                        elif tx_type == "ASSET_PROGRAM":
-                            totals["fund_to_asset_program"] -= amt
-                        else:
-                            totals["fund_transferred_ho"] -= amt
+                    elif event_type in ("CashTransferred_HO_Out_Reversed", "AssetFundRemitted_Reversed", "BranchFundTransferred_Reversed", "AreaFundTransferred_Reversed", "InternalFundTransferred_Reversed"):
+                        _apply_fund_out(event_type, payload.get("transaction_type"), -amt, is_bank=False)
                     elif event_type == "BankWithdrawn":
                         if tx_officer_id not in co_officer_ids:
                             totals["bank_withdrawal"] += amt
@@ -316,9 +358,31 @@ class MasterCashbookProjectionBuilder:
                             totals["bank_deposit"] -= amt
                     elif event_type == "ExpenseReversed":
                         if tx_officer_id not in co_officer_ids:
-                            totals["office_expenses"] -= amt
+                            sub_c = str(payload.get("sub_account_code") or "")
+                            if sub_c in CASHBOOK_SALARY_ACCOUNTS:
+                                totals["staff_salaries"] -= amt
+                            else:
+                                totals["office_expenses"] -= amt
                     elif event_type == "SalaryReversed":
                         totals["staff_salaries"] -= amt
+                    elif event_type in ("ContingencyCollectedCash",):
+                        if tx_officer_id not in co_officer_ids:
+                            totals["contingency"] += amt
+                    elif event_type in ("ContingencyRemittedReversed", "ContingencyRemitted_Reversed"):
+                        if tx_officer_id not in co_officer_ids:
+                            totals["contingency_out"] -= amt
+                    elif event_type in ("StaffWarrantyDeposited", "SundryReceipt"):
+                        sub_c = str(payload.get("sub_account_code") or "")
+                        if sub_c == "3041":
+                            totals["passbook"] += amt
+                        elif sub_c == "3043":
+                            totals["app_fee"] += amt
+                        elif sub_c == "3051":
+                            totals["credit_form_damage"] += amt
+                        elif sub_c == "3052":
+                            totals["bonus"] += amt
+                        else:
+                            gl_vault_adj_in += amt
                     elif event_type in ["SavingsDeposited", "INDIVIDUAL_SAVINGS", "GROUP_SAVINGS", "SavingsDeposit", "SAVINGS_DEPOSIT"]:
                         if tx_officer_id not in co_officer_ids:
                             agg_type = entry.get("aggregate_type") or ev_store.get("aggregate_type")
@@ -362,16 +426,8 @@ class MasterCashbookProjectionBuilder:
                             
                 # Branch Outflows (Credit 1000)
                 elif side == "Credit":
-                    if event_type == "CashTransferred_HO_Out":
-                        tx_type = payload.get("transaction_type")
-                        if tx_type == "INTER_BRANCH_OUT":
-                            totals["fund_transferred_other_branch"] += amt
-                        elif tx_type == "INTER_AREA_OUT":
-                            totals["fund_to_other_area"] += amt
-                        elif tx_type == "ASSET_PROGRAM":
-                            totals["fund_to_asset_program"] += amt
-                        else:
-                            totals["fund_transferred_ho"] += amt
+                    if event_type in ("CashTransferred_HO_Out", "AssetFundRemitted", "BranchFundTransferred", "AreaFundTransferred", "InternalFundTransferred"):
+                        _apply_fund_out(event_type, payload.get("transaction_type"), amt, is_bank=False)
                     elif event_type in ("VaultAdjusted_In_Reversed", "OpeningVaultCashBF_Reversed"):
                         gl_vault_adj_in -= amt
                         if event_type == "OpeningVaultCashBF_Reversed":
@@ -382,19 +438,35 @@ class MasterCashbookProjectionBuilder:
                     elif event_type == "JournalEntryReversed" and _is_bf_reversal(tx.get("reversal_of")):
                         gl_vault_adj_in -= amt
                         has_opening_vault_bf_gl = True
-                    elif event_type == "CashTransferred_HO_In_Reversed":
-                        tx_type = payload.get("transaction_type")
-                        if tx_type == "INTER_BRANCH_IN":
-                            totals["funds_received_other_branch"] -= amt
-                        elif tx_type == "INTER_AREA_IN":
-                            totals["funds_received_other_area"] -= amt
-                        else:
-                            totals["funds_received_ho"] -= amt
+                    elif event_type in ("CashTransferred_HO_In_Reversed", "AssetFundReceived_Reversed", "BranchFundReceived_Reversed", "AreaFundReceived_Reversed", "InternalFundReceived_Reversed"):
+                        _apply_fund_in(event_type, payload.get("transaction_type"), -amt, is_bank=False)
                     elif event_type == "ExpenseRecorded":
                         if tx_officer_id not in co_officer_ids:
-                            totals["office_expenses"] += amt
+                            sub_c = str(payload.get("sub_account_code") or "")
+                            if sub_c in CASHBOOK_SALARY_ACCOUNTS:
+                                totals["staff_salaries"] += amt
+                            else:
+                                totals["office_expenses"] += amt
                     elif event_type == "SalaryPaid":
                         totals["staff_salaries"] += amt
+                    elif event_type == "ContingencyCollectedCash_Reversed":
+                        if tx_officer_id not in co_officer_ids:
+                            totals["contingency"] -= amt
+                    elif event_type == "ContingencyRemitted":
+                        if tx_officer_id not in co_officer_ids:
+                            totals["contingency_out"] += amt
+                    elif event_type in ("StaffWarrantyDeposited_Reversed", "SundryReceipt_Reversed"):
+                        sub_c = str(payload.get("sub_account_code") or "")
+                        if sub_c == "3041":
+                            totals["passbook"] -= amt
+                        elif sub_c == "3043":
+                            totals["app_fee"] -= amt
+                        elif sub_c == "3051":
+                            totals["credit_form_damage"] -= amt
+                        elif sub_c == "3052":
+                            totals["bonus"] -= amt
+                        else:
+                            gl_vault_adj_in -= amt
                     elif event_type in ["LoanDisbursed", "LOAN_DISBURSED"]:
                         if tx_officer_id not in co_officer_ids:
                             cat = str(payload.get("product_category") or "")
@@ -451,16 +523,16 @@ class MasterCashbookProjectionBuilder:
                         if tx_officer_id not in co_officer_ids:
                             _apply_repayment_to_totals(payload, -amt)
 
-            # 4b. Bank-routed Treasury Transfers, Salaries, Loans, Savings & LAPS payouts (Account 1050 / 1300)
+            # 4b. Bank-routed Treasury Transfers, Salaries, Loans, Savings & LAPS payouts (Accounts 1050/1051/1052 & 1300)
             res_1050 = uow.client.table("financial_ledger_entries") \
                 .select("*, financial_transactions!inner(officer_id, event_store(event_type, payload))") \
                 .eq("branch_id", branch_id) \
-                .in_("account_code", ["1050", "1300"]) \
+                .in_("account_code", [*BANK_ACCOUNT_CODES, "1300"]) \
                 .eq("financial_transactions.posting_date", p_date_str) \
                 .execute()
             for entry in (res_1050.data or []):
                 acc_code = str(entry.get("account_code") or "")
-                if acc_code not in ("1050", "1300"):
+                if acc_code not in (*BANK_ACCOUNT_CODES, "1300"):
                     continue
                 amt = float(entry.get("amount") or 0.0)
                 side = entry.get("side")
@@ -495,32 +567,23 @@ class MasterCashbookProjectionBuilder:
                     continue
 
                 if side == "Debit":
-                    if event_type == "CashTransferred_HO_In":
-                        # Bank-received funding pairs Left funds_received_* with Right bank_deposit (Net Vault = 0)
-                        tx_type = payload.get("transaction_type")
-                        if tx_type == "INTER_BRANCH_IN":
-                            totals["funds_received_other_branch"] += amt
-                        elif tx_type == "INTER_AREA_IN":
-                            totals["funds_received_other_area"] += amt
-                        else:
-                            totals["funds_received_ho"] += amt
-                        totals["bank_deposit"] += amt
-                    elif event_type == "CashTransferred_HO_Out_Reversed":
-                        tx_type = payload.get("transaction_type")
-                        if tx_type == "INTER_BRANCH_OUT":
-                            totals["fund_transferred_other_branch"] -= amt
-                        elif tx_type == "INTER_AREA_OUT":
-                            totals["fund_to_other_area"] -= amt
-                        elif tx_type == "ASSET_PROGRAM":
-                            totals["fund_to_asset_program"] -= amt
-                        else:
-                            totals["fund_transferred_ho"] -= amt
+                    if event_type in ("CashTransferred_HO_In", "AssetFundReceived", "BranchFundReceived", "AreaFundReceived", "InternalFundReceived"):
+                        # Bank-received funding pairs Left funding bucket with Right bank_deposit (Net Vault = 0)
+                        _apply_fund_in(event_type, payload.get("transaction_type"), amt, is_bank=True)
+                    elif event_type in ("CashTransferred_HO_Out_Reversed", "AssetFundRemitted_Reversed", "BranchFundTransferred_Reversed", "AreaFundTransferred_Reversed", "InternalFundTransferred_Reversed"):
+                        _apply_fund_out(event_type, payload.get("transaction_type"), -amt, is_bank=True)
+                    elif event_type in ("ContingencyRemittedReversed", "ContingencyRemitted_Reversed"):
+                        totals["contingency_out"] -= amt
                         totals["bank_withdrawal"] -= amt
                     elif event_type == "SalaryReversed":
                         totals["staff_salaries"] -= amt
                         totals["bank_withdrawal"] -= amt
                     elif event_type == "BankExpenseReversed":
-                        totals["office_expenses"] -= amt
+                        sub_c = str(payload.get("sub_account_code") or "")
+                        if sub_c in CASHBOOK_SALARY_ACCOUNTS:
+                            totals["staff_salaries"] -= amt
+                        else:
+                            totals["office_expenses"] -= amt
                         totals["bank_withdrawal"] -= amt
                     elif event_type in ("SavingsWithdrawalReversed", "LapsPaidOutReversed") and tx_officer_id not in co_officer_ids:
                         is_laps_rev = (
@@ -538,33 +601,24 @@ class MasterCashbookProjectionBuilder:
                             totals["product_withdrawal"] -= amt
                             totals["bank_withdrawal"] -= amt
                 elif side == "Credit":
-                    if event_type == "CashTransferred_HO_Out":
+                    if event_type in ("CashTransferred_HO_Out", "AssetFundRemitted", "BranchFundTransferred", "AreaFundTransferred", "InternalFundTransferred"):
                         # Bank-paid outflows pair Left bank_withdrawal with Right transfer/asset bucket (Net Vault = 0)
-                        tx_type = payload.get("transaction_type")
-                        if tx_type == "INTER_BRANCH_OUT":
-                            totals["fund_transferred_other_branch"] += amt
-                        elif tx_type == "INTER_AREA_OUT":
-                            totals["fund_to_other_area"] += amt
-                        elif tx_type == "ASSET_PROGRAM":
-                            totals["fund_to_asset_program"] += amt
-                        else:
-                            totals["fund_transferred_ho"] += amt
+                        _apply_fund_out(event_type, payload.get("transaction_type"), amt, is_bank=True)
+                    elif event_type == "ContingencyRemitted":
+                        totals["contingency_out"] += amt
                         totals["bank_withdrawal"] += amt
                     elif event_type == "SalaryPaid":
                         totals["staff_salaries"] += amt
                         totals["bank_withdrawal"] += amt
                     elif event_type == "BankExpenseRecorded":
-                        totals["office_expenses"] += amt
-                        totals["bank_withdrawal"] += amt
-                    elif event_type == "CashTransferred_HO_In_Reversed":
-                        tx_type = payload.get("transaction_type")
-                        if tx_type == "INTER_BRANCH_IN":
-                            totals["funds_received_other_branch"] -= amt
-                        elif tx_type == "INTER_AREA_IN":
-                            totals["funds_received_other_area"] -= amt
+                        sub_c = str(payload.get("sub_account_code") or "")
+                        if sub_c in CASHBOOK_SALARY_ACCOUNTS:
+                            totals["staff_salaries"] += amt
                         else:
-                            totals["funds_received_ho"] -= amt
-                        totals["bank_deposit"] -= amt
+                            totals["office_expenses"] += amt
+                        totals["bank_withdrawal"] += amt
+                    elif event_type in ("CashTransferred_HO_In_Reversed", "AssetFundReceived_Reversed", "BranchFundReceived_Reversed", "AreaFundReceived_Reversed", "InternalFundReceived_Reversed"):
+                        _apply_fund_in(event_type, payload.get("transaction_type"), -amt, is_bank=True)
                     elif event_type in ["LoanDisbursed", "LOAN_DISBURSED"] and tx_officer_id not in co_officer_ids:
                         cat = str(payload.get("product_category") or "")
                         p_type = str(payload.get("product_type") or "").lower()
@@ -652,7 +706,7 @@ class MasterCashbookProjectionBuilder:
             totals["bank_deposit"] + totals["laps_returns"] +
             totals["fund_to_asset_program"] + totals["fund_to_product_finance"] +
             totals["fund_transferred_other_branch"] + totals["fund_transferred_ho"] + totals["fund_to_other_area"] +
-            totals["staff_salaries"] + totals["office_expenses"]
+            totals["contingency_out"] + totals["staff_salaries"] + totals["office_expenses"]
         )
 
         # 6. Preserve Manual Treasury Adjustments & Verification Status

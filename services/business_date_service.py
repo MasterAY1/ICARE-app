@@ -659,6 +659,19 @@ class BusinessDateService:
             except Exception as ex_ov_sync:
                 print(f"[EOD CLOSE] Overdue & defaulter auto-sync notice: {ex_ov_sync}")
 
+            # 6b. Controlled EOD Overdue GL Reclassification (DR 1210 / CR 1200 or reverse; never touches 1000/105x)
+            try:
+                from services.overdue_reclassification_service import OverdueReclassificationService
+                OverdueReclassificationService.reclassify_branch_overdue_principal(
+                    uow=uow,
+                    branch_id=branch_id,
+                    posting_date=posting_date,
+                    actor_id=user_uuid,
+                    is_month_end_guard=True,
+                )
+            except Exception as ex_reclass:
+                print(f"[EOD CLOSE] Overdue GL reclassification notice: {ex_reclass}")
+
             BusinessDateService.invalidate_operational_cache()
             return True
         except Exception as ex:

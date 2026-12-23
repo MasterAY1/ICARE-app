@@ -13,6 +13,7 @@ import '../../../../core/widgets/icare_status_badge.dart';
 import '../../../shared/presentation/co_app_scaffold.dart';
 import '../../data/datasources/reports_api_service.dart';
 import '../../data/models/report_models.dart';
+import '../reports_navigation.dart';
 import 'admin_signed_analytics_charts.dart';
 import 'admin_signed_branch_card.dart';
 import 'report_export_actions.dart';
@@ -32,14 +33,14 @@ enum AdminSignedStatusFilter {
 class AdminReportsExportView extends ConsumerStatefulWidget {
   final int selectedYear;
   final int selectedMonth;
-  final int activeTabIndex;
+  final ReportSection activeSection;
   final String? selectedBranchName;
   final String selectedProductName;
   final String selectedOfficerName;
   final ReportsMeta? cachedMeta;
   final Future<List<MonthlyWorkflowPendingBranchModel>>? adminSignedFuture;
   final bool isWorkflowSubmitting;
-  final ValueChanged<int> onTabChanged;
+  final ValueChanged<ReportSection> onSectionChanged;
   final void Function(int year, int month) onPeriodChanged;
   final ValueChanged<MonthlyWorkflowPendingBranchModel> onSelectBranch;
   final ValueChanged<MonthlyWorkflowPendingBranchModel> onInspectBranch;
@@ -56,14 +57,14 @@ class AdminReportsExportView extends ConsumerStatefulWidget {
     super.key,
     required this.selectedYear,
     required this.selectedMonth,
-    required this.activeTabIndex,
+    required this.activeSection,
     required this.selectedBranchName,
     required this.selectedProductName,
     required this.selectedOfficerName,
     required this.cachedMeta,
     required this.adminSignedFuture,
     required this.isWorkflowSubmitting,
-    required this.onTabChanged,
+    required this.onSectionChanged,
     required this.onPeriodChanged,
     required this.onSelectBranch,
     required this.onInspectBranch,
@@ -213,6 +214,145 @@ class _AdminReportsExportViewState
     }
   }
 
+  Future<void> _promptFiscalYearClose(
+    MonthlyWorkflowPendingBranchModel submission,
+  ) async {
+    if (_busyExportKey != null || widget.isReadOnlyOversight) return;
+    final api = ref.read(reportsApiServiceProvider);
+    final int fy = widget.selectedYear;
+    final String branch = submission.branchName;
+    setState(() => _busyExportKey = 'fy_close');
+    Map<String, dynamic>? status;
+    try {
+      status = await api.getFiscalYearCloseStatus(
+        branchName: branch,
+        fiscalYear: fy,
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Unable to verify fiscal year status: ${AppErrorDetails.from(e).message}',
+            ),
+            backgroundColor: const Color(0xFFDC2626),
+          ),
+        );
+        setState(() => _busyExportKey = null);
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _busyExportKey = null);
+
+    final bool alreadyClosed = status['is_closed'] == true ||
+        status['closed'] == true ||
+        status['status'] == 'CLOSED';
+    if (alreadyClosed) {
+      final String closedDate =
+          (status['closing_date'] ?? '$fy-12-31').toString();
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Fiscal Year $fy Already Closed'),
+          content: Text(
+            '$branch has already closed its $fy fiscal year (effective $closedDate). '
+            'Income and expense accounts have been rolled into Retained Earnings.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    final TextEditingController notesCtrl = TextEditingController();
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Close Fiscal Year $fy'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'This will post the permanent year-end closing entry for $branch as of December 31, $fy, '
+              'clearing all income and expense accounts into Retained Earnings while carrying forward asset, '
+              'liability, and inter-entity fund balances into January 1, ${fy + 1}.',
+              style: const TextStyle(fontSize: 13, height: 1.4),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: notesCtrl,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'Closing Notes (Optional)',
+                hintText: 'e.g. Annual audit sign-off completed',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF991B1B),
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Confirm Year-End Close'),
+          ),
+        ],
+      ),
+    );
+    final String notesText = notesCtrl.text.trim();
+    notesCtrl.dispose();
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _busyExportKey = 'fy_close');
+    try {
+      final result = await api.executeFiscalYearClose(
+        branchName: branch,
+        fiscalYear: fy,
+        notes: notesText.isEmpty ? null : notesText,
+      );
+      if (!mounted) return;
+      final num netIncome = (result['net_income'] as num?) ?? 0;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Fiscal year $fy closed for $branch. Net earnings transferred to Retained Earnings: NGN ${_ngnFmt.format(netIncome)}.',
+          ),
+          backgroundColor: IcareSurfaceTokens.of(context).brandPrimaryDark,
+        ),
+      );
+      widget.onRefresh();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Fiscal year close failed: ${AppErrorDetails.from(e).message}',
+            ),
+            backgroundColor: const Color(0xFFDC2626),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _busyExportKey = null);
+      }
+    }
+  }
+
   void _openPdfPreview(MonthlyWorkflowPendingBranchModel submission) {
     final api = ref.read(reportsApiServiceProvider);
     final String cleanBranch = submission.branchName.replaceAll(' ', '_');
@@ -244,15 +384,20 @@ class _AdminReportsExportViewState
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
+    final bool hasSidebarNav = ReportsShellScope.hasSidebarOf(context);
+    final bool compactStatementMode =
+        isStatementSection(widget.activeSection);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildExecutiveHeader(tokens),
+        _buildExecutiveHeader(tokens, hasSidebarNav: hasSidebarNav),
         const SizedBox(height: 14),
         _buildPeriodToolbar(tokens),
-        const SizedBox(height: 14),
-        _buildWorkspaceTabs(tokens),
+        if (!hasSidebarNav) ...[
+          const SizedBox(height: 12),
+          _buildWorkspaceTabs(tokens),
+        ],
         const SizedBox(height: 16),
         FutureBuilder<List<MonthlyWorkflowPendingBranchModel>>(
           future: widget.adminSignedFuture,
@@ -291,8 +436,10 @@ class _AdminReportsExportViewState
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _buildExecutiveSummaryStrip(tokens, signedReports),
-                const SizedBox(height: 16),
+                if (!compactStatementMode) ...[
+                  _buildExecutiveSummaryStrip(tokens, signedReports),
+                  const SizedBox(height: 16),
+                ],
                 PageTransitionSwitcher(
                   duration: switchDuration,
                   transitionBuilder: (
@@ -308,7 +455,7 @@ class _AdminReportsExportViewState
                     );
                   },
                   child: KeyedSubtree(
-                    key: ValueKey<int>(widget.activeTabIndex),
+                    key: ValueKey<ReportSection>(widget.activeSection),
                     child: _buildActiveTabBody(
                       tokens: tokens,
                       signedReports: signedReports,
@@ -324,9 +471,20 @@ class _AdminReportsExportViewState
     );
   }
 
-  Widget _buildExecutiveHeader(IcareSurfaceTokens tokens) {
+  Widget _buildExecutiveHeader(
+    IcareSurfaceTokens tokens, {
+    required bool hasSidebarNav,
+  }) {
+    final String sectionLabel = reportSectionTitle(
+      widget.activeSection,
+      isBm: false,
+      isAm: false,
+      isHoOversight: true,
+    );
+    final bool compactStatementMode =
+        isStatementSection(widget.activeSection);
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: EdgeInsets.all(compactStatementMode ? 14 : 18),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
@@ -415,10 +573,12 @@ class _AdminReportsExportViewState
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                widget.workspaceTitle,
+                hasSidebarNav
+                    ? '${widget.workspaceTitle} — $sectionLabel'
+                    : widget.workspaceTitle,
                 softWrap: true,
-                style: const TextStyle(
-                  fontSize: 19,
+                style: TextStyle(
+                  fontSize: compactStatementMode ? 17 : 19,
                   fontWeight: FontWeight.w800,
                   color: Colors.white,
                   letterSpacing: -0.3,
@@ -426,9 +586,11 @@ class _AdminReportsExportViewState
               ),
               const SizedBox(height: 4),
               Text(
-                widget.isReadOnlyOversight
-                    ? 'Consolidated live general ledger statements, variance audits, and verified branch returns across the institution.'
-                    : 'Live operational statements and verified monthly returns across all branches without submission bottlenecks.',
+                compactStatementMode
+                    ? 'Focused branch statement view. Switch sections from the left menu.'
+                    : (widget.isReadOnlyOversight
+                        ? 'Consolidated live general ledger statements, variance audits, and verified branch returns across the institution.'
+                        : 'Live operational statements and verified monthly returns across all branches without submission bottlenecks.'),
                 softWrap: true,
                 style: const TextStyle(
                   fontSize: 12.5,
@@ -597,28 +759,24 @@ class _AdminReportsExportViewState
   }
 
   Widget _buildWorkspaceTabs(IcareSurfaceTokens tokens) {
-    const List<({String label, IconData icon})> items = [
-      (label: 'All Branches & Charts', icon: Icons.verified_outlined),
-      (label: 'Branch Statements', icon: Icons.receipt_long_outlined),
-      (
-        label: 'HO Export Vault',
-        icon: Icons.download_for_offline_outlined
-      ),
-    ];
+    final List<ReportNavItem> items = reportNavItemsForRole(
+      isBm: false,
+      isAm: false,
+      isHoOversight: true,
+    );
 
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
-        children: List<Widget>.generate(items.length, (idx) {
-          final item = items[idx];
-          final bool isSelected = widget.activeTabIndex == idx;
+        children: items.map((item) {
+          final bool isSelected = widget.activeSection == item.section;
 
           return Padding(
             padding: const EdgeInsets.only(right: 8),
             child: InkWell(
               onTap: () {
                 IcareFluidMotion.selectionHaptic(true);
-                widget.onTabChanged(idx);
+                widget.onSectionChanged(item.section);
               },
               borderRadius: BorderRadius.circular(999),
               child: AnimatedContainer(
@@ -627,7 +785,7 @@ class _AdminReportsExportViewState
                   IcareFluidMotion.microDuration,
                 ),
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                    const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
                 decoration: BoxDecoration(
                   color: isSelected ? tokens.brandPrimaryDark : tokens.surface,
                   borderRadius: BorderRadius.circular(999),
@@ -641,15 +799,15 @@ class _AdminReportsExportViewState
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      item.icon,
-                      size: 16,
+                      isSelected ? item.activeIcon : item.icon,
+                      size: 15,
                       color: isSelected ? Colors.white : tokens.brandPrimary,
                     ),
-                    const SizedBox(width: 7),
+                    const SizedBox(width: 6),
                     Text(
                       item.label,
                       style: TextStyle(
-                        fontSize: 12.5,
+                        fontSize: 12,
                         fontWeight:
                             isSelected ? FontWeight.w700 : FontWeight.w600,
                         color: isSelected ? Colors.white : tokens.textSecondary,
@@ -660,7 +818,7 @@ class _AdminReportsExportViewState
               ),
             ),
           );
-        }),
+        }).toList(),
       ),
     );
   }
@@ -749,14 +907,14 @@ class _AdminReportsExportViewState
     required List<MonthlyWorkflowPendingBranchModel> signedReports,
     required MonthlyWorkflowPendingBranchModel selectedSubmission,
   }) {
-    if (widget.activeTabIndex == 1) {
+    if (isStatementSection(widget.activeSection)) {
       return _buildStatementsTab(
         tokens: tokens,
         signedReports: signedReports,
         selectedSubmission: selectedSubmission,
       );
     }
-    if (widget.activeTabIndex == 2) {
+    if (widget.activeSection == ReportSection.exports) {
       return _buildExportsTab(
         tokens: tokens,
         signedReports: signedReports,
@@ -1571,6 +1729,54 @@ class _AdminReportsExportViewState
                           '${selectedSubmission.branchName} Workbook — $periodLabel',
                     ),
                   ),
+                  _ExportActionBtn(
+                    actionKey: 'br_cb_pdf',
+                    busyKey: _busyExportKey,
+                    icon: Icons.picture_as_pdf_outlined,
+                    label: 'Monthly Cashbook PDF',
+                    tokens: tokens,
+                    onPressed: () => _runExportAction(
+                      actionKey: 'br_cb_pdf',
+                      fetchBytes: () => api.downloadMonthlyCashbookPdf(
+                        branchName: selectedSubmission.branchName,
+                        year: widget.selectedYear,
+                        month: widget.selectedMonth,
+                      ),
+                      fileName:
+                          'Monthly_Master_Cashbook_${cleanBranch}_${widget.selectedYear}_$monthPad.pdf',
+                      mimeType: 'application/pdf',
+                      shareInsteadOfSave: false,
+                    ),
+                  ),
+                  _ExportActionBtn(
+                    actionKey: 'br_cb_xlsx',
+                    busyKey: _busyExportKey,
+                    icon: Icons.grid_on_outlined,
+                    label: 'Monthly Cashbook (.xlsx)',
+                    tokens: tokens,
+                    onPressed: () => _runExportAction(
+                      actionKey: 'br_cb_xlsx',
+                      fetchBytes: () => api.downloadMonthlyCashbookExcel(
+                        branchName: selectedSubmission.branchName,
+                        year: widget.selectedYear,
+                        month: widget.selectedMonth,
+                      ),
+                      fileName:
+                          'Monthly_Master_Cashbook_${cleanBranch}_${widget.selectedYear}_$monthPad.xlsx',
+                      mimeType:
+                          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                      shareInsteadOfSave: false,
+                    ),
+                  ),
+                  if (widget.selectedMonth == 12 && !widget.isReadOnlyOversight)
+                    _ExportActionBtn(
+                      actionKey: 'fy_close',
+                      busyKey: _busyExportKey,
+                      icon: Icons.event_available_outlined,
+                      label: 'Close Fiscal Year ${widget.selectedYear}',
+                      tokens: tokens,
+                      onPressed: () => _promptFiscalYearClose(selectedSubmission),
+                    ),
                   _ExportActionBtn(
                     actionKey: 'br_co_csv',
                     busyKey: _busyExportKey,

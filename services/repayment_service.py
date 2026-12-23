@@ -152,6 +152,29 @@ class RepaymentService:
             except Exception:
                 pass
 
+            split_legs = []
+            cr_1210_amt = 0.0
+            cr_1200_amt = float(repayment.loan_repayment_amount)
+            try:
+                from services.overdue_reclassification_service import OverdueReclassificationService
+                b_id_split = FinancialPostingEngine._resolve_branch_id(uow, repayment.branch)
+                split_legs, cr_1210_amt, cr_1200_amt = OverdueReclassificationService.compute_split_principal_legs(
+                    uow=uow,
+                    branch_id=b_id_split,
+                    loan_id=repayment.loan_id,
+                    principal_amt=repayment.loan_repayment_amount,
+                    eval_date=repayment.payment_date or date.today(),
+                    debit_account_code="1000",
+                    aggregate_type="Repayment",
+                    aggregate_id=repayment.id,
+                    preloaded_loan=l_row if isinstance(l_row, dict) else None,
+                    preloaded_repayments=preloaded_repayments,
+                )
+            except Exception:
+                split_legs = []
+                cr_1210_amt = 0.0
+                cr_1200_amt = float(repayment.loan_repayment_amount)
+
             event = DomainEvent(
                 event_id=str(uuid.uuid4()),
                 aggregate_id=repayment.id,
@@ -166,11 +189,38 @@ class RepaymentService:
                     "product_type": prod_type,
                     "repayment_cycle": rep_cycle,
                     "duration": loan_duration,
+                    "overdue_1210_credited": cr_1210_amt,
+                    "performing_1200_credited": cr_1200_amt,
                     "date": repayment.payment_date.isoformat() if repayment.payment_date else None,
                     "narration": repayment.note or f"Loan repayment of {repayment.loan_repayment_amount} received."
                 }
             )
-            add_event(event)
+            if split_legs and cr_1210_amt > 0.0:
+                operations.append({
+                    "type": "insert",
+                    "table": "event_store",
+                    "record": {
+                        "event_id": event.event_id,
+                        "aggregate_id": event.aggregate_id,
+                        "aggregate_type": event.aggregate_type,
+                        "event_type": event.event_type,
+                        "version": event.version,
+                        "payload": event.payload,
+                        "metadata": getattr(event, "metadata", {}) or {},
+                        "status": "Completed"
+                    }
+                })
+                _, post_op = FinancialPostingEngine.build_multi_leg_transaction_op(
+                    uow=uow,
+                    event=event,
+                    legs=split_legs,
+                    narration=event.payload["narration"],
+                    posting_date=repayment.payment_date or date.today(),
+                    reference=repayment.id,
+                )
+                operations.append(post_op)
+            else:
+                add_event(event)
 
         # 4. Process extra fees and input from EOD collection (skipped when CollectionBatchService handles them)
         extra = (repayment.extra_fields or {}) if include_extra_fields else {}
@@ -450,6 +500,27 @@ class RepaymentService:
             except Exception:
                 pass
 
+        orig_1210_cr = 0.0
+        orig_1200_cr = 0.0
+        try:
+            r_ft = (
+                uow.client.table("financial_transactions")
+                .select("transaction_id, financial_ledger_entries(account_code, side, amount)")
+                .eq("reference", str(original_repayment_id))
+                .limit(1)
+                .execute()
+            )
+            if r_ft.data and isinstance(r_ft.data[0], dict):
+                for leg in (r_ft.data[0].get("financial_ledger_entries") or []):
+                    if str(leg.get("side") or "").strip().lower() == "credit":
+                        if str(leg.get("account_code") or "") == "1210":
+                            orig_1210_cr += float(leg.get("amount") or 0.0)
+                        elif str(leg.get("account_code") or "") == "1200":
+                            orig_1200_cr += float(leg.get("amount") or 0.0)
+        except Exception:
+            orig_1210_cr = 0.0
+            orig_1200_cr = 0.0
+
         event_payload = {
             "branch": orig.get("branch_id"),
             "officer": orig.get("officer_id"),
@@ -457,6 +528,8 @@ class RepaymentService:
             "reference": new_id,
             "loan_id": orig.get("loan_id"),
             "product_type": product_type,
+            "overdue_1210_reversed": round(orig_1210_cr, 2),
+            "performing_1200_reversed": round(orig_1200_cr, 2),
             "narration": f"Reversal of repayment {original_repayment_id}",
             "date": rev_dt_str
         }
@@ -483,7 +556,25 @@ class RepaymentService:
             }
         })
 
-        tx_id, post_op = FinancialPostingEngine.post_event(uow, ev, defer_commit=True)
+        if orig_1210_cr > 0.005:
+            rev_1210 = round(min(orig_1210_cr, abs(orig_amount)), 2)
+            rev_1200 = round(abs(orig_amount) - rev_1210, 2)
+            rev_legs = [
+                {"account_code": "1210", "side": "Debit", "amount": rev_1210, "aggregate_type": "Repayment", "aggregate_id": new_id},
+                {"account_code": "1000", "side": "Credit", "amount": round(abs(orig_amount), 2), "aggregate_type": "Repayment", "aggregate_id": new_id},
+            ]
+            if rev_1200 > 0.005:
+                rev_legs.insert(1, {"account_code": "1200", "side": "Debit", "amount": rev_1200, "aggregate_type": "Repayment", "aggregate_id": new_id})
+            tx_id, post_op = FinancialPostingEngine.build_multi_leg_transaction_op(
+                uow=uow,
+                event=ev,
+                legs=rev_legs,
+                narration=event_payload["narration"],
+                posting_date=date.fromisoformat(rev_dt_str[:10]),
+                reference=new_id,
+            )
+        else:
+            tx_id, post_op = FinancialPostingEngine.post_event(uow, ev, defer_commit=True)
         operations.append(post_op)
 
         # 2.5 Revert schedule installment(s) atomically inside operations

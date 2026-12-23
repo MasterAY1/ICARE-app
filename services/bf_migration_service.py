@@ -151,14 +151,18 @@ class BfMigrationService:
                     uow.client.table("financial_ledger_entries")
                     .select("branch_id, account_code, amount, side")
                     .in_("branch_id", bids)
-                    .in_("account_code", ["1000", "1050"])
+                    .in_("account_code", ["1000", "1050", "1051", "1052"])
                 )
                 for r in fetch_all_paginated(q_leg):
                     bid_l = str(r.get("branch_id") or "")
                     acc = str(r.get("account_code") or "")
-                    if bid_l in acct_totals and acc in ("1000", "1050"):
+                    if bid_l in acct_totals:
                         amt = float(r.get("amount") or 0.0)
-                        acct_totals[bid_l][acc] += amt if r.get("side") == "Debit" else -amt
+                        delta = amt if r.get("side") == "Debit" else -amt
+                        if acc == "1000":
+                            acct_totals[bid_l]["1000"] += delta
+                        elif acc in ("1050", "1051", "1052"):
+                            acct_totals[bid_l]["1050"] += delta
             except Exception:
                 pass
 
@@ -244,14 +248,14 @@ class BfMigrationService:
                 uow.client.table("financial_ledger_entries")
                 .select("account_code, amount, side")
                 .eq("branch_id", branch_id)
-                .in_("account_code", ["1000", "1050"])
+                .in_("account_code", ["1000", "1050", "1051", "1052"])
             )
             for r in fetch_all_paginated(q_leg):
                 amt = float(r.get("amount") or 0.0)
                 delta = amt if r.get("side") == "Debit" else -amt
                 if str(r.get("account_code")) == "1000":
                     live_vault += delta
-                elif str(r.get("account_code")) == "1050":
+                elif str(r.get("account_code")) in ("1050", "1051", "1052"):
                     live_bank += delta
         except Exception:
             pass
@@ -368,6 +372,7 @@ class BfMigrationService:
 
         if abs(bank_bf) >= 0.01:
             ev_type_b = "OpeningBankCashBF" if bank_bf > 0 else "OpeningBankCashBF_Reversed"
+            bank_slot = str(payload.get("bank_account_code") or "").strip() or None
             ev_b = DomainEvent(
                 event_id=str(uuid.uuid4()),
                 aggregate_id=cutover_id,
@@ -377,6 +382,7 @@ class BfMigrationService:
                     "amount": abs(bank_bf),
                     "branch": branch_id,
                     "officer": "",
+                    "bank_account_code": bank_slot,
                     "date": cutover_iso,
                     "reference": f"BF-BANK-{branch['code'] or branch['name'][:3].upper()}-{cutover_iso}",
                     "narration": f"Opening Bank Cash B/F cutover for {branch['name']} on {cutover_iso}",

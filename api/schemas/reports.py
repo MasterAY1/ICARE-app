@@ -262,12 +262,21 @@ class ReceiptsPaymentsItem(BaseModel):
     amount: float
 
 
+class OverdueMovementMemo(BaseModel):
+    overdue_bf: float = 0.0
+    newly_overdue: float = 0.0
+    overdue_recovered: float = 0.0
+    overdue_cf: float = 0.0
+    live_schedule_overdue_cf: float = 0.0
+
+
 class ReceiptsPaymentsData(BaseModel):
     receipts: List[ReceiptsPaymentsItem]
     payments: List[ReceiptsPaymentsItem]
     total_receipts: float
     total_payments: float
     variance: float
+    overdue_movement_memo: Optional[OverdueMovementMemo] = None
 
 
 # --- STATEMENT A: MONTHLY DEPOSIT STATEMENT ---
@@ -323,6 +332,7 @@ class MonthlyExecutiveStatementsResponse(BaseModel):
     receipts_and_payments: ReceiptsPaymentsData
     deposit_statement: Optional[DepositStatementData] = None
     credit_statement: Optional[CreditStatementData] = None
+    overdue_movement_memo: Optional[OverdueMovementMemo] = None
 
 
 class MonthlyReconciliationBankItem(BaseModel):
@@ -363,9 +373,28 @@ class Annex1ReportResponse(BaseModel):
     month: int
     month_label: str
     sundry_receipts: List[Annex1LineItem]
+    sundry_receipts_groups: List[Annex1CategoryGroup] = []
     total_sundry_receipts: float
     sundry_payments_groups: List[Annex1CategoryGroup]
     total_sundry_payments: float
+
+
+class BankItemQuickPostRequest(BaseModel):
+    branch_name: Optional[str] = None
+    branch_id: Optional[str] = None
+    date: str
+    entry_type: str  # BANK_INTEREST | BANK_CHARGES
+    amount: float
+    bank_account_code: Optional[str] = None
+    reason: str
+    reference: Optional[str] = None
+
+
+class FiscalYearCloseRequest(BaseModel):
+    branch_name: Optional[str] = None
+    branch_id: Optional[str] = None
+    fiscal_year: int
+    notes: Optional[str] = None
 
 
 class MonthlyWorkflowStatusResponse(BaseModel):

@@ -183,7 +183,7 @@ def get_co_cashbook(
                 pass
 
     bf_cash = t_sav = t_r12w = t_r24w = t_r60d = t_r120d = t_rmth = t_cont = t_bwd = t_asale = t_app = t_pb = t_bon = t_cfd = 0.0
-    t_d11 = t_d20 = t_w11 = t_w20 = t_mm = t_misc = t_pwd = t_exp = t_bdep = t_lres = t_ltrans = t_cc = 0.0
+    t_d11 = t_d20 = t_w11 = t_w20 = t_mm = t_misc = t_pwd = t_cont_out = t_exp = t_bdep = t_lres = t_ltrans = t_cc = 0.0
     d_act = d_act_120d = w_act_12 = w_act_24 = m_act = 0.0
 
     if c:
@@ -215,6 +215,7 @@ def get_co_cashbook(
         w_act_24 = float(c.get("disb_24w") or 0)
         m_act = float(c.get("disb_mth") or 0)
         t_pwd = float(c.get("product_withdrawal") or 0)
+        t_cont_out = float(c.get("contingency_out") or 0)
         t_exp = float(c.get("office_expenses") or 0)
         t_bdep = float(c.get("bank_deposit") or 0)
         t_ltrans = float(c.get("laps_returns") or 0)
@@ -231,7 +232,7 @@ def get_co_cashbook(
     )
     right_total = (
         d_act + d_act_120d + w_act_12 + w_act_24 + m_act +
-        t_pwd + t_exp + t_ltrans + t_bdep
+        t_pwd + t_cont_out + t_exp + t_ltrans + t_bdep
     )
     closing_bal = left_total - right_total
 
@@ -268,6 +269,7 @@ def get_co_cashbook(
         active_loan_24w=w_act_24,
         active_loan_monthly=m_act,
         product_withdrawal=t_pwd,
+        contingency_out=t_cont_out,
         office_expenses=t_exp,
         bank_deposit=t_bdep,
         laps_returns=t_ltrans
@@ -399,6 +401,8 @@ def get_co_cashbook(
                     status_label=str(r.get("status_label") or ""),
                     reviewed_by_name=r.get("reviewed_by_name"),
                     review_notes=r.get("review_notes"),
+                    sub_account_code=r.get("sub_account_code"),
+                    sub_account_label=r.get("sub_account_label"),
                     created_at=str(r.get("created_at") or ""),
                 )
                 for r in raw_exp_reqs
@@ -538,6 +542,7 @@ def post_co_bank_deposit(
             actor_username=current_user.username,
             actor_role=current_user.role,
             reference=payload.reference,
+            bank_account_code=payload.bank_account_code,
         )
         return {
             "success": True,
@@ -580,6 +585,7 @@ def submit_co_cash_expense_request(
                 bm_username=current_user.username,
                 actor_role=current_user.role,
                 reference=payload.reference,
+                sub_account_code=payload.sub_account_code,
             )
             return {
                 "success": True,
@@ -598,6 +604,7 @@ def submit_co_cash_expense_request(
             reason=payload.reason,
             requested_by_id=req_by_id,
             reference=payload.reference,
+            sub_account_code=payload.sub_account_code,
         )
     except ValueError as ve:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
@@ -1048,6 +1055,8 @@ def record_client_fee(
         }).execute()
     else:
         # True Fee Revenue (Account 3000: Fee Income) -> Debit 1000 (Vault Cash), Credit 3000 (Fee Income)
+        from services.coa_catalog import resolve_fee_sub_account
+        fee_sub_acc = resolve_fee_sub_account(fee_cls)
         ev = DomainEvent(
             event_id=fee_id,
             aggregate_id=payload.client_id,
@@ -1064,6 +1073,7 @@ def record_client_fee(
                 "amount": payload.amount,
                 "date": date_str,
                 "classification": fee_cls,
+                "sub_account_code": fee_sub_acc,
                 "reference": ev_ref,
                 "narration": narr
             }

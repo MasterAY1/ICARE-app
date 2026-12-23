@@ -14,6 +14,7 @@ import '../../../../core/widgets/icare_status_badge.dart';
 import '../../../shared/presentation/co_app_scaffold.dart';
 import '../../data/datasources/reports_api_service.dart';
 import '../../data/models/report_models.dart';
+import '../reports_navigation.dart';
 import 'am_regional_analytics_charts.dart';
 import 'am_submitted_branch_card.dart';
 import 'report_export_actions.dart';
@@ -36,7 +37,7 @@ enum AmSubmissionQueueFilter {
 class AmReportsExportView extends ConsumerStatefulWidget {
   final int selectedYear;
   final int selectedMonth;
-  final int activeTabIndex;
+  final ReportSection activeSection;
   final String? selectedBranchName;
   final String selectedProductName;
   final String selectedOfficerName;
@@ -51,7 +52,7 @@ class AmReportsExportView extends ConsumerStatefulWidget {
   final Future<MonthlyParityData>? parityFuture;
   final Future<MonthlyWorkflowStatusModel>? workflowStatusFuture;
   final bool isWorkflowSubmitting;
-  final ValueChanged<int> onTabChanged;
+  final ValueChanged<ReportSection> onSectionChanged;
   final void Function(int year, int month) onPeriodChanged;
   final ValueChanged<String> onSelectBranchName;
   final ValueChanged<String> onInspectBranchName;
@@ -75,7 +76,7 @@ class AmReportsExportView extends ConsumerStatefulWidget {
     super.key,
     required this.selectedYear,
     required this.selectedMonth,
-    required this.activeTabIndex,
+    required this.activeSection,
     required this.selectedBranchName,
     required this.selectedProductName,
     required this.selectedOfficerName,
@@ -89,7 +90,7 @@ class AmReportsExportView extends ConsumerStatefulWidget {
     required this.parityFuture,
     required this.workflowStatusFuture,
     required this.isWorkflowSubmitting,
-    required this.onTabChanged,
+    required this.onSectionChanged,
     required this.onPeriodChanged,
     required this.onSelectBranchName,
     required this.onInspectBranchName,
@@ -133,7 +134,6 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
 
   AmSubmissionQueueFilter _queueFilter = AmSubmissionQueueFilter.allAssigned;
   bool _showMoreRegionalMetrics = false;
-  bool _showMoreBranchMetrics = false;
   bool _showRawMatrixTableOnMobile = false;
   String? _busyExportKey;
 
@@ -289,6 +289,7 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
+    final bool hasSidebarNav = ReportsShellScope.hasSidebarOf(context);
     final Duration switchDuration = IcareFluidMotion.resolveDuration(
       context,
       IcareFluidMotion.tabDuration,
@@ -297,11 +298,13 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildRegionalHeader(tokens),
+        _buildRegionalHeader(tokens, hasSidebarNav: hasSidebarNav),
         const SizedBox(height: 14),
         _buildPeriodToolbar(tokens),
-        const SizedBox(height: 14),
-        _buildWorkspaceTabs(tokens),
+        if (!hasSidebarNav) ...[
+          const SizedBox(height: 12),
+          _buildWorkspaceTabs(tokens),
+        ],
         const SizedBox(height: 16),
         PageTransitionSwitcher(
           duration: switchDuration,
@@ -318,7 +321,7 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
             );
           },
           child: KeyedSubtree(
-            key: ValueKey<int>(widget.activeTabIndex),
+            key: ValueKey<ReportSection>(widget.activeSection),
             child: _buildActiveTabBody(tokens),
           ),
         ),
@@ -327,18 +330,29 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
   }
 
   Widget _buildActiveTabBody(IcareSurfaceTokens tokens) {
-    if (widget.activeTabIndex == 1) {
+    if (isStatementSection(widget.activeSection)) {
       return _buildStatementsAndSignOffTab(tokens);
     }
-    if (widget.activeTabIndex == 2) {
+    if (widget.activeSection == ReportSection.exports) {
       return _buildDataExportsTab(tokens);
     }
     return _buildRegionalComparisonTab(tokens);
   }
 
-  Widget _buildRegionalHeader(IcareSurfaceTokens tokens) {
+  Widget _buildRegionalHeader(
+    IcareSurfaceTokens tokens, {
+    required bool hasSidebarNav,
+  }) {
+    final String sectionLabel = reportSectionTitle(
+      widget.activeSection,
+      isBm: false,
+      isAm: true,
+      isHoOversight: false,
+    );
+    final bool compactStatementMode =
+        isStatementSection(widget.activeSection);
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: EdgeInsets.all(compactStatementMode ? 14 : 18),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
@@ -354,7 +368,7 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final bool isCompact = constraints.maxWidth < 680;
+          final bool isCompact = constraints.maxWidth < 960;
           final Widget scopeChip = Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -420,24 +434,28 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
             ],
           );
 
-          const Widget headerText = Column(
+          final Widget headerText = Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Area Manager Regional Reports & Sign-Off',
+                hasSidebarNav
+                    ? 'Regional Reports — $sectionLabel'
+                    : 'Area Manager Regional Reports & Sign-Off',
                 softWrap: true,
                 style: TextStyle(
-                  fontSize: 19,
+                  fontSize: compactStatementMode ? 17 : 19,
                   fontWeight: FontWeight.w800,
                   color: Colors.white,
                   letterSpacing: -0.3,
                 ),
               ),
-              SizedBox(height: 4),
+              const SizedBox(height: 4),
               Text(
-                'Review Branch Manager-submitted monthly returns, compare district performance, and certify regional packages.',
+                compactStatementMode
+                    ? 'Focused branch statement inspection and supervisory endorsement.'
+                    : 'Review Branch Manager-submitted monthly returns, compare district performance, and certify regional packages.',
                 softWrap: true,
-                style: TextStyle(
+                style: const TextStyle(
                   fontSize: 12.5,
                   color: Color(0xFFA7F3D0),
                   height: 1.4,
@@ -460,9 +478,9 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
           return Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              const Expanded(child: headerText),
+              Expanded(child: headerText),
               const SizedBox(width: 16),
-              scopeChip,
+              Flexible(child: scopeChip),
             ],
           );
         },
@@ -604,25 +622,24 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
   }
 
   Widget _buildWorkspaceTabs(IcareSurfaceTokens tokens) {
-    const List<({String label, IconData icon})> items = [
-      (label: 'Regional Comparison', icon: Icons.hub_outlined),
-      (label: 'Branch Statements & Sign-Off', icon: Icons.fact_check_outlined),
-      (label: 'Data Exports & Downloads', icon: Icons.download_outlined),
-    ];
+    final List<ReportNavItem> items = reportNavItemsForRole(
+      isBm: false,
+      isAm: true,
+      isHoOversight: false,
+    );
 
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
-        children: List<Widget>.generate(items.length, (idx) {
-          final item = items[idx];
-          final bool isSelected = widget.activeTabIndex == idx;
+        children: items.map((item) {
+          final bool isSelected = widget.activeSection == item.section;
 
           return Padding(
             padding: const EdgeInsets.only(right: 8),
             child: InkWell(
               onTap: () {
                 IcareFluidMotion.selectionHaptic(true);
-                widget.onTabChanged(idx);
+                widget.onSectionChanged(item.section);
               },
               borderRadius: BorderRadius.circular(999),
               child: AnimatedContainer(
@@ -631,7 +648,7 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
                   IcareFluidMotion.microDuration,
                 ),
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                    const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
                 decoration: BoxDecoration(
                   color: isSelected ? tokens.brandPrimaryDark : tokens.surface,
                   borderRadius: BorderRadius.circular(999),
@@ -645,15 +662,15 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      item.icon,
-                      size: 16,
+                      isSelected ? item.activeIcon : item.icon,
+                      size: 15,
                       color: isSelected ? Colors.white : tokens.brandPrimary,
                     ),
-                    const SizedBox(width: 7),
+                    const SizedBox(width: 6),
                     Text(
                       item.label,
                       style: TextStyle(
-                        fontSize: 12.5,
+                        fontSize: 12,
                         fontWeight:
                             isSelected ? FontWeight.w700 : FontWeight.w600,
                         color: isSelected ? Colors.white : tokens.textSecondary,
@@ -664,7 +681,7 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
               ),
             ),
           );
-        }),
+        }).toList(),
       ),
     );
   }
@@ -1957,11 +1974,7 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
             _buildAmWorkflowStatusBanner(tokens),
             const SizedBox(height: 14),
 
-            // Branch KPI Strip
-            _buildBranchSummaryStrip(tokens),
-            const SizedBox(height: 16),
-
-            // Shared Audited 7-Statement Workbench
+            // Focused statement directly (overview KPIs live on Regional Overview)
             widget.statementsInspectorBuilder(),
           ],
         );
@@ -2288,171 +2301,6 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
               );
             },
           ),
-        );
-      },
-    );
-  }
-
-  Widget _buildBranchSummaryStrip(IcareSurfaceTokens tokens) {
-    if (widget.parityFuture == null) {
-      return const IcareSkeletonLoader(height: 100);
-    }
-
-    return FutureBuilder<MonthlyParityData>(
-      future: widget.parityFuture,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const IcareSkeletonLoader(height: 100);
-        }
-        if (snapshot.hasError) {
-          return _buildErrorBanner(tokens, snapshot.error!);
-        }
-        final MonthlyParityData? data = snapshot.data;
-        if (data == null) return const SizedBox.shrink();
-        final cards = data.summaryCards;
-
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Wrap(
-              spacing: 10,
-              runSpacing: 6,
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  'Executive Monthly Summary — ${data.branchName} (${data.monthLabel})',
-                  softWrap: true,
-                  style: TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w800,
-                    color: tokens.textPrimary,
-                  ),
-                ),
-                TextButton.icon(
-                  icon: Icon(
-                    _showMoreBranchMetrics
-                        ? Icons.keyboard_arrow_up_rounded
-                        : Icons.keyboard_arrow_down_rounded,
-                    size: 16,
-                    color: tokens.brandPrimary,
-                  ),
-                  label: Text(
-                    _showMoreBranchMetrics
-                        ? 'Less Metrics'
-                        : 'More Metrics (4)',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: tokens.brandPrimary,
-                    ),
-                  ),
-                  onPressed: () => setState(
-                    () => _showMoreBranchMetrics = !_showMoreBranchMetrics,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final bool isMobile = constraints.maxWidth < 680;
-                final double cardW = isMobile
-                    ? (constraints.maxWidth - 10) / 2
-                    : (constraints.maxWidth - 36) / 4;
-
-                return Wrap(
-                  spacing: isMobile ? 10 : 12,
-                  runSpacing: isMobile ? 10 : 12,
-                  children: [
-                    SizedBox(
-                      width: cardW,
-                      child: IcareMetricCard(
-                        label: 'Principal Disbursed',
-                        value: _formatNgn(cards.disbursedPrincipal),
-                        delta: '${cards.activeLoans} active loans',
-                        isFullEmerald: true,
-                        icon: Icons.trending_up_rounded,
-                      ),
-                    ),
-                    SizedBox(
-                      width: cardW,
-                      child: IcareMetricCard(
-                        label: 'Period Collections',
-                        value: _formatNgn(cards.collections),
-                        delta: 'Cash repayments received',
-                        topBorderColor: const Color(0xFF10B981),
-                        icon: Icons.payments_outlined,
-                      ),
-                    ),
-                    SizedBox(
-                      width: cardW,
-                      child: IcareMetricCard(
-                        label: 'Net Active Credit',
-                        value: _formatNgn(cards.netActiveCredit),
-                        delta: 'Branch credit exposure',
-                        topBorderColor: tokens.brandPrimary,
-                        icon: Icons.account_balance_wallet_outlined,
-                      ),
-                    ),
-                    SizedBox(
-                      width: cardW,
-                      child: IcareMetricCard(
-                        label: 'General Ledger Balance',
-                        value:
-                            cards.isGlBalanced ? 'Balanced' : 'Out of Balance',
-                        delta: cards.isGlBalanced
-                            ? 'Debits equal Credits'
-                            : 'Variance: ${_formatNgn(cards.glDiff)}',
-                        topBorderColor: cards.isGlBalanced
-                            ? tokens.successDot
-                            : tokens.dangerDot,
-                        statusTextColor: cards.isGlBalanced
-                            ? tokens.successText
-                            : tokens.dangerText,
-                        icon: Icons.balance_outlined,
-                      ),
-                    ),
-                    if (_showMoreBranchMetrics) ...[
-                      SizedBox(
-                        width: cardW,
-                        child: IcareMetricCard(
-                          label: 'Upfront Fees',
-                          value: _formatNgn(cards.upfrontFees),
-                          topBorderColor: tokens.infoDot,
-                        ),
-                      ),
-                      SizedBox(
-                        width: cardW,
-                        child: IcareMetricCard(
-                          label: 'Closing Credit Portfolio',
-                          value: _formatNgn(cards.closingCredit),
-                          topBorderColor: tokens.brandPrimaryDark,
-                        ),
-                      ),
-                      SizedBox(
-                        width: cardW,
-                        child: IcareMetricCard(
-                          label: 'Closing Savings Balance',
-                          value: _formatNgn(cards.closingSavings),
-                          delta: '${cards.activeSavers} active savers',
-                          topBorderColor: const Color(0xFF10B981),
-                        ),
-                      ),
-                      SizedBox(
-                        width: cardW,
-                        child: IcareMetricCard(
-                          label: 'Transit Bank Deposits',
-                          value: _formatNgn(cards.bankDeposits),
-                          topBorderColor: const Color(0xFF2563EB),
-                        ),
-                      ),
-                    ],
-                  ],
-                );
-              },
-            ),
-          ],
         );
       },
     );
@@ -2938,6 +2786,45 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
                           ),
                           fileName:
                               'Branch_Workbook_${cleanBranch}_${widget.selectedYear}_$monthPad.xlsx',
+                          mimeType:
+                              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                          shareInsteadOfSave: false,
+                        ),
+                      ),
+                      _ExportActionBtn(
+                        actionKey: 'am_cb_pdf',
+                        busyKey: _busyExportKey,
+                        icon: Icons.picture_as_pdf_outlined,
+                        label: 'Monthly Cashbook PDF',
+                        tokens: tokens,
+                        onPressed: () => _runExportAction(
+                          actionKey: 'am_cb_pdf',
+                          fetchBytes: () => api.downloadMonthlyCashbookPdf(
+                            branchName: effectiveSingleBranch,
+                            year: widget.selectedYear,
+                            month: widget.selectedMonth,
+                          ),
+                          fileName:
+                              'Monthly_Master_Cashbook_${cleanBranch}_${widget.selectedYear}_$monthPad.pdf',
+                          mimeType: 'application/pdf',
+                          shareInsteadOfSave: false,
+                        ),
+                      ),
+                      _ExportActionBtn(
+                        actionKey: 'am_cb_xlsx',
+                        busyKey: _busyExportKey,
+                        icon: Icons.grid_on_outlined,
+                        label: 'Monthly Cashbook (.xlsx)',
+                        tokens: tokens,
+                        onPressed: () => _runExportAction(
+                          actionKey: 'am_cb_xlsx',
+                          fetchBytes: () => api.downloadMonthlyCashbookExcel(
+                            branchName: effectiveSingleBranch,
+                            year: widget.selectedYear,
+                            month: widget.selectedMonth,
+                          ),
+                          fileName:
+                              'Monthly_Master_Cashbook_${cleanBranch}_${widget.selectedYear}_$monthPad.xlsx',
                           mimeType:
                               'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                           shareInsteadOfSave: false,

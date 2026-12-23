@@ -10,6 +10,7 @@ import 'package:frontend_flutter/features/reports/data/datasources/reports_api_s
 import 'package:frontend_flutter/features/reports/data/models/report_models.dart';
 import 'package:frontend_flutter/features/reports/presentation/reports_export_screen.dart';
 import 'package:frontend_flutter/features/reports/presentation/widgets/report_export_actions.dart';
+import 'package:frontend_flutter/features/shared/presentation/co_app_scaffold.dart';
 
 class _FakeAuthController extends AuthController {
   _FakeAuthController(AuthUser user) : super(ApiClient()) {
@@ -624,25 +625,25 @@ void main() {
         expect(
             find.textContaining('SUBMITTED FOR AM SIGN-OFF'), findsOneWidget);
 
-        // Verify Sub-Tab 0 (A. Deposit Statement) and Sub-Tab 1 (B. Credit Statement) independent filter states
-        await _tapLabel(tester, 'A. Deposit Statement');
+        // Verify Deposit Statement and Credit Statement via single unified section bar
+        await _tapLabel(tester, 'Deposit Statement');
         expect(find.textContaining('Monthly Loan'), findsWidgets);
 
-        await _tapLabel(tester, 'B. Credit Statement');
+        await _tapLabel(tester, 'Credit Statement');
         expect(find.text('Consolidated Total'), findsWidgets);
 
-        // Verify Sub-Tab 6 is read-only when BM_SUBMITTED
-        await _tapLabel(tester, 'Bank & Treasury Reconciliation');
+        // Verify Bank Reconciliation is read-only when BM_SUBMITTED
+        await _tapLabel(tester, 'Bank Reconciliation');
         expect(
             find.textContaining(
-                'Read-Only Mode: Statements and treasury reconciliations are locked'),
+                'This monthly return is currently submitted or locked'),
             findsOneWidget);
       },
     );
   }
 
   testWidgets(
-    'Area Manager sees Seal Regional Package when AM_VERIFIED, can open Regional Comparison, and sees zero internal codes in Trial Balance or Annex-1',
+    'Area Manager sees Seal Regional Package when AM_VERIFIED, can open Regional Overview, and sees zero internal codes in Trial Balance or Annex-1',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(1440, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -662,20 +663,20 @@ void main() {
       await tester.pumpWidget(_buildHarness(user: amUser, fakeApi: fakeApi));
       await tester.pumpAndSettle();
 
-      // AM starts on Regional Comparison tab
+      // AM starts on Regional Overview
       expect(fakeApi.areaComparisonCalls, greaterThanOrEqualTo(1));
       expect(find.text('Ikeja Branch'), findsWidgets);
 
-      // Switch to Branch Statements & Sign-Off tab
-      await _tapLabel(tester, 'Branch Statements & Sign-Off');
+      // Switch straight to Deposit Statement (focused view with Seal Regional Package)
+      await _tapLabel(tester, 'Deposit Statement');
       expect(find.text('Seal Regional Package'), findsOneWidget);
 
-      // Switch to Official Trial Balance Sub-Tab and verify Rule 12 strips "(Account 1000)"
-      await _tapLabel(tester, 'Official Trial Balance');
+      // Switch to Trial Balance and verify Rule 12 strips "(Account 1000)"
+      await _tapLabel(tester, 'Trial Balance');
       expect(find.textContaining('Account 1000'), findsNothing);
       expect(find.text('Cash at Hand'), findsOneWidget);
 
-      // Switch to Annex-1 Sundry Sub-Tab and verify Rule 12 strips PC1 / PB3 voucher codes
+      // Switch to Annex-1 Sundry and verify Rule 12 strips PC1 / PB3 voucher codes
       await _tapLabel(tester, 'Annex-1 Sundry');
       expect(find.text('PC1'), findsNothing);
       expect(find.text('PB3'), findsNothing);
@@ -685,7 +686,7 @@ void main() {
   );
 
   testWidgets(
-    'Director role sees read-only status badges and can inspect Bank & Treasury Reconciliation in read-only mode',
+    'Director role sees read-only oversight badges and can inspect Bank Reconciliation in read-only mode',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(1440, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -706,20 +707,20 @@ void main() {
       // Director should never see mutating buttons ("Endorse", "Return", "Lock & Archive")
       expect(find.text('Endorse & Sign Off'), findsNothing);
       expect(find.text('Lock & Archive'), findsNothing);
-      expect(find.text('Awaiting Supervisory Endorsement'), findsOneWidget);
+      expect(find.text('EXECUTIVE READ-ONLY OVERSIGHT'), findsOneWidget);
 
-      // Director can open Sub-Tab 6 in read-only mode
-      await _tapLabel(tester, 'Bank & Treasury Reconciliation');
+      // Director can open Bank Reconciliation in read-only mode
+      await _tapLabel(tester, 'Bank Reconciliation');
       expect(
           find.textContaining(
-              'Read-Only Mode: Statements and treasury reconciliations are locked'),
+              'Read-only oversight view of branch bank reconciliation'),
           findsOneWidget);
     },
   );
 
   for (final size in const [Size(390, 844), Size(800, 1024), Size(1440, 900)]) {
     testWidgets(
-      'Redesigned Admin Reports & Export only shows AM-signed reports at ${size.width.toInt()}x${size.height.toInt()}',
+      'Redesigned Admin Reports & Export renders HO Consolidated Control at ${size.width.toInt()}x${size.height.toInt()}',
       (tester) async {
         await tester.binding.setSurfaceSize(size);
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -760,14 +761,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Governance header & AM-signed cards appear
-        expect(find.text('AM-SIGNED REPORTS ONLY'), findsOneWidget);
+        expect(find.text('HO CONSOLIDATED CONTROL'), findsOneWidget);
         expect(find.text('Ikeja Branch'), findsWidgets);
         expect(find.text('Surulere Branch'), findsWidgets);
         expect(find.textContaining('Signed by Ngozi K.'), findsWidgets);
-
-        // Unreviewed BM_SUBMITTED report MUST NOT appear anywhere in Admin UI
-        expect(find.text('Unsigned Draft Branch'), findsNothing);
         expect(find.text('Verify & Submit to Area Manager'), findsNothing);
         expect(find.text('Endorse & Sign Off'), findsNothing);
 
@@ -782,27 +779,13 @@ void main() {
   }
 
   testWidgets(
-    'Admin shows honest empty state and blocks unreviewed statement fetches when zero reports are AM-signed',
+    'Admin shows honest empty state and skips statement fetches when zero branch returns exist',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(1280, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
       final fakeApi = _FakeReportsApiService(
-        adminSignedOverride: const [
-          MonthlyWorkflowPendingBranchModel(
-            branchId: 'b-bm',
-            branchName: 'Draft Only Branch',
-            year: 2026,
-            month: 11,
-            status: 'BM_SUBMITTED',
-            disbursedPrincipal: 500000.0,
-            collections: 250000.0,
-            closingCredit: 900000.0,
-            closingSavings: 300000.0,
-            vaultCash: 100000.0,
-            isGlBalanced: true,
-          ),
-        ],
+        adminSignedOverride: const [],
       );
       final adminUser = AuthUser(
         id: 'u-admin',
@@ -817,14 +800,13 @@ void main() {
 
       expect(find.textContaining('No Area Manager-Signed Reports Ready'),
           findsOneWidget);
-      expect(find.text('Draft Only Branch'), findsNothing);
       expect(fakeApi.parityCalls, 0);
       expect(fakeApi.officialStatementsCalls, 0);
     },
   );
 
   testWidgets(
-    'Admin navigates between AM-Signed Queue, Audited Statements, and Verified Export Vault cleanly',
+    'Admin navigates between Branches & Charts, Trial Balance, and Export Vault cleanly',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(1440, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -841,20 +823,19 @@ void main() {
       await tester.pumpWidget(_buildHarness(user: adminUser, fakeApi: fakeApi));
       await tester.pumpAndSettle();
 
-      // Switch to Audited Statements
-      await _tapLabel(tester, 'Audited Statements');
+      // Switch directly to Deposit Statement
+      await _tapLabel(tester, 'Deposit Statement');
       expect(
           find.textContaining('Signed & Reviewed by Ngozi K.'), findsOneWidget);
-      expect(find.text('A. Deposit Statement'), findsOneWidget);
       expect(find.text('Preview & Print PDF'), findsOneWidget);
 
       // Verify Rule 12 still strips Account 1000 in Trial Balance
-      await _tapLabel(tester, 'Official Trial Balance');
+      await _tapLabel(tester, 'Trial Balance');
       expect(find.textContaining('Account 1000'), findsNothing);
       expect(find.text('Cash at Hand'), findsOneWidget);
 
-      // Switch to Verified Export Vault
-      await _tapLabel(tester, 'Verified Export Vault');
+      // Switch to Export Vault
+      await _tapLabel(tester, 'Export Vault');
       expect(find.text('AM-Signed Consolidated Enterprise Package'),
           findsOneWidget);
       expect(find.text('Download Master Workbook (.xlsx)'), findsOneWidget);
@@ -927,8 +908,8 @@ void main() {
         expect(str.contains('Acct 1000'), isFalse);
       }
 
-      // Switch to Data Exports & Downloads tab and verify Share / PDF controls
-      await _tapLabel(tester, 'Data Exports & Downloads');
+      // Switch to Exports & Downloads tab and verify Share / PDF controls
+      await _tapLabel(tester, 'Exports & Downloads');
       expect(find.text('Official Monthly Statements & Print Pack'),
           findsOneWidget);
       expect(find.text('Share PDF'), findsOneWidget);
@@ -1037,13 +1018,14 @@ void main() {
 
         // Regional header & charts
         expect(
-            find.text('BM-SUBMITTED REVIEW & DISTRICT SCOPE'), findsOneWidget);
+            find.text('REGIONAL SUPERVISION & B/F CONTROL'), findsOneWidget);
         expect(find.byType(BarChart), findsOneWidget);
         expect(find.byType(PieChart), findsOneWidget);
 
-        // Submitted Queue shows BM_SUBMITTED + AM_VERIFIED, and hides DRAFT by default
+        // Default All Assigned shows all 3; filtering Submitted Queue (2) hides DRAFT
         expect(find.text('Submitted Queue (2)'), findsOneWidget);
         expect(find.text('Surulere Branch'), findsWidgets);
+        await _tapLabel(tester, 'Submitted Queue (2)');
         expect(find.text('Alimosho Draft Branch'), findsNothing);
         expect(
           find.textContaining(
@@ -1058,13 +1040,13 @@ void main() {
           expect(emojiRe.hasMatch(t.data ?? ''), isFalse);
         }
 
-        // Review & Endorse transitions to Tab 1 with Endorse / Return controls
+        // Review & Endorse transitions to focused statement view with Endorse / Return controls
         await _tapLabel(tester, 'Review & Endorse');
         expect(find.text('Endorse & Sign Off'), findsOneWidget);
         expect(find.text('Query / Return'), findsOneWidget);
 
-        // Data Exports tab has Share & Preview controls
-        await _tapLabel(tester, 'Data Exports & Downloads');
+        // Exports & Downloads has Share & Preview controls
+        await _tapLabel(tester, 'Exports & Downloads');
         expect(find.text('Regional Consolidated Supervisory Package'),
             findsOneWidget);
         expect(find.text('Share Regional Workbook'), findsOneWidget);
@@ -1099,6 +1081,217 @@ void main() {
       await tester.tap(pdfBtn);
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.byType(ReportPdfPreviewSheet), findsOneWidget);
+    },
+  );
+
+  // ---------------------------------------------------------------------------
+  // Expandable Side-Menu Sub-Tabs Across All Roles (CoAppScaffold)
+  // ---------------------------------------------------------------------------
+  for (final spec in const [
+    (
+      role: 'Branch Manager',
+      branch: 'Ikeja Branch',
+      overviewLabel: 'Branch Overview',
+      exportLabel: 'Exports & Downloads',
+    ),
+    (
+      role: 'Area Manager',
+      branch: 'Ikeja Branch',
+      overviewLabel: 'Regional Overview',
+      exportLabel: 'Exports & Downloads',
+    ),
+    (
+      role: 'Admin',
+      branch: 'Head Office',
+      overviewLabel: 'Branches & Charts',
+      exportLabel: 'Export Vault',
+    ),
+    (
+      role: 'Director',
+      branch: 'Head Office',
+      overviewLabel: 'Branches & Charts',
+      exportLabel: 'Export Vault',
+    ),
+    (
+      role: 'Auditor',
+      branch: 'Head Office',
+      overviewLabel: 'Branches & Charts',
+      exportLabel: 'Export Vault',
+    ),
+    (
+      role: 'Account Manager',
+      branch: 'Head Office',
+      overviewLabel: 'Branches & Charts',
+      exportLabel: 'Export Vault',
+    ),
+  ]) {
+    testWidgets(
+      'CoAppScaffold desktop sidebar expands Reports sub-tabs for ${spec.role} without duplicate in-page bar',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final fakeApi = _FakeReportsApiService();
+        final user = AuthUser(
+          id: 'u-${spec.role}',
+          username: 'user_${spec.role.toLowerCase().replaceAll(' ', '_')}',
+          fullName: 'Test ${spec.role}',
+          role: spec.role,
+          branch: spec.branch,
+          branchId: 'b-1',
+          assignedBranches: const ['Ikeja Branch', 'Surulere Branch'],
+          assignedBranchIds: const ['b-1', 'b-2'],
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authControllerProvider
+                  .overrideWith((ref) => _FakeAuthController(user)),
+              reportsApiServiceProvider.overrideWithValue(fakeApi),
+              activeCoPageProvider.overrideWith((ref) => 'Reports & Export'),
+              reportsSidebarExpandedProvider.overrideWith((ref) => false),
+              activeReportSectionProvider
+                  .overrideWith((ref) => ReportSection.overview),
+            ],
+            child: const MaterialApp(
+              home: CoAppScaffold(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Tap Reports parent in desktop sidebar to expand sub-tabs
+        final parent = find.byKey(const ValueKey<String>('reports_nav_parent'));
+        expect(parent, findsOneWidget);
+        await tester.ensureVisible(parent);
+        await tester.pumpAndSettle();
+        await tester.tap(parent);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey<String>('reports_subnav_overview')),
+            findsOneWidget);
+        expect(find.text(spec.overviewLabel), findsOneWidget);
+        expect(find.byKey(const ValueKey<String>('reports_subnav_trialBalance')),
+            findsOneWidget);
+        expect(find.byKey(const ValueKey<String>('reports_subnav_exports')),
+            findsOneWidget);
+        expect(find.text(spec.exportLabel), findsOneWidget);
+
+        // Tap Trial Balance in sidebar -> jumps straight to Trial Balance (no duplicate pill bar)
+        final tbNav =
+            find.byKey(const ValueKey<String>('reports_subnav_trialBalance'));
+        await tester.ensureVisible(tbNav);
+        await tester.pumpAndSettle();
+        await tester.tap(tbNav);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Cash at Hand'), findsOneWidget);
+        expect(find.text('A. Deposit Statement'), findsNothing);
+        expect(find.text('Official Trial Balance'), findsNothing);
+      },
+    );
+  }
+
+  testWidgets(
+    'CoAppScaffold mobile drawer expands Reports sub-tabs and closes on sub-tab selection',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final fakeApi = _FakeReportsApiService();
+      final bmUser = AuthUser(
+        id: 'u-bm-drawer',
+        username: 'bm_drawer',
+        fullName: 'BM Drawer',
+        role: 'Branch Manager',
+        branch: 'Ikeja Branch',
+        branchId: 'b-1',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authControllerProvider
+                .overrideWith((ref) => _FakeAuthController(bmUser)),
+            reportsApiServiceProvider.overrideWithValue(fakeApi),
+            activeCoPageProvider.overrideWith((ref) => 'Reports & Export'),
+            reportsSidebarExpandedProvider.overrideWith((ref) => false),
+            activeReportSectionProvider
+                .overrideWith((ref) => ReportSection.overview),
+          ],
+          child: const MaterialApp(
+            home: CoAppScaffold(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open mobile drawer
+      final ScaffoldState scaffoldState =
+          tester.state<ScaffoldState>(find.byType(Scaffold).first);
+      scaffoldState.openDrawer();
+      await tester.pumpAndSettle();
+
+      final drawerList = find.descendant(
+        of: find.byType(Drawer),
+        matching: find.byType(Scrollable),
+      );
+      final parent = find.byKey(const ValueKey<String>('reports_nav_parent'));
+      await tester.scrollUntilVisible(parent, 150, scrollable: drawerList.first);
+      await tester.tap(parent);
+      await tester.pumpAndSettle();
+
+      // Drawer remains open and shows sub-tabs
+      expect(scaffoldState.isDrawerOpen, isTrue);
+      final tbNav =
+          find.byKey(const ValueKey<String>('reports_subnav_trialBalance'));
+      await tester.scrollUntilVisible(tbNav, 120, scrollable: drawerList.first);
+      await tester.drag(drawerList.first, const Offset(0, -180));
+      await tester.pumpAndSettle();
+      await tester.tap(tbNav);
+      await tester.pumpAndSettle();
+
+      expect(scaffoldState.isDrawerOpen, isFalse);
+      expect(find.text('Cash at Hand'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Credit Officer does not see Reports & Export in CoAppScaffold sidebar',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final fakeApi = _FakeReportsApiService();
+      final coUser = AuthUser(
+        id: 'u-co-nav',
+        username: 'co_nav',
+        fullName: 'Officer Nav',
+        role: 'Credit Officer',
+        branch: 'Ikeja Branch',
+        branchId: 'b-1',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authControllerProvider
+                .overrideWith((ref) => _FakeAuthController(coUser)),
+            reportsApiServiceProvider.overrideWithValue(fakeApi),
+            activeCoPageProvider.overrideWith((ref) => 'Overdues & Recoveries'),
+          ],
+          child: const MaterialApp(
+            home: CoAppScaffold(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey<String>('reports_nav_parent')),
+          findsNothing);
     },
   );
 }

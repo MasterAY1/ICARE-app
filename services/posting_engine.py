@@ -120,6 +120,47 @@ class FinancialPostingEngine:
                     "SavingsWithdrawalReversed": ("1050", "2000"),
                     "CashTransferred_HO_In_Reversed": ("3100", "1050"),
                     "CashTransferred_HO_Out_Reversed": ("1050", "3100"),
+                    "AssetFundReceived": ("1050", "3110"),
+                    "AssetFundReceived_Reversed": ("3110", "1050"),
+                    "AssetFundRemitted": ("3110", "1050"),
+                    "AssetFundRemitted_Reversed": ("1050", "3110"),
+                    "BranchFundReceived": ("1050", "3120"),
+                    "BranchFundReceived_Reversed": ("3120", "1050"),
+                    "BranchFundTransferred": ("3120", "1050"),
+                    "BranchFundTransferred_Reversed": ("1050", "3120"),
+                    "AreaFundReceived": ("1050", "3130"),
+                    "AreaFundReceived_Reversed": ("3130", "1050"),
+                    "AreaFundTransferred": ("3130", "1050"),
+                    "AreaFundTransferred_Reversed": ("1050", "3130"),
+                    "InternalFundReceived": ("1050", "3140"),
+                    "InternalFundReceived_Reversed": ("3140", "1050"),
+                    "InternalFundTransferred": ("3140", "1050"),
+                    "InternalFundTransferred_Reversed": ("1050", "3140"),
+                    "BankInterestEarned": ("1050", "3020"),
+                    "BankInterestReversed": ("3020", "1050"),
+                    "BankChargeRecorded": ("4010", "1050"),
+                    "BankChargeReversed": ("1050", "4010"),
+                    "OverdueReclassified": ("1210", "1200"),
+                    "OverdueReclassificationReversed": ("1200", "1210"),
+                    "OverduePrincipalRecovered": ("1000", "1210"),
+                    "OverduePrincipalRecoveryReversed": ("1210", "1000"),
+                    "OverdueOffsetFromSavings": ("2000", "1210"),
+                    "CashAndCarryClearedToAssetFund": ("3200", "3110"),
+                    "CashAndCarryClearedReversed": ("3110", "3200"),
+                    "AssetInventoryAllocatedFromHO": ("1300", "3110"),
+                    "AssetInventoryAllocationReversed": ("3110", "1300"),
+                    "ContingencyReservedFromSavings": ("2000", "2040"),
+                    "ContingencyReservedReversed": ("2040", "2000"),
+                    "ContingencyCollectedCash": ("1000", "2040"),
+                    "ContingencyCollectedReversed": ("2040", "1000"),
+                    "ContingencyRemitted": ("2040", "1050"),
+                    "ContingencyRemittedReversed": ("1050", "2040"),
+                    "StaffWarrantyDeposited": ("1000", "2051"),
+                    "StaffWarrantyReversed": ("2051", "1000"),
+                    "OpeningVaultCashBF": ("1000", "3910"),
+                    "OpeningVaultCashBF_Reversed": ("3910", "1000"),
+                    "OpeningBankCashBF": ("1050", "3910"),
+                    "OpeningBankCashBF_Reversed": ("3910", "1050"),
                     "FeeOffsetFromSavings": ("2000", "3000"),
                     "GapFeeOffsetFromSavings": ("2000", "1200"),
                     "VaultAdjusted_In": ("1000", "3100"),
@@ -178,6 +219,10 @@ class FinancialPostingEngine:
             payout_lower = str(payload.get("payout_method") or "").lower()
             is_explicit_legacy_cash = (payload.get("cash_paid") is True) and ("bank" not in payout_lower)
             orig_acc = str(payload.get("original_cash_account") or "").strip()
+            orig_sub = str(payload.get("original_sub_account") or "").strip()
+            req_sub = str(payload.get("sub_account_code") or "").strip()
+            req_bank = str(payload.get("bank_account_code") or "").strip()
+            from services.coa_catalog import BANK_ACCOUNT_CODES
 
             if event.event_type == "LoanDisbursed":
                 prod_cat = str(payload.get("product_category") or "").lower()
@@ -190,20 +235,70 @@ class FinancialPostingEngine:
             elif event.event_type in ("LapsPaidOut", "SavingsWithdrawn"):
                 credit_acc = "1050"  # Option A: Direct Savings & LAPS payouts route strictly via Bank Transfer
             elif event.event_type == "SavingsWithdrawalReversed":
-                debit_acc = "1000" if orig_acc == "1000" else "1050"
+                debit_acc = orig_acc if orig_acc in ("1000", "1050", "1051", "1052") else "1050"
                 if payload.get("is_laps"):
                     credit_acc = "2030"  # LAPS payout reversal restores LAPS liability (2030)
             elif event.event_type == "LapsPaidOutReversed":
-                debit_acc = "1000" if orig_acc == "1000" else "1050"
-            elif event.event_type in ("CashTransferred_HO_Out_Reversed", "SalaryReversed"):
-                debit_acc = "1000" if orig_acc == "1000" else "1050"
-            elif event.event_type == "CashTransferred_HO_In_Reversed":
-                credit_acc = "1000" if orig_acc == "1000" else "1050"
+                debit_acc = orig_acc if orig_acc in ("1000", "1050", "1051", "1052") else "1050"
+            elif event.event_type in (
+                "CashTransferred_HO_Out_Reversed",
+                "SalaryReversed",
+                "AssetFundRemitted_Reversed",
+                "BranchFundTransferred_Reversed",
+                "AreaFundTransferred_Reversed",
+                "InternalFundTransferred_Reversed",
+                "BankChargeReversed",
+                "ContingencyRemittedReversed",
+            ):
+                debit_acc = orig_acc if orig_acc in ("1000", "1050", "1051", "1052") else "1050"
+            elif event.event_type in (
+                "CashTransferred_HO_In_Reversed",
+                "AssetFundReceived_Reversed",
+                "BranchFundReceived_Reversed",
+                "AreaFundReceived_Reversed",
+                "InternalFundReceived_Reversed",
+                "BankInterestReversed",
+            ):
+                credit_acc = orig_acc if orig_acc in ("1000", "1050", "1051", "1052") else "1050"
             elif event.event_type == "SavingsReversed" and payload.get("is_laps"):
                 debit_acc = "2030"
             elif event.event_type == "LapsRestoredToSavings":
                 debit_acc = "2030"
                 credit_acc = "2000"
+
+            # Apply granular Annex-1 / revenue / warranty sub-account override (preserving exact reversal symmetry)
+            eff_sub = orig_sub or req_sub
+            if eff_sub:
+                if event.event_type in ("ExpenseRecorded", "BankExpenseRecorded"):
+                    if debit_acc == "4000":
+                        debit_acc = eff_sub
+                elif event.event_type in ("ExpenseReversed", "BankExpenseReversed"):
+                    if credit_acc == "4000":
+                        credit_acc = eff_sub
+                elif event.event_type == "SalaryPaid":
+                    if debit_acc == "4100":
+                        debit_acc = eff_sub
+                elif event.event_type == "SalaryReversed":
+                    if credit_acc == "4100":
+                        credit_acc = eff_sub
+                elif event.event_type in ("FeeCharged", "FeeOffsetFromSavings", "PenaltyCharged"):
+                    if credit_acc == "3000":
+                        credit_acc = eff_sub
+                elif event.event_type == "FeeReversed":
+                    if debit_acc == "3000":
+                        debit_acc = eff_sub
+                elif event.event_type == "StaffWarrantyDeposited" and credit_acc == "2051":
+                    credit_acc = eff_sub
+                elif event.event_type == "StaffWarrantyReversed" and debit_acc == "2051":
+                    debit_acc = eff_sub
+
+            # Apply Primary/Secondary Bank account slot override (1051 / 1052) when provided
+            target_bank = req_bank if req_bank in BANK_ACCOUNT_CODES else (orig_acc if orig_acc in BANK_ACCOUNT_CODES else "")
+            if target_bank:
+                if debit_acc == "1050":
+                    debit_acc = target_bank
+                if credit_acc == "1050":
+                    credit_acc = target_bank
 
             debit = LedgerEntry(
                 entry_id=None,
@@ -380,3 +475,141 @@ class FinancialPostingEngine:
             uow.cashbook.rebuild_projection(uow, original_tx.branch_id, reversing_tx.posting_date)
 
         return reversal_id
+
+    @classmethod
+    def build_multi_leg_transaction_op(
+        cls,
+        uow: UnitOfWork,
+        event: DomainEvent,
+        legs: List[dict],
+        narration: Optional[str] = None,
+        posting_date: Optional[date] = None,
+        branch_id_override: Optional[str] = None,
+        officer_id_override: Optional[str] = None,
+        reference: Optional[str] = None,
+        status: str = "Posted",
+    ) -> tuple[str, dict]:
+        """
+        Builds an atomic multi-leg balanced journal operation (e.g. split repayment
+        recovery DR 1000 / CR 1210 + CR 1200, or Fiscal Year-End close).
+        Enforces strict exact Decimal SUM(Debit) == SUM(Credit) before emitting.
+        """
+        import uuid
+
+        if not legs or len(legs) < 2:
+            raise ValueError("Multi-leg transaction requires at least two balancing legs.")
+
+        payload = event.payload or {}
+        branch_id = branch_id_override or cls._resolve_branch_id(uow, payload.get("branch_id") or payload.get("branch", ""))
+        raw_off = officer_id_override if officer_id_override is not None else payload.get("officer_id", payload.get("officer", ""))
+        officer_id = cls._resolve_officer_id(uow, raw_off) if raw_off else None
+
+        p_date = posting_date or date.today()
+        if not posting_date and payload.get("date"):
+            try:
+                p_date = date.fromisoformat(str(payload["date"]).split("T")[0][:10])
+            except Exception:
+                pass
+        if isinstance(p_date, datetime):
+            p_date = p_date.date()
+        elif isinstance(p_date, str):
+            p_date = date.fromisoformat(p_date[:10])
+
+        total_dr = Decimal("0.00")
+        total_cr = Decimal("0.00")
+        entries_data: List[dict] = []
+
+        for leg in legs:
+            amt = to_decimal(leg.get("amount"), quantize=True)
+            if amt <= Decimal("0.00"):
+                continue
+            side = str(leg.get("side") or "").strip()
+            if side not in ("Debit", "Credit"):
+                raise ValueError(f"Invalid ledger entry side '{side}'.")
+            acc_code = str(leg.get("account_code") or "").strip()
+            if not acc_code:
+                raise ValueError("Each multi-leg journal entry requires an account_code.")
+            if side == "Debit":
+                total_dr += amt
+            else:
+                total_cr += amt
+            entries_data.append({
+                "branch_id": leg.get("branch_id") or branch_id,
+                "account_code": acc_code,
+                "side": side,
+                "amount": format_money_str(amt),
+                "aggregate_type": leg.get("aggregate_type") or event.aggregate_type,
+                "aggregate_id": leg.get("aggregate_id") or event.aggregate_id,
+            })
+
+        if len(entries_data) < 2:
+            raise ValueError("Multi-leg transaction must contain at least two positive legs.")
+        if total_dr != total_cr:
+            raise ValueError(f"Unbalanced multi-leg journal entry: DR {total_dr} != CR {total_cr}.")
+
+        tx_id = str(uuid.uuid4())
+        tx_data = {
+            "transaction_id": tx_id,
+            "posting_date": p_date.isoformat(),
+            "branch_id": branch_id,
+            "officer_id": officer_id,
+            "narration": (narration or payload.get("narration") or f"Multi-leg event: {event.event_type}").strip(),
+            "reference": reference or payload.get("reference") or event.event_id,
+            "status": status,
+            "reversal_of": None,
+            "currency_code": "NGN",
+        }
+        if event.event_id:
+            tx_data["event_id"] = event.event_id
+
+        op = {
+            "type": "post_financial_transaction",
+            "table": "financial_transactions",
+            "record": {
+                "header_payload": tx_data,
+                "entries_payload": entries_data,
+            },
+        }
+        return tx_id, op
+
+    @classmethod
+    def post_multi_leg_transaction(
+        cls,
+        uow: UnitOfWork,
+        event: DomainEvent,
+        legs: List[dict],
+        narration: Optional[str] = None,
+        posting_date: Optional[date] = None,
+        branch_id_override: Optional[str] = None,
+        officer_id_override: Optional[str] = None,
+        reference: Optional[str] = None,
+    ) -> str:
+        """Persists event_store + multi-leg balanced journal immediately via atomic_execute_branch_treasury_ops."""
+        tx_id, post_op = cls.build_multi_leg_transaction_op(
+            uow,
+            event,
+            legs,
+            narration=narration,
+            posting_date=posting_date,
+            branch_id_override=branch_id_override,
+            officer_id_override=officer_id_override,
+            reference=reference,
+        )
+        ops = [
+            {
+                "type": "insert",
+                "table": "event_store",
+                "record": {
+                    "event_id": event.event_id,
+                    "aggregate_id": event.aggregate_id,
+                    "aggregate_type": event.aggregate_type,
+                    "event_type": event.event_type,
+                    "version": event.version,
+                    "payload": event.payload,
+                    "status": "Completed",
+                },
+            },
+            post_op,
+        ]
+        uow.client.rpc("atomic_execute_branch_treasury_ops", {"p_operations": ops}).execute()
+        return tx_id

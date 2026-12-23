@@ -3135,6 +3135,35 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text('Date: ${w.postingDate} • Requested by: ${w.requestedByName}', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
+                    if ((w.subAccountLabel != null && w.subAccountLabel!.isNotEmpty) || (w.bankAccountLabel != null && w.bankAccountLabel!.isNotEmpty)) ...[
+                      const SizedBox(height: 5),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          if (w.subAccountLabel != null && w.subAccountLabel!.isNotEmpty)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: tokens.surfaceSubtle,
+                                borderRadius: BorderRadius.circular(5),
+                                border: Border.all(color: tokens.borderSubtle),
+                              ),
+                              child: Text(w.subAccountLabel!, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: tokens.textPrimary)),
+                            ),
+                          if (w.bankAccountLabel != null && w.bankAccountLabel!.isNotEmpty)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: tokens.surfaceSubtle,
+                                borderRadius: BorderRadius.circular(5),
+                                border: Border.all(color: tokens.borderSubtle),
+                              ),
+                              child: Text(w.bankAccountLabel!, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: tokens.textSecondary)),
+                            ),
+                        ],
+                      ),
+                    ],
                     if (w.beneficiary != null && w.beneficiary!.isNotEmpty)
                       Text('Beneficiary: ${w.beneficiary}', style: TextStyle(fontSize: 11.5, color: tokens.textSecondary)),
                     if (w.reference != null && w.reference!.isNotEmpty)

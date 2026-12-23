@@ -111,6 +111,7 @@ class MasterCashbookOutflowsData {
   final double officeExpenses;
   final double lapsReturns;
   final double bankDeposit;
+  final double contingencyOut;
   final double adjustmentOut;
 
   const MasterCashbookOutflowsData({
@@ -130,6 +131,7 @@ class MasterCashbookOutflowsData {
     this.officeExpenses = 0.0,
     this.lapsReturns = 0.0,
     this.bankDeposit = 0.0,
+    this.contingencyOut = 0.0,
     this.adjustmentOut = 0.0,
   });
 
@@ -152,6 +154,7 @@ class MasterCashbookOutflowsData {
       officeExpenses: toD(json['office_expenses']),
       lapsReturns: toD(json['laps_returns']),
       bankDeposit: toD(json['bank_deposit']),
+      contingencyOut: toD(json['contingency_out']),
       adjustmentOut: toD(json['adjustment_out']),
     );
   }
@@ -352,6 +355,10 @@ class BranchTreasuryRequestData {
   final String? reviewedAt;
   final String? reviewNotes;
   final String? postedTreasuryId;
+  final String? subAccountCode;
+  final String? subAccountLabel;
+  final String? bankAccountCode;
+  final String? bankAccountLabel;
   final String createdAt;
 
   const BranchTreasuryRequestData({
@@ -377,6 +384,10 @@ class BranchTreasuryRequestData {
     this.reviewedAt,
     this.reviewNotes,
     this.postedTreasuryId,
+    this.subAccountCode,
+    this.subAccountLabel,
+    this.bankAccountCode,
+    this.bankAccountLabel,
     this.createdAt = '',
   });
 
@@ -404,6 +415,10 @@ class BranchTreasuryRequestData {
       reviewedAt: json['reviewed_at']?.toString(),
       reviewNotes: json['review_notes']?.toString(),
       postedTreasuryId: json['posted_treasury_id']?.toString(),
+      subAccountCode: json['sub_account_code']?.toString(),
+      subAccountLabel: json['sub_account_label']?.toString(),
+      bankAccountCode: json['bank_account_code']?.toString(),
+      bankAccountLabel: json['bank_account_label']?.toString(),
       createdAt: json['created_at']?.toString() ?? '',
     );
   }
@@ -666,6 +681,7 @@ class MonthlyLedgerRowData {
   final double officeExpenses;
   final double lapsReturns;
   final double bankDeposit;
+  final double contingencyOut;
   final double adjustmentOut;
   final double totalOutflows;
   final double closingBalance;
@@ -715,6 +731,7 @@ class MonthlyLedgerRowData {
     this.officeExpenses = 0.0,
     this.lapsReturns = 0.0,
     this.bankDeposit = 0.0,
+    this.contingencyOut = 0.0,
     this.adjustmentOut = 0.0,
     this.totalOutflows = 0.0,
     this.closingBalance = 0.0,
@@ -767,6 +784,7 @@ class MonthlyLedgerRowData {
       officeExpenses: toD(json['office_expenses']),
       lapsReturns: toD(json['laps_returns']),
       bankDeposit: toD(json['bank_deposit']),
+      contingencyOut: toD(json['contingency_out']),
       adjustmentOut: toD(json['adjustment_out']),
       totalOutflows: toD(json['total_outflows']),
       closingBalance: toD(json['closing_balance']),
@@ -814,4 +832,143 @@ class MonthlyLedgerData {
       availableBranches: (json['available_branches'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
     );
   }
+}
+
+class ExpenseCategoryOption {
+  final String annexCode;
+  final String code;
+  final String label;
+  final List<String> channels;
+
+  const ExpenseCategoryOption({
+    required this.annexCode,
+    required this.code,
+    required this.label,
+    this.channels = const ['VAULT', 'BANK'],
+  });
+
+  factory ExpenseCategoryOption.fromJson(Map<String, dynamic> json) {
+    return ExpenseCategoryOption(
+      annexCode: json['annex_code']?.toString() ?? '',
+      code: json['code']?.toString() ?? '',
+      label: json['label']?.toString() ?? '',
+      channels: (json['channels'] as List<dynamic>? ?? [])
+          .map((e) => e.toString().toUpperCase())
+          .toList(),
+    );
+  }
+}
+
+class ExpenseCategoryGroup {
+  final String groupCode;
+  final String groupName;
+  final List<ExpenseCategoryOption> items;
+
+  const ExpenseCategoryGroup({
+    required this.groupCode,
+    required this.groupName,
+    this.items = const [],
+  });
+
+  factory ExpenseCategoryGroup.fromJson(Map<String, dynamic> json) {
+    return ExpenseCategoryGroup(
+      groupCode: json['group_code']?.toString() ?? '',
+      groupName: json['group_name']?.toString() ?? '',
+      items: (json['items'] as List<dynamic>? ?? [])
+          .map((e) => ExpenseCategoryOption.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
+class LabeledCodeOption {
+  final String code;
+  final String label;
+  final String? shortLabel;
+
+  const LabeledCodeOption({
+    required this.code,
+    required this.label,
+    this.shortLabel,
+  });
+
+  factory LabeledCodeOption.fromJson(Map<String, dynamic> json) {
+    return LabeledCodeOption(
+      code: json['code']?.toString() ?? '',
+      label: json['label']?.toString() ?? '',
+      shortLabel: json['short_label']?.toString(),
+    );
+  }
+}
+
+class TreasuryCategoriesCatalog {
+  final List<ExpenseCategoryGroup> expenseGroups;
+  final List<LabeledCodeOption> bankAccounts;
+  final List<LabeledCodeOption> fundingSources;
+  final List<LabeledCodeOption> withdrawalCategories;
+
+  const TreasuryCategoriesCatalog({
+    this.expenseGroups = const [],
+    this.bankAccounts = const [],
+    this.fundingSources = const [],
+    this.withdrawalCategories = const [],
+  });
+
+  factory TreasuryCategoriesCatalog.fromJson(Map<String, dynamic> json) {
+    return TreasuryCategoriesCatalog(
+      expenseGroups: (json['expense_groups'] as List<dynamic>? ?? [])
+          .map((e) => ExpenseCategoryGroup.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      bankAccounts: (json['bank_accounts'] as List<dynamic>? ?? [])
+          .map((e) => LabeledCodeOption.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      fundingSources: (json['funding_sources'] as List<dynamic>? ?? [])
+          .map((e) => LabeledCodeOption.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      withdrawalCategories: (json['withdrawal_categories'] as List<dynamic>? ?? [])
+          .map((e) => LabeledCodeOption.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+
+  List<ExpenseCategoryOption> itemsForChannel(String channel, {bool salaryOnly = false, bool nonSalaryOnly = false}) {
+    final ch = channel.toUpperCase();
+    final out = <ExpenseCategoryOption>[];
+    for (final g in expenseGroups) {
+      final isSal = g.groupCode.toUpperCase() == 'PA';
+      if (salaryOnly && !isSal) continue;
+      if (nonSalaryOnly && isSal) continue;
+      for (final item in g.items) {
+        if (item.channels.isEmpty || item.channels.contains(ch)) {
+          out.add(item);
+        }
+      }
+    }
+    return out;
+  }
+
+  static const TreasuryCategoriesCatalog fallback = TreasuryCategoriesCatalog(
+    bankAccounts: [
+      LabeledCodeOption(code: '1051', label: 'Primary Commercial Bank', shortLabel: 'Bank 1'),
+      LabeledCodeOption(code: '1052', label: 'Secondary Commercial Bank', shortLabel: 'Bank 2'),
+    ],
+    fundingSources: [
+      LabeledCodeOption(code: 'HO_TRANSFER_IN', label: 'Head Office (Main)'),
+      LabeledCodeOption(code: 'ASSET_PROGRAM_IN', label: 'Head Office (Asset)'),
+      LabeledCodeOption(code: 'INTER_BRANCH_IN', label: 'Branch Office'),
+      LabeledCodeOption(code: 'INTER_AREA_IN', label: 'Other Area'),
+      LabeledCodeOption(code: 'INTERNAL_FUND_IN', label: 'Internal Fund'),
+    ],
+    withdrawalCategories: [
+      LabeledCodeOption(code: 'STAFF_SALARY', label: 'Staff Salaries'),
+      LabeledCodeOption(code: 'BANK_OFFICE_EXPENSE', label: 'Branch Office Expense'),
+      LabeledCodeOption(code: 'HO_TRANSFER_OUT', label: 'Transfer to Head Office (Main)'),
+      LabeledCodeOption(code: 'ASSET_PROGRAM', label: 'Remittance to Head Office (Asset)'),
+      LabeledCodeOption(code: 'INTER_BRANCH_OUT', label: 'Transfer to Branch Office'),
+      LabeledCodeOption(code: 'INTER_AREA_OUT', label: 'Transfer to Other Area'),
+      LabeledCodeOption(code: 'INTERNAL_FUND_OUT', label: 'Transfer to Internal Fund'),
+      LabeledCodeOption(code: 'CONTINGENCY_REMITTANCE', label: 'Remittance of Contingency Reserve'),
+      LabeledCodeOption(code: 'OTHER_BANK_WITHDRAWAL', label: 'Other Approved Bank Outflow'),
+    ],
+  );
 }

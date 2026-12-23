@@ -437,7 +437,7 @@ void main() {
     expect(IcareRoleUtils.isSuperAdmin('Admin'), isFalse);
   });
 
-  testWidgets('Super Admin sees all 9 tabs and unlocked technical zone, maintenance, & procurement writes', (tester) async {
+  testWidgets('Super Admin sees all 8 tabs and unlocked technical zone, maintenance, & asset governance writes', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1280, 900));
     await tester.pumpWidget(_wrapScreen(role: 'Super Admin', isSuperAdmin: true));
     await tester.pumpAndSettle();
@@ -447,15 +447,11 @@ void main() {
     expect(find.text('Weekly 12W'), findsOneWidget);
     expect(find.byKey(const ValueKey<String>('sc_tab_System Maintenance')), findsOneWidget);
 
-    // Switch to Procurement: Super Admin sees Add SKU & Bulk Update Costs write controls
-    await _tapTab(tester, 'Procurement');
-    expect(find.text('Add SKU'), findsOneWidget);
+    // Switch to Asset Governance: Super Admin sees Hub shortcut & Bulk Update Costs write controls
+    await _tapTab(tester, 'Asset Governance');
+    expect(find.text('Open Asset & Procurement Hub'), findsOneWidget);
     expect(find.text('Bulk Update Costs'), findsOneWidget);
     expect(find.text('6KG CYLINDER'), findsOneWidget);
-
-    // Switch to Inventory: Super Admin sees Transfer Stock
-    await _tapTab(tester, 'Inventory');
-    expect(find.text('Transfer Stock'), findsOneWidget);
 
     // Switch to Groups
     await _tapTab(tester, 'Groups');
@@ -486,7 +482,7 @@ void main() {
     expect(find.text('Records Explorer'), findsOneWidget);
   });
 
-  testWidgets('Regular Admin gets 8 operational tabs while System Maintenance & procurement writes stay locked', (tester) async {
+  testWidgets('Regular Admin gets 7 operational tabs while System Maintenance & asset governance writes stay locked', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1280, 900));
     await tester.pumpWidget(_wrapScreen(role: 'Admin', isSuperAdmin: false));
     await tester.pumpAndSettle();
@@ -497,9 +493,8 @@ void main() {
     expect(find.byKey(const ValueKey<String>('sc_tab_Loans & Schedules')), findsOneWidget);
     expect(find.byKey(const ValueKey<String>('sc_tab_System Maintenance')), findsNothing);
 
-    await _tapTab(tester, 'Procurement');
-    expect(find.text('Read-Only Catalog View'), findsOneWidget);
-    expect(find.text('Add SKU'), findsNothing);
+    await _tapTab(tester, 'Asset Governance');
+    expect(find.text('Catalog Governance Mode'), findsOneWidget);
     expect(find.text('Bulk Update Costs'), findsNothing);
 
     await _tapTab(tester, 'Branches & System');

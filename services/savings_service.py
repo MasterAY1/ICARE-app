@@ -1307,6 +1307,36 @@ class SavingsService:
             },
         })
         _, post_op = FinancialPostingEngine.post_event(uow, event, defer_commit=True)
+        try:
+            from services.overdue_reclassification_service import OverdueReclassificationService
+            b_id_off = FinancialPostingEngine._resolve_branch_id(uow, branch)
+            default_entries = ((post_op.get("record") or {}).get("entries_payload") or [])
+            debit_acc = next((str(e.get("account_code")) for e in default_entries if str(e.get("side") or "").lower() == "debit"), "2000")
+            split_legs, cr_1210_amt, cr_1200_amt = OverdueReclassificationService.compute_split_principal_legs(
+                uow=uow,
+                branch_id=b_id_off,
+                loan_id=loan_id,
+                principal_amt=amount,
+                eval_date=p_dt,
+                debit_account_code=debit_acc,
+                aggregate_type="LoanOffset",
+                aggregate_id=source_entity.id,
+                preloaded_loan=l_row if isinstance(l_row, dict) else None,
+            )
+            if split_legs and cr_1210_amt > 0.0:
+                event.payload["overdue_1210_credited"] = cr_1210_amt
+                event.payload["performing_1200_credited"] = cr_1200_amt
+                operations[-1]["record"]["payload"] = event.payload
+                _, post_op = FinancialPostingEngine.build_multi_leg_transaction_op(
+                    uow=uow,
+                    event=event,
+                    legs=split_legs,
+                    narration=event.payload["narration"],
+                    posting_date=p_check_date,
+                    reference=event.payload["reference"],
+                )
+        except Exception:
+            pass
         operations.append(post_op)
         if extra_operations:
             operations.extend(extra_operations)

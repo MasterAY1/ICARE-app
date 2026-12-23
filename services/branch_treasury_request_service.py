@@ -21,17 +21,24 @@ CATEGORY_LABELS: Dict[str, str] = {
     "OFFICE_EXPENSE": "Local Cash Expense (Field Cash)",
     "BANK_OFFICE_EXPENSE": "Branch Office Expense (Bank)",
     "STAFF_SALARY": "Staff Salaries (Bank)",
-    "HO_TRANSFER_OUT": "Transfer to Head Office",
-    "INTER_BRANCH_OUT": "Transfer to Other Branch",
+    "HO_TRANSFER_OUT": "Transfer to Head Office (Main)",
+    "INTER_BRANCH_OUT": "Transfer to Branch Office",
     "INTER_AREA_OUT": "Transfer to Other Area",
-    "ASSET_PROGRAM": "Fund to Asset Program",
+    "INTERNAL_FUND_OUT": "Transfer to Internal Fund",
+    "ASSET_PROGRAM": "Remittance to Head Office (Asset)",
+    "CONTINGENCY_REMITTANCE": "Remittance of Contingency Reserve",
     "OTHER_BANK_WITHDRAWAL": "Other Approved Bank Outflow",
     "BANK_DEPOSIT": "Vault Cash Deposit to Bank",
     "BANK_WITHDRAWAL": "Bank Withdrawal",
+    "BANK_INTEREST": "Bank Interest Income",
+    "BANK_CHARGES": "Bank Charges",
     "SALARY": "Staff Salaries (Bank)",
-    "HO_TRANSFER_IN": "Funding from Head Office",
-    "INTER_BRANCH_IN": "Funding from Other Branch",
+    "HO_TRANSFER_IN": "Funding from Head Office (Main)",
+    "ASSET_PROGRAM_IN": "Funding from Head Office (Asset)",
+    "INTER_BRANCH_IN": "Funding from Branch Office",
     "INTER_AREA_IN": "Funding from Other Area",
+    "INTERNAL_FUND_IN": "Funding from Internal Fund",
+    "SUNDRY_RECEIPT": "Sundry Receipt",
     "FLOAT": "Vault Float Adjustment",
     "VAULT_ADJUSTMENT": "Vault Cash Adjustment",
 }
@@ -49,14 +56,18 @@ BANK_WITHDRAWAL_CATEGORIES = {
     "HO_TRANSFER_OUT",
     "INTER_BRANCH_OUT",
     "INTER_AREA_OUT",
+    "INTERNAL_FUND_OUT",
     "ASSET_PROGRAM",
+    "CONTINGENCY_REMITTANCE",
     "OTHER_BANK_WITHDRAWAL",
 }
 
 BANK_FUNDING_IN_TYPES = {
     "HO_TRANSFER_IN",
+    "ASSET_PROGRAM_IN",
     "INTER_BRANCH_IN",
     "INTER_AREA_IN",
+    "INTERNAL_FUND_IN",
 }
 
 
@@ -156,8 +167,15 @@ class BranchTreasuryRequestService:
         requested_by_id: str,
         reference: Optional[str] = None,
         beneficiary: Optional[str] = None,
+        sub_account_code: Optional[str] = None,
+        bank_account_code: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Submits a manual branch-level bank withdrawal request requiring Area Manager approval."""
+        from services.coa_catalog import (
+            normalize_bank_account_code,
+            validate_sub_account_for_category,
+        )
+
         amt = round(float(amount or 0.0), 2)
         if amt <= 0:
             raise ValueError("Withdrawal amount must be greater than zero.")
@@ -166,6 +184,8 @@ class BranchTreasuryRequestService:
         if cat_u not in BANK_WITHDRAWAL_CATEGORIES:
             raise ValueError("Unsupported branch bank withdrawal category.")
 
+        validated_sub = validate_sub_account_for_category(cat_u, sub_account_code)
+        eff_bank_code = normalize_bank_account_code(bank_account_code)
         clean_reason = cls._validate_reason(reason, min_len=5)
         target_date = cls._coerce_date(posting_date)
         p_date_str = target_date.isoformat()
@@ -192,6 +212,8 @@ class BranchTreasuryRequestService:
                     "officer_id": None,
                     "requested_by": requested_by_id,
                     "status": "PENDING_AM",
+                    "sub_account_code": validated_sub,
+                    "bank_account_code": eff_bank_code,
                 },
             },
             {
@@ -259,15 +281,25 @@ class BranchTreasuryRequestService:
         if amt <= 0:
             raise ValueError("Invalid withdrawal amount on request.")
 
-        if cat_u in ("BANK_OFFICE_EXPENSE", "OTHER_BANK_WITHDRAWAL"):
-            db_tx_type = "OFFICE_EXPENSE"
-            event_type = "BankExpenseRecorded"
-        elif cat_u == "STAFF_SALARY":
-            db_tx_type = "SALARY"
-            event_type = "SalaryPaid"
-        else:
-            db_tx_type = cat_u
-            event_type = "CashTransferred_HO_Out"
+        from services.coa_catalog import (
+            normalize_bank_account_code,
+            validate_sub_account_for_category,
+        )
+        req_sub = validate_sub_account_for_category(cat_u, req.get("sub_account_code"))
+        req_bank = normalize_bank_account_code(req.get("bank_account_code"))
+
+        bank_event_map = {
+            "BANK_OFFICE_EXPENSE": ("OFFICE_EXPENSE", "BankExpenseRecorded"),
+            "OTHER_BANK_WITHDRAWAL": ("OFFICE_EXPENSE", "BankExpenseRecorded"),
+            "STAFF_SALARY": ("SALARY", "SalaryPaid"),
+            "HO_TRANSFER_OUT": ("HO_TRANSFER_OUT", "CashTransferred_HO_Out"),
+            "ASSET_PROGRAM": ("ASSET_PROGRAM", "AssetFundRemitted"),
+            "INTER_BRANCH_OUT": ("INTER_BRANCH_OUT", "BranchFundTransferred"),
+            "INTER_AREA_OUT": ("INTER_AREA_OUT", "AreaFundTransferred"),
+            "INTERNAL_FUND_OUT": ("INTERNAL_FUND_OUT", "InternalFundTransferred"),
+            "CONTINGENCY_REMITTANCE": ("CONTINGENCY_REMITTANCE", "ContingencyRemitted"),
+        }
+        db_tx_type, event_type = bank_event_map.get(cat_u, (cat_u, "CashTransferred_HO_Out"))
 
         tx_rec_id = str(uuid.uuid4())
         evt_id = str(uuid.uuid4())
@@ -296,6 +328,8 @@ class BranchTreasuryRequestService:
                 "classification": event_type,
                 "payment_channel": "BANK",
                 "cash_paid": False,
+                "sub_account_code": req_sub,
+                "bank_account_code": req_bank,
                 "request_id": request_id,
                 "approved_by_am": am_user_id,
                 "beneficiary": beneficiary,
@@ -322,6 +356,8 @@ class BranchTreasuryRequestService:
                     "payment_channel": "BANK",
                     "is_reversal": False,
                     "category": cat_u,
+                    "sub_account_code": req_sub,
+                    "bank_account_code": req_bank,
                 },
             },
             {
@@ -446,12 +482,16 @@ class BranchTreasuryRequestService:
         reason: str,
         requested_by_id: str,
         reference: Optional[str] = None,
+        sub_account_code: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Credit Officer submits an itemized physical field cash expense for Branch Manager approval."""
+        from services.coa_catalog import validate_sub_account_for_category
+
         amt = round(float(amount or 0.0), 2)
         if amt <= 0:
             raise ValueError("Expense amount must be greater than zero.")
 
+        validated_sub = validate_sub_account_for_category("OFFICE_EXPENSE", sub_account_code)
         clean_reason = cls._validate_reason(reason, min_len=5)
         target_date = cls._coerce_date(posting_date)
         p_date_str = target_date.isoformat()
@@ -478,6 +518,8 @@ class BranchTreasuryRequestService:
                     "officer_id": officer_id,
                     "requested_by": requested_by_id,
                     "status": "PENDING_BM",
+                    "sub_account_code": validated_sub,
+                    "bank_account_code": None,
                 },
             },
             {
@@ -549,6 +591,8 @@ class BranchTreasuryRequestService:
         ref_str = str(req.get("reference") or "").strip() or f"EXP-{request_id[:8]}"
         clean_notes = (review_notes or "").strip() or None
         full_remarks = f"{req.get('reason')} (Officer: {officer_name} | Authorized by {bm_name})"
+        from services.coa_catalog import validate_sub_account_for_category
+        req_sub = validate_sub_account_for_category("OFFICE_EXPENSE", req.get("sub_account_code"))
 
         event = DomainEvent(
             event_id=evt_id,
@@ -568,6 +612,7 @@ class BranchTreasuryRequestService:
                 "classification": "ExpenseRecorded",
                 "payment_channel": "VAULT",
                 "cash_paid": True,
+                "sub_account_code": req_sub,
                 "request_id": request_id,
                 "authorized_by": bm_user_id,
                 "date": p_date_str,
@@ -592,6 +637,8 @@ class BranchTreasuryRequestService:
                     "payment_channel": "VAULT",
                     "is_reversal": False,
                     "category": "OFFICE_EXPENSE",
+                    "sub_account_code": req_sub,
+                    "bank_account_code": None,
                 },
             },
             {
@@ -716,8 +763,9 @@ class BranchTreasuryRequestService:
         actor_username: str,
         actor_role: str,
         reference: Optional[str] = None,
+        bank_account_code: Optional[str] = None,
     ) -> str:
-        """Posts an explicit append-only Vault-to-Bank cash deposit (DR 1050 / CR 1000)."""
+        """Posts an explicit append-only Vault-to-Bank cash deposit (DR Bank / CR Vault)."""
         amt = round(float(amount or 0.0), 2)
         if amt <= 0:
             raise ValueError("Deposit amount must be greater than zero.")
@@ -740,6 +788,7 @@ class BranchTreasuryRequestService:
             posting_date=target_date,
             actor_role=actor_role,
             extra_payload={"recorded_by": actor_username},
+            bank_account_code=bank_account_code,
         )
         cls._rebuild_branch_projections(uow, branch_id, target_date, officer_id=officer_id)
         return tx_id
@@ -757,8 +806,9 @@ class BranchTreasuryRequestService:
         bm_username: str,
         actor_role: str,
         reference: Optional[str] = None,
+        sub_account_code: Optional[str] = None,
     ) -> str:
-        """Directly posts a BM-authorized physical field cash expense (DR 4000 / CR 1000)."""
+        """Directly posts a BM-authorized physical field cash expense (DR Expense Sub-Account / CR Vault)."""
         amt = round(float(amount or 0.0), 2)
         if amt <= 0:
             raise ValueError("Expense amount must be greater than zero.")
@@ -777,6 +827,7 @@ class BranchTreasuryRequestService:
             posting_date=target_date,
             actor_role=actor_role,
             extra_payload={"authorized_by": bm_username},
+            sub_account_code=sub_account_code,
         )
         cls._rebuild_branch_projections(uow, branch_id, target_date, officer_id=officer_id)
         return tx_id
@@ -794,11 +845,12 @@ class BranchTreasuryRequestService:
         actor_username: str,
         actor_role: str,
         reference: Optional[str] = None,
+        bank_account_code: Optional[str] = None,
     ) -> str:
-        """Records explicit append-only Bank funding received (DR 1050 / CR 3100)."""
+        """Records explicit append-only Bank funding received into the dedicated Inter-Entity Fund account."""
         src_u = str(source_type or "").strip().upper()
         if src_u not in BANK_FUNDING_IN_TYPES:
-            raise ValueError("Unsupported funding source. Choose Head Office, Other Branch, or Other Area.")
+            raise ValueError("Unsupported funding source. Choose Head Office, Asset, Branch Office, Other Area, or Internal Fund.")
         amt = round(float(amount or 0.0), 2)
         if amt <= 0:
             raise ValueError("Funding amount must be greater than zero.")
@@ -814,6 +866,46 @@ class BranchTreasuryRequestService:
             remarks=f"{clean_reason} (Recorded by {actor_username})",
             posting_date=target_date,
             actor_role=actor_role,
+            bank_account_code=bank_account_code,
+        )
+        cls._rebuild_branch_projections(uow, branch_id, target_date)
+        return tx_id
+
+    @classmethod
+    def post_bank_interest_or_charge(
+        cls,
+        uow: SupabaseUnitOfWork,
+        branch_id: str,
+        branch_name: str,
+        posting_date: Any,
+        entry_type: str,
+        amount: float,
+        bank_account_code: Optional[str],
+        reason: str,
+        actor_username: str,
+        actor_role: str,
+        reference: Optional[str] = None,
+    ) -> str:
+        """Posts Bank Interest (DR Bank / CR Bank Interest Income) or Bank Charges (DR Bank Charges / CR Bank)."""
+        et_u = str(entry_type or "").strip().upper()
+        if et_u not in ("BANK_INTEREST", "BANK_CHARGES"):
+            raise ValueError("entry_type must be BANK_INTEREST or BANK_CHARGES.")
+        amt = round(float(amount or 0.0), 2)
+        if amt <= 0:
+            raise ValueError("Amount must be greater than zero.")
+        clean_reason = cls._validate_reason(reason, min_len=3)
+        target_date = cls._coerce_date(posting_date)
+        tx_id = TreasuryService.post_treasury_transaction(
+            uow=uow,
+            tx_type=et_u,
+            amount=amt,
+            branch=branch_name,
+            officer=actor_username,
+            reference=(reference or "").strip() or None,
+            remarks=f"{clean_reason} (Posted via Bank Reconciliation by {actor_username})",
+            posting_date=target_date,
+            actor_role=actor_role,
+            bank_account_code=bank_account_code,
         )
         cls._rebuild_branch_projections(uow, branch_id, target_date)
         return tx_id
@@ -875,6 +967,8 @@ class BranchTreasuryRequestService:
             except Exception:
                 pass
 
+        from services.coa_catalog import get_bank_account_label, get_sub_account_label
+
         enriched: List[Dict[str, Any]] = []
         for r in rows:
             cat_u = str(r.get("category") or "")
@@ -883,6 +977,8 @@ class BranchTreasuryRequestService:
             oid = str(r["officer_id"]) if r.get("officer_id") else None
             req_by = str(r.get("requested_by") or "")
             rev_by = str(r["reviewed_by"]) if r.get("reviewed_by") else None
+            sub_code = str(r["sub_account_code"]) if r.get("sub_account_code") else None
+            bank_code = str(r["bank_account_code"]) if r.get("bank_account_code") else None
             enriched.append({
                 "id": str(r.get("id") or ""),
                 "branch_id": bid,
@@ -906,6 +1002,10 @@ class BranchTreasuryRequestService:
                 "reviewed_at": str(r["reviewed_at"]) if r.get("reviewed_at") else None,
                 "review_notes": str(r["review_notes"]) if r.get("review_notes") else None,
                 "posted_treasury_id": str(r["posted_treasury_id"]) if r.get("posted_treasury_id") else None,
+                "sub_account_code": sub_code,
+                "sub_account_label": get_sub_account_label(sub_code),
+                "bank_account_code": bank_code,
+                "bank_account_label": get_bank_account_label(bank_code) if bank_code else None,
                 "created_at": str(r.get("created_at") or ""),
             })
         return enriched

@@ -214,6 +214,136 @@ class _BankReconciliationFormWidgetState
     return banks;
   }
 
+  Future<void> _showQuickPostBankItemDialog(String entryType) async {
+    final isInterest = entryType == 'BANK_INTEREST';
+    final amtCtrl = TextEditingController();
+    final refCtrl = TextEditingController();
+    final reasonCtrl = TextEditingController();
+    String selectedBank = '1051';
+    final lastDay = DateTime(widget.year, widget.month + 1, 0).day;
+    final postDate =
+        '${widget.year.toString().padLeft(4, '0')}-${widget.month.toString().padLeft(2, '0')}-${lastDay.toString().padLeft(2, '0')}';
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: Text(isInterest ? 'Post Bank Interest Earned' : 'Post Bank Charges'),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  value: selectedBank,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Commercial Bank Account',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: '1051', child: Text('Primary Commercial Bank')),
+                    DropdownMenuItem(value: '1052', child: Text('Secondary Commercial Bank')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setDlgState(() => selectedBank = v);
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: amtCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'Amount (NGN)',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: refCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Bank Advice / Reference (Optional)',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: reasonCtrl,
+                  decoration: InputDecoration(
+                    labelText: 'Description / Narration',
+                    hintText: isInterest
+                        ? 'e.g. Monthly interest credit from bank statement'
+                        : 'e.g. SMS alerts and account maintenance charge',
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Post Entry')),
+          ],
+        ),
+      ),
+    );
+
+    if (confirmed != true) return;
+    final amt = double.tryParse(amtCtrl.text.replaceAll(',', '').trim()) ?? 0.0;
+    final reason = reasonCtrl.text.trim();
+    if (amt <= 0 || reason.length < 3) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Enter a positive amount and a brief description.'),
+            backgroundColor: Color(0xFFDC2626),
+          ),
+        );
+      }
+      return;
+    }
+
+    setState(() => _isSaving = true);
+    try {
+      final api = ref.read(reportsApiServiceProvider);
+      final res = await api.postBankReconciliationItem(
+        branchName: widget.branchName,
+        date: postDate,
+        entryType: entryType,
+        amount: amt,
+        bankAccountCode: selectedBank,
+        reason: reason,
+        reference: refCtrl.text.trim().isEmpty ? null : refCtrl.text.trim(),
+      );
+      if (mounted) {
+        final tokens = IcareSurfaceTokens.of(context);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(res['message']?.toString() ?? 'Bank journal entry posted.'),
+            backgroundColor: tokens.brandPrimaryDark,
+          ),
+        );
+      }
+      widget.onSaved();
+    } catch (e) {
+      if (mounted) {
+        final msg = e is DioException ? AppErrorDetails.from(e).message : e.toString();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to post bank entry: $msg'),
+            backgroundColor: const Color(0xFFDC2626),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
   Future<void> _handleSave() async {
     if (!_canEdit || _isSaving) return;
     setState(() => _isSaving = true);
@@ -491,16 +621,36 @@ class _BankReconciliationFormWidgetState
                 spacing: 12,
                 runSpacing: 10,
                 children: [
+                  _glChip(tokens, 'Primary Bank Book', _formatNgn(data.bank1BookBalance)),
+                  if (data.bank2BookBalance.abs() > 0.001)
+                    _glChip(tokens, 'Secondary Bank Book', _formatNgn(data.bank2BookBalance)),
                   _glChip(tokens, 'Vault Cash Balance', _formatNgn(data.bookVaultBalance)),
                   _glChip(tokens, 'Live Overdue Balance', _formatNgn(data.liveOverdueCf)),
-                  _glChip(tokens, 'Opening Vault B/F', _formatNgn(data.cashInHandBf)),
-                  _glChip(tokens, 'Opening Overdue B/F', _formatNgn(data.overdueBf)),
-                  _glChip(tokens, 'Monthly Salaries', _formatNgn(data.ledgerSalariesMonth)),
-                  _glChip(tokens, 'Monthly Expenses', _formatNgn(data.ledgerExpensesMonth)),
+                  _glChip(tokens, 'Bank Interest (Month)', _formatNgn(data.ledgerBankInterestMonth)),
+                  _glChip(tokens, 'Bank Charges (Month)', _formatNgn(data.ledgerBankChargesMonth)),
                   _glChip(tokens, 'Bank Deposits (Month)', _formatNgn(data.ledgerBankDepositsMonth)),
                   _glChip(tokens, 'Bank Withdrawals (Month)', _formatNgn(data.ledgerBankWithdrawalsMonth)),
                 ],
               ),
+              if (_canEdit) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _isSaving ? null : () => _showQuickPostBankItemDialog('BANK_INTEREST'),
+                      icon: Icon(Icons.add_circle_outline, size: 16, color: tokens.successText),
+                      label: const Text('Post Bank Interest'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _isSaving ? null : () => _showQuickPostBankItemDialog('BANK_CHARGES'),
+                      icon: Icon(Icons.remove_circle_outline, size: 16, color: tokens.dangerText),
+                      label: const Text('Post Bank Charges'),
+                    ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),

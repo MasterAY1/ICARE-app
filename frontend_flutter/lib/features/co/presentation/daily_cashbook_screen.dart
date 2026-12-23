@@ -13,6 +13,8 @@ import '../../../core/utils/currency_formatter.dart';
 import 'widgets/co_cashbook_charts.dart';
 import 'widgets/co_shared_widgets.dart';
 import '../data/datasources/co_api_service.dart';
+import '../../bm/data/datasources/master_cashbook_api_service.dart';
+import '../../bm/data/models/master_cashbook_models.dart';
 import '../../shared/presentation/co_app_scaffold.dart';
 import 'co_dashboard_screen.dart';
 import 'providers/co_collections_navigation_provider.dart';
@@ -64,9 +66,11 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
   final TextEditingController _depositAmtCtrl = TextEditingController();
   final TextEditingController _depositRefCtrl = TextEditingController();
   final TextEditingController _depositReasonCtrl = TextEditingController();
+  String _selectedDepositBankCode = '1051';
   final TextEditingController _expenseAmtCtrl = TextEditingController();
   final TextEditingController _expenseRefCtrl = TextEditingController();
   final TextEditingController _expenseReasonCtrl = TextEditingController();
+  String? _selectedExpenseSubCode;
 
   // Reversal Hub Controllers
   String? _selectedRevOptionId;
@@ -336,6 +340,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
         reference: reference.isEmpty ? null : reference,
         date: _dateStr,
         officer: _selectedOfficer,
+        bankAccountCode: _selectedDepositBankCode,
       );
       _depositAmtCtrl.clear();
       _depositRefCtrl.clear();
@@ -382,10 +387,12 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
         reference: reference.isEmpty ? null : reference,
         date: _dateStr,
         officer: _selectedOfficer,
+        subAccountCode: _selectedExpenseSubCode,
       );
       _expenseAmtCtrl.clear();
       _expenseRefCtrl.clear();
       _expenseReasonCtrl.clear();
+      setState(() => _selectedExpenseSubCode = null);
       _showBanner(
         res['message'] ??
             (isBmAuthority
@@ -1440,6 +1447,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
       ('Active Loan (24 Weeks)', (outflows['active_loan_24w'] ?? 0.0) as num),
       ('Active Loan (Monthly)', (outflows['active_loan_monthly'] ?? 0.0) as num),
       ('Product / Savings Withdrawal', (outflows['product_withdrawal'] ?? 0.0) as num),
+      ('Contingency Out', (outflows['contingency_out'] ?? 0.0) as num),
       ('Office Expenses', (outflows['office_expenses'] ?? 0.0) as num),
       ('LAPS Returns / Payouts', (outflows['laps_returns'] ?? 0.0) as num),
       ('Bank Deposit', (outflows['bank_deposit'] ?? 0.0) as num),
@@ -1869,6 +1877,28 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
             style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
           ),
           const SizedBox(height: 12),
+          Consumer(builder: (context, wRef, _) {
+            final catalog = wRef.watch(treasuryCategoriesCatalogProvider).valueOrNull ?? TreasuryCategoriesCatalog.fallback;
+            final banks = catalog.bankAccounts.isNotEmpty ? catalog.bankAccounts : TreasuryCategoriesCatalog.fallback.bankAccounts;
+            final safeBank = banks.any((b) => b.code == _selectedDepositBankCode) ? _selectedDepositBankCode : banks.first.code;
+            return DropdownButtonFormField<String>(
+              value: safeBank,
+              isExpanded: true,
+              dropdownColor: tokens.surfaceElevated,
+              decoration: InputDecoration(
+                labelText: 'Commercial Bank Account',
+                filled: true,
+                fillColor: tokens.surface,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: tokens.borderSubtle)),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              ),
+              items: banks.map((b) => DropdownMenuItem(value: b.code, child: Text(b.label, overflow: TextOverflow.ellipsis))).toList(),
+              onChanged: (v) {
+                if (v != null) setState(() => _selectedDepositBankCode = v);
+              },
+            );
+          }),
+          const SizedBox(height: 10),
           _buildTreasuryPanelField(
             tokens: tokens,
             label: 'Deposit Amount',
@@ -1944,6 +1974,29 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
             style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
           ),
           const SizedBox(height: 12),
+          Consumer(builder: (context, wRef, _) {
+            final catalog = wRef.watch(treasuryCategoriesCatalogProvider).valueOrNull ?? TreasuryCategoriesCatalog.fallback;
+            final vaultItems = catalog.itemsForChannel('VAULT', nonSalaryOnly: true);
+            final safeSub = (vaultItems.any((e) => e.code == _selectedExpenseSubCode)) ? _selectedExpenseSubCode : null;
+            return DropdownButtonFormField<String?>(
+              value: safeSub,
+              isExpanded: true,
+              dropdownColor: tokens.surfaceElevated,
+              decoration: InputDecoration(
+                labelText: 'Expense Category',
+                filled: true,
+                fillColor: tokens.surface,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: tokens.borderSubtle)),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              ),
+              items: [
+                const DropdownMenuItem<String?>(value: null, child: Text('General Office Expense', overflow: TextOverflow.ellipsis)),
+                ...vaultItems.map((item) => DropdownMenuItem<String?>(value: item.code, child: Text(item.label, overflow: TextOverflow.ellipsis))),
+              ],
+              onChanged: (v) => setState(() => _selectedExpenseSubCode = v),
+            );
+          }),
+          const SizedBox(height: 10),
           _buildTreasuryPanelField(
             tokens: tokens,
             label: 'Expense Amount',
@@ -2092,7 +2145,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
                                   ),
                                   const SizedBox(height: 3),
                                   Text(
-                                    'Date: ${req['posting_date'] ?? _dateStr}${req['reference'] != null ? " • Ref: ${req['reference']}" : ""}${req['reviewed_by_name'] != null ? " • Reviewed by ${req['reviewed_by_name']}" : ""}',
+                                    'Date: ${req['posting_date'] ?? _dateStr}${req['sub_account_label'] != null && req['sub_account_label'].toString().isNotEmpty ? " • ${req['sub_account_label']}" : ""}${req['reference'] != null ? " • Ref: ${req['reference']}" : ""}${req['reviewed_by_name'] != null ? " • Reviewed by ${req['reviewed_by_name']}" : ""}',
                                     style: TextStyle(fontSize: 11, color: tokens.textMuted),
                                   ),
                                   if (req['review_notes'] != null && req['review_notes'].toString().trim().isNotEmpty) ...[
@@ -2833,6 +2886,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
       ('Active Loan (24 Weeks)', (outflows['active_loan_24w'] ?? 0.0) as num),
       ('Active Loan (Monthly)', (outflows['active_loan_monthly'] ?? 0.0) as num),
       ('Product / Savings Withdrawal', (outflows['product_withdrawal'] ?? 0.0) as num),
+      ('Contingency Out', (outflows['contingency_out'] ?? 0.0) as num),
       ('Office Expenses', (outflows['office_expenses'] ?? 0.0) as num),
       ('LAPS Returns / Payouts', (outflows['laps_returns'] ?? 0.0) as num),
       ('Bank Deposit', (outflows['bank_deposit'] ?? 0.0) as num),

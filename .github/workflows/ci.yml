@@ -88,6 +88,7 @@ jobs:
                  tests/test_bia_sys_overdue_001.py \
                  tests/test_bia_sys_overdue_002.py \
                  tests/test_off_meeting_recovery_and_offset.py \
+                 tests/test_phase27_ledger_reporting_overhaul.py \
                  -v
 
   frontend-check:

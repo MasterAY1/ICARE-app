@@ -8,6 +8,15 @@ final masterCashbookApiServiceProvider = Provider<MasterCashbookApiService>((ref
   return MasterCashbookApiService(apiClient);
 });
 
+final treasuryCategoriesCatalogProvider = FutureProvider<TreasuryCategoriesCatalog>((ref) async {
+  final api = ref.watch(masterCashbookApiServiceProvider);
+  try {
+    return await api.getExpenseCategories();
+  } catch (_) {
+    return TreasuryCategoriesCatalog.fallback;
+  }
+});
+
 class MasterCashbookApiService {
   final ApiClient _apiClient;
 
@@ -26,6 +35,12 @@ class MasterCashbookApiService {
     return MasterCashbookDailyData.fromJson(response.data as Map<String, dynamic>);
   }
 
+  /// Fetch grouped Annex-1 expense categories & commercial bank account options
+  Future<TreasuryCategoriesCatalog> getExpenseCategories() async {
+    final response = await _apiClient.get('/api/v1/bm/cashbook/expense-categories');
+    return TreasuryCategoriesCatalog.fromJson(response.data as Map<String, dynamic>);
+  }
+
   /// Post explicit append-only Vault-to-Bank cash deposit
   Future<Map<String, dynamic>> postBankDeposit({
     required String date,
@@ -34,6 +49,7 @@ class MasterCashbookApiService {
     String? officer,
     String? reference,
     String? branch,
+    String? bankAccountCode,
   }) async {
     final queryParams = <String, dynamic>{};
     if (branch != null && branch.isNotEmpty) queryParams['branch'] = branch;
@@ -46,6 +62,7 @@ class MasterCashbookApiService {
         'reason': reason,
         if (officer != null && officer.isNotEmpty) 'officer': officer,
         if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
+        if (bankAccountCode != null && bankAccountCode.isNotEmpty) 'bank_account_code': bankAccountCode,
       },
     );
     return response.data as Map<String, dynamic>;
@@ -59,6 +76,7 @@ class MasterCashbookApiService {
     String? officer,
     String? reference,
     String? branch,
+    String? subAccountCode,
   }) async {
     final queryParams = <String, dynamic>{};
     if (branch != null && branch.isNotEmpty) queryParams['branch'] = branch;
@@ -71,12 +89,13 @@ class MasterCashbookApiService {
         'reason': reason,
         if (officer != null && officer.isNotEmpty) 'officer': officer,
         if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
+        if (subAccountCode != null && subAccountCode.isNotEmpty) 'sub_account_code': subAccountCode,
       },
     );
     return response.data as Map<String, dynamic>;
   }
 
-  /// Record explicit bank funding received (Head Office, Other Branch, or Other Area)
+  /// Record explicit bank funding received (HO Main, HO Asset, Branch Office, Other Area, Internal Fund)
   Future<Map<String, dynamic>> postBankFundingIn({
     required String date,
     required String sourceType,
@@ -84,6 +103,7 @@ class MasterCashbookApiService {
     required String reason,
     String? reference,
     String? branch,
+    String? bankAccountCode,
   }) async {
     final queryParams = <String, dynamic>{};
     if (branch != null && branch.isNotEmpty) queryParams['branch'] = branch;
@@ -96,6 +116,7 @@ class MasterCashbookApiService {
         'amount': amount,
         'reason': reason,
         if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
+        if (bankAccountCode != null && bankAccountCode.isNotEmpty) 'bank_account_code': bankAccountCode,
       },
     );
     return response.data as Map<String, dynamic>;
@@ -110,6 +131,8 @@ class MasterCashbookApiService {
     String? beneficiary,
     String? reference,
     String? branch,
+    String? subAccountCode,
+    String? bankAccountCode,
   }) async {
     final queryParams = <String, dynamic>{};
     if (branch != null && branch.isNotEmpty) queryParams['branch'] = branch;
@@ -123,6 +146,8 @@ class MasterCashbookApiService {
         'reason': reason,
         if (beneficiary != null && beneficiary.trim().isNotEmpty) 'beneficiary': beneficiary.trim(),
         if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
+        if (subAccountCode != null && subAccountCode.isNotEmpty) 'sub_account_code': subAccountCode,
+        if (bankAccountCode != null && bankAccountCode.isNotEmpty) 'bank_account_code': bankAccountCode,
       },
     );
     return response.data as Map<String, dynamic>;

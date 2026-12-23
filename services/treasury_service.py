@@ -54,9 +54,16 @@ class TreasuryService:
         posting_date: Optional[Any] = None,
         actor_role: str = "Branch Manager",
         extra_payload: Optional[dict] = None,
+        sub_account_code: Optional[str] = None,
+        bank_account_code: Optional[str] = None,
     ) -> str:
         if amount <= 0:
             raise ValueError("Amount must be greater than zero.")
+
+        from services.coa_catalog import (
+            normalize_bank_account_code,
+            validate_sub_account_for_category,
+        )
 
         branch_id = cls._resolve_branch_id(uow, branch)
         officer_id = cls._resolve_officer_id(uow, officer)
@@ -75,12 +82,25 @@ class TreasuryService:
         if not is_open:
             raise ValueError(f"Operational Restriction: Cannot post treasury transaction. {reason}.")
 
-        # Resolve event type, DB transaction_type (check-constrained), and Bank vs Vault channel
+        tx_type_u = str(tx_type or "").strip().upper()
+        # Resolve dedicated event type per fund/bank/expense family (zero narration parsing per BR-ACCT-005)
         mapping = {
             "HO_TRANSFER_IN": "CashTransferred_HO_In",
             "HO_TRANSFER_OUT": "CashTransferred_HO_Out",
+            "ASSET_PROGRAM_IN": "AssetFundReceived",
+            "ASSET_PROGRAM": "AssetFundRemitted",
+            "INTER_BRANCH_IN": "BranchFundReceived",
+            "INTER_BRANCH_OUT": "BranchFundTransferred",
+            "INTER_AREA_IN": "AreaFundReceived",
+            "INTER_AREA_OUT": "AreaFundTransferred",
+            "INTERNAL_FUND_IN": "InternalFundReceived",
+            "INTERNAL_FUND_OUT": "InternalFundTransferred",
             "BANK_DEPOSIT": "BankDeposited",
             "BANK_WITHDRAWAL": "BankWithdrawn",
+            "BANK_INTEREST": "BankInterestEarned",
+            "BANK_CHARGES": "BankChargeRecorded",
+            "CONTINGENCY_REMITTANCE": "ContingencyRemitted",
+            "SUNDRY_RECEIPT": "FeeCharged",
             "OFFICE_EXPENSE": "ExpenseRecorded",
             "BANK_OFFICE_EXPENSE": "BankExpenseRecorded",
             "OTHER_BANK_WITHDRAWAL": "BankExpenseRecorded",
@@ -88,27 +108,37 @@ class TreasuryService:
             "STAFF_SALARY": "SalaryPaid",
             "FLOAT": "VaultAdjusted_In",
             "VAULT_ADJUSTMENT": "ExpenseRecorded",
-            "INTER_BRANCH_IN": "CashTransferred_HO_In",
-            "INTER_BRANCH_OUT": "CashTransferred_HO_Out",
-            "INTER_AREA_IN": "CashTransferred_HO_In",
-            "INTER_AREA_OUT": "CashTransferred_HO_Out",
-            "ASSET_PROGRAM": "CashTransferred_HO_Out",
         }
         db_tx_type_map = {
             "BANK_OFFICE_EXPENSE": "OFFICE_EXPENSE",
             "OTHER_BANK_WITHDRAWAL": "OFFICE_EXPENSE",
             "STAFF_SALARY": "SALARY",
         }
-        event_type = mapping.get(tx_type, "ExpenseRecorded")
-        db_tx_type = db_tx_type_map.get(tx_type, tx_type)
+        event_type = mapping.get(tx_type_u, "ExpenseRecorded")
+        db_tx_type = db_tx_type_map.get(tx_type_u, tx_type_u)
         bank_channel_events = {
             "CashTransferred_HO_In",
             "CashTransferred_HO_Out",
+            "AssetFundReceived",
+            "AssetFundRemitted",
+            "BranchFundReceived",
+            "BranchFundTransferred",
+            "AreaFundReceived",
+            "AreaFundTransferred",
+            "InternalFundReceived",
+            "InternalFundTransferred",
+            "BankInterestEarned",
+            "BankChargeRecorded",
+            "ContingencyRemitted",
             "SalaryPaid",
             "BankExpenseRecorded",
         }
         is_bank_channel = event_type in bank_channel_events
         payment_channel = "BANK" if is_bank_channel else "VAULT"
+        validated_sub = validate_sub_account_for_category(tx_type_u, sub_account_code)
+        eff_bank_code = normalize_bank_account_code(bank_account_code)
+        if tx_type_u == "STAFF_WARRANTY" or (validated_sub in ("2051", "2052") and tx_type_u == "SUNDRY_RECEIPT"):
+            event_type = "StaffWarrantyDeposited"
         evt_id = str(uuid.uuid4())
 
         payload_dict = {
@@ -118,12 +148,14 @@ class TreasuryService:
             "officer_id": officer_id,
             "amount": amount,
             "reference": reference or record_id,
-            "narration": remarks or f"Treasury {tx_type} transaction.",
+            "narration": remarks or f"Treasury {tx_type_u} transaction.",
             "transaction_type": db_tx_type,
-            "category": tx_type,
+            "category": tx_type_u,
             "classification": event_type,
             "payment_channel": payment_channel,
             "cash_paid": not is_bank_channel,
+            "sub_account_code": validated_sub,
+            "bank_account_code": eff_bank_code,
             "date": p_date_str,
             "posting_date": p_date_str,
         }
@@ -155,7 +187,9 @@ class TreasuryService:
                 "remarks": remarks or "",
                 "payment_channel": payment_channel,
                 "is_reversal": False,
-                "category": tx_type,
+                "category": tx_type_u,
+                "sub_account_code": validated_sub,
+                "bank_account_code": eff_bank_code,
             }
         })
 
@@ -220,10 +254,10 @@ class TreasuryService:
         return record_id
 
     @staticmethod
-    def _detect_original_cash_account(uow: SupabaseUnitOfWork, reference_or_event_id: str) -> str:
-        """Inspect original financial_ledger_entries so reversals match the original account (1000 vs 1050)."""
+    def _detect_original_accounts(uow: SupabaseUnitOfWork, reference_or_event_id: str) -> tuple[str, Optional[str]]:
+        """Inspect original financial_ledger_entries so reversals match exact cash/bank account (1000/105x) AND sub-account."""
         if not reference_or_event_id:
-            return "1050"
+            return "1050", None
         try:
             res_tx = (
                 uow.client.table("financial_transactions")
@@ -240,14 +274,24 @@ class TreasuryService:
                     .execute()
                 )
                 rows = getattr(res_tx, "data", None) or []
+            cash_acc = "1050"
+            sub_acc = None
             for tx_r in rows:
                 for leg in (tx_r.get("financial_ledger_entries") or []):
                     acc = str(leg.get("account_code") or "").strip()
-                    if acc in ("1000", "1050"):
-                        return acc
+                    if acc in ("1000", "1050", "1051", "1052"):
+                        cash_acc = acc
+                    elif acc:
+                        sub_acc = acc
+            return cash_acc, sub_acc
         except Exception:
-            pass
-        return "1050"
+            return "1050", None
+
+    @staticmethod
+    def _detect_original_cash_account(uow: SupabaseUnitOfWork, reference_or_event_id: str) -> str:
+        """Backward-compatible wrapper returning the original cash/bank GL code."""
+        cash_acc, _ = TreasuryService._detect_original_accounts(uow, reference_or_event_id)
+        return cash_acc
 
     @classmethod
     def reverse_treasury_transaction(
@@ -274,7 +318,7 @@ class TreasuryService:
             orig_payload = orig_ev.get("payload") or {}
             orig_ev_type = orig_ev.get("event_type")
             orig_tx_type = orig_payload.get("transaction_type")
-            orig_acc = cls._detect_original_cash_account(uow, orig_ev.get("event_id") or original_tx_id)
+            orig_acc, orig_sub = cls._detect_original_accounts(uow, orig_ev.get("event_id") or original_tx_id)
             amount = float(orig_payload.get("amount") or 0.0)
             branch_val = orig_payload.get("branch") or orig_payload.get("branch_id")
             officer_val = orig_payload.get("officer") or orig_payload.get("officer_id")
@@ -286,11 +330,23 @@ class TreasuryService:
                 "SalaryPaid": "SalaryReversed",
                 "BankDeposited": "BankDepositReversed",
                 "BankWithdrawn": "BankWithdrawalReversed",
+                "BankInterestEarned": "BankInterestReversed",
+                "BankChargeRecorded": "BankChargeReversed",
                 "CashTransferred_HO_In": "CashTransferred_HO_In_Reversed",
                 "CashTransferred_HO_Out": "CashTransferred_HO_Out_Reversed",
+                "AssetFundReceived": "AssetFundReceived_Reversed",
+                "AssetFundRemitted": "AssetFundRemitted_Reversed",
+                "BranchFundReceived": "BranchFundReceived_Reversed",
+                "BranchFundTransferred": "BranchFundTransferred_Reversed",
+                "AreaFundReceived": "AreaFundReceived_Reversed",
+                "AreaFundTransferred": "AreaFundTransferred_Reversed",
+                "InternalFundReceived": "InternalFundReceived_Reversed",
+                "InternalFundTransferred": "InternalFundTransferred_Reversed",
+                "ContingencyRemitted": "ContingencyRemittedReversed",
+                "StaffWarrantyDeposited": "StaffWarrantyReversed",
                 "VaultAdjusted_In": "VaultAdjusted_In_Reversed",
             }
-            rev_event_type = reversal_ev_map.get(orig_ev_type, "BankExpenseReversed" if orig_acc == "1050" else "ExpenseReversed")
+            rev_event_type = reversal_ev_map.get(orig_ev_type, "BankExpenseReversed" if orig_acc in ("1050", "1051", "1052") else "ExpenseReversed")
             
             new_id = str(uuid.uuid4())
             from services.business_date_service import BusinessDateService
@@ -328,6 +384,8 @@ class TreasuryService:
                     "posting_date": ev_date_str,
                     "transaction_type": orig_tx_type,
                     "original_cash_account": orig_acc,
+                    "original_sub_account": orig_sub or orig_payload.get("sub_account_code"),
+                    "bank_account_code": orig_payload.get("bank_account_code") or (orig_acc if orig_acc in ("1050", "1051", "1052") else None),
                     "reference": new_id,
                     "narration": f"REVERSAL of {orig_ev_type} ({original_tx_id}). Reason: {reason} (by {reversed_by})"
                 }
@@ -377,22 +435,30 @@ class TreasuryService:
 
         orig_type = str(orig.get("transaction_type") or "")
         orig_category = str(orig.get("category") or orig_type)
-        orig_acc = cls._detect_original_cash_account(uow, orig.get("reference") or original_tx_id)
+        orig_acc, detected_sub = cls._detect_original_accounts(uow, orig.get("reference") or original_tx_id)
+        orig_sub = str(orig.get("sub_account_code") or detected_sub or "").strip() or None
+        orig_bank_code = str(orig.get("bank_account_code") or (orig_acc if orig_acc in ("1050", "1051", "1052") else "1050")).strip()
         bank_only_types = {
             "SALARY",
             "HO_TRANSFER_IN",
             "HO_TRANSFER_OUT",
+            "ASSET_PROGRAM_IN",
             "INTER_BRANCH_IN",
             "INTER_BRANCH_OUT",
             "INTER_AREA_IN",
             "INTER_AREA_OUT",
+            "INTERNAL_FUND_IN",
+            "INTERNAL_FUND_OUT",
             "ASSET_PROGRAM",
+            "BANK_INTEREST",
+            "BANK_CHARGES",
+            "CONTINGENCY_REMITTANCE",
         }
         orig_channel = str(orig.get("payment_channel") or "").strip().upper()
         if orig_channel not in ("BANK", "VAULT"):
             orig_channel = (
                 "BANK"
-                if (orig_acc == "1050" or orig_type in bank_only_types or orig_category in {"BANK_OFFICE_EXPENSE", "OTHER_BANK_WITHDRAWAL", "STAFF_SALARY"})
+                if (orig_acc in ("1050", "1051", "1052") or orig_type in bank_only_types or orig_category in {"BANK_OFFICE_EXPENSE", "OTHER_BANK_WITHDRAWAL", "STAFF_SALARY"})
                 else "VAULT"
             )
         amount = float(orig.get("amount") or 0.0)
@@ -402,11 +468,17 @@ class TreasuryService:
         reversal_map = {
             "HO_TRANSFER_IN": ("HO_TRANSFER_IN", "CashTransferred_HO_In_Reversed"),
             "HO_TRANSFER_OUT": ("HO_TRANSFER_OUT", "CashTransferred_HO_Out_Reversed"),
-            "INTER_BRANCH_IN": ("INTER_BRANCH_IN", "CashTransferred_HO_In_Reversed"),
-            "INTER_BRANCH_OUT": ("INTER_BRANCH_OUT", "CashTransferred_HO_Out_Reversed"),
-            "INTER_AREA_IN": ("INTER_AREA_IN", "CashTransferred_HO_In_Reversed"),
-            "INTER_AREA_OUT": ("INTER_AREA_OUT", "CashTransferred_HO_Out_Reversed"),
-            "ASSET_PROGRAM": ("ASSET_PROGRAM", "CashTransferred_HO_Out_Reversed"),
+            "ASSET_PROGRAM_IN": ("ASSET_PROGRAM_IN", "AssetFundReceived_Reversed"),
+            "ASSET_PROGRAM": ("ASSET_PROGRAM", "AssetFundRemitted_Reversed"),
+            "INTER_BRANCH_IN": ("INTER_BRANCH_IN", "BranchFundReceived_Reversed"),
+            "INTER_BRANCH_OUT": ("INTER_BRANCH_OUT", "BranchFundTransferred_Reversed"),
+            "INTER_AREA_IN": ("INTER_AREA_IN", "AreaFundReceived_Reversed"),
+            "INTER_AREA_OUT": ("INTER_AREA_OUT", "AreaFundTransferred_Reversed"),
+            "INTERNAL_FUND_IN": ("INTERNAL_FUND_IN", "InternalFundReceived_Reversed"),
+            "INTERNAL_FUND_OUT": ("INTERNAL_FUND_OUT", "InternalFundTransferred_Reversed"),
+            "BANK_INTEREST": ("BANK_INTEREST", "BankInterestReversed"),
+            "BANK_CHARGES": ("BANK_CHARGES", "BankChargeReversed"),
+            "CONTINGENCY_REMITTANCE": ("CONTINGENCY_REMITTANCE", "ContingencyRemittedReversed"),
             "BANK_DEPOSIT": ("BANK_DEPOSIT", "BankDepositReversed"),
             "BANK_WITHDRAWAL": ("BANK_WITHDRAWAL", "BankWithdrawalReversed"),
             "OFFICE_EXPENSE": (
@@ -414,6 +486,7 @@ class TreasuryService:
                 "BankExpenseReversed" if orig_channel == "BANK" else "ExpenseReversed",
             ),
             "SALARY": ("SALARY", "SalaryReversed"),
+            "SUNDRY_RECEIPT": ("SUNDRY_RECEIPT", "StaffWarrantyReversed" if orig_sub in ("2051", "2052") else "FeeReversed"),
             "FLOAT": ("FLOAT", "VaultAdjusted_In_Reversed" if orig_acc == "1000" else "CashTransferred_HO_In_Reversed"),
             "VAULT_ADJUSTMENT": ("VAULT_ADJUSTMENT", "ExpenseReversed"),
         }
@@ -459,6 +532,8 @@ class TreasuryService:
                 "is_reversal": True,
                 "reversal_of": original_tx_id,
                 "category": orig_category,
+                "sub_account_code": orig_sub,
+                "bank_account_code": orig_bank_code,
             }
         })
 
@@ -478,7 +553,10 @@ class TreasuryService:
                 "transaction_type": comp_tx_type,
                 "category": orig_category,
                 "payment_channel": orig_channel,
-                "original_cash_account": "1050" if orig_channel == "BANK" else orig_acc,
+                "original_cash_account": orig_bank_code if orig_channel == "BANK" else orig_acc,
+                "original_sub_account": orig_sub,
+                "bank_account_code": orig_bank_code if orig_channel == "BANK" else None,
+                "sub_account_code": orig_sub,
                 "classification": rev_event_type,
             }
         )

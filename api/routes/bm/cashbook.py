@@ -142,6 +142,7 @@ def get_daily_master_cashbook(
 
     auto_savings_wd = _cb_val("savings_withdrawal")
     auto_prod_wd = max(_cb_val("product_withdrawal"), auto_savings_wd)
+    auto_cont_out = _cb_val("contingency_out")
     auto_expenses = _cb_val("office_expenses")
     auto_laps_ret = _cb_val("laps_returns")
     auto_bank_dep = _cb_val("bank_deposit")
@@ -332,7 +333,7 @@ def get_daily_master_cashbook(
         auto_disb_60d + auto_disb_120d + auto_disb_12w + auto_disb_24w + auto_disb_mth +
         manual_fund_asset + auto_fund_finance +
         xfer_branch + xfer_ho + xfer_area +
-        salaries + auto_expenses + auto_laps_ret + auto_bank_dep +
+        salaries + auto_expenses + auto_laps_ret + auto_bank_dep + auto_cont_out +
         auto_adj_out
     )
 
@@ -540,16 +541,17 @@ def get_daily_master_cashbook(
         office_expenses=auto_expenses,
         laps_returns=auto_laps_ret,
         bank_deposit=auto_bank_dep,
+        contingency_out=auto_cont_out,
         adjustment_out=auto_adj_out
     )
 
-    # Compute live Branch Bank Balance (Account 1050 Net up to iso_date)
+    # Compute live Branch Bank Balance (Accounts 1050/1051/1052 Net up to iso_date)
     bank_balance_val = 0.0
     try:
         res_bank = uow.client.table("financial_ledger_entries") \
             .select("amount, side, financial_transactions!inner(posting_date)") \
             .eq("branch_id", branch_id) \
-            .eq("account_code", "1050") \
+            .in_("account_code", ["1050", "1051", "1052"]) \
             .lte("financial_transactions.posting_date", iso_date) \
             .execute()
         for r_b in (res_bank.data or []):
@@ -644,6 +646,16 @@ def save_master_cashbook_manual_entries(
     )
 
 
+@router.get("/expense-categories")
+def get_treasury_expense_categories(
+    current_user: CurrentUser = Depends(require_role(["CO", "Credit Officer", "Officer", "BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive", "Auditor", "Internal Auditor", "Account Manager", "Accountant"])),
+):
+    """Returns grouped Annex-1 categories and commercial bank options with clean corporate labels."""
+    from services.coa_catalog import list_expense_categories_for_ui
+    del current_user
+    return list_expense_categories_for_ui()
+
+
 @router.post("/treasury/bank-deposit")
 def post_master_bank_deposit(
     payload: BankDepositCreateRequest,
@@ -667,6 +679,7 @@ def post_master_bank_deposit(
             actor_username=current_user.username,
             actor_role=current_user.role,
             reference=payload.reference,
+            bank_account_code=payload.bank_account_code,
         )
         return {
             "success": True,
@@ -704,6 +717,7 @@ def post_master_local_cash_expense(
             bm_username=current_user.username,
             actor_role=current_user.role,
             reference=payload.reference,
+            sub_account_code=payload.sub_account_code,
         )
         return {
             "success": True,
@@ -741,6 +755,7 @@ def post_master_bank_funding_in(
             actor_username=current_user.username,
             actor_role=current_user.role,
             reference=payload.reference,
+            bank_account_code=payload.bank_account_code,
         )
         return {
             "success": True,
@@ -777,6 +792,8 @@ def submit_branch_bank_withdrawal_request(
             requested_by_id=actor_user_id,
             reference=payload.reference,
             beneficiary=payload.beneficiary,
+            sub_account_code=payload.sub_account_code,
+            bank_account_code=payload.bank_account_code,
         )
     except ValueError as ve:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
@@ -1138,6 +1155,7 @@ COL_RENAME_EXCEL = {
     "office_expenses": "Office Expenses",
     "laps_returns": "Laps Return",
     "bank_deposit": "Bank Deposit",
+    "contingency_out": "Contingency Out",
     "adjustment_out": "Adjustment Out",
     "total_outflows": "Total Outflows",
     "closing_balance": "Closing Balance"
@@ -1165,7 +1183,7 @@ def _build_monthly_ledger_dataframe(uow: SupabaseUnitOfWork, selected_branch: st
         "fund_transferred_other_branch", "fund_transferred_ho", "fund_to_other_area",
         "fund_to_asset_program", "fund_to_product_finance",
         "product_withdrawal", "staff_salaries", "office_expenses",
-        "laps_returns", "bank_deposit",
+        "laps_returns", "bank_deposit", "contingency_out",
         "adjustment_out",
         "total_outflows", "closing_balance"
     ]
@@ -1314,6 +1332,7 @@ def get_monthly_ledger(
             office_expenses=float(r["office_expenses"]),
             laps_returns=float(r["laps_returns"]),
             bank_deposit=float(r["bank_deposit"]),
+            contingency_out=float(r["contingency_out"]),
             adjustment_out=float(r["adjustment_out"]),
             total_outflows=float(r["total_outflows"]),
             closing_balance=float(r["closing_balance"])

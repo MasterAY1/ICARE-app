@@ -152,22 +152,27 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
   // Tab 1 (Treasury & Bank Ops) append-only form state
   int _treasuryActionTab = 0; // 0: Bank Deposit, 1: Local Cash Expense, 2: Bank Withdrawal Request, 3: Bank Funding In
   String _depositOfficer = '';
+  String _depositBankCode = '1051';
   final TextEditingController _depAmtCtrl = TextEditingController();
   final TextEditingController _depRefCtrl = TextEditingController();
   final TextEditingController _depReasonCtrl = TextEditingController();
 
   String _expenseOfficer = '';
+  String? _expenseSubCode;
   final TextEditingController _expAmtCtrl = TextEditingController();
   final TextEditingController _expRefCtrl = TextEditingController();
   final TextEditingController _expReasonCtrl = TextEditingController();
 
   String _wdCategory = 'BANK_OFFICE_EXPENSE';
+  String? _wdSubCode;
+  String _wdBankCode = '1051';
   final TextEditingController _wdAmtCtrl = TextEditingController();
   final TextEditingController _wdBeneficiaryCtrl = TextEditingController();
   final TextEditingController _wdRefCtrl = TextEditingController();
   final TextEditingController _wdReasonCtrl = TextEditingController();
 
   String _fundingSource = 'HO_TRANSFER_IN';
+  String _fundingBankCode = '1051';
   final TextEditingController _fundAmtCtrl = TextEditingController();
   final TextEditingController _fundRefCtrl = TextEditingController();
   final TextEditingController _fundReasonCtrl = TextEditingController();
@@ -340,6 +345,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
         officer: _depositOfficer.isEmpty ? null : _depositOfficer,
         reference: refTxt.isEmpty ? null : refTxt,
         branch: _selectedBranchTab1,
+        bankAccountCode: _depositBankCode,
       );
       _depAmtCtrl.clear();
       _depRefCtrl.clear();
@@ -380,10 +386,12 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
         officer: _expenseOfficer.isEmpty ? null : _expenseOfficer,
         reference: refTxt.isEmpty ? null : refTxt,
         branch: _selectedBranchTab1,
+        subAccountCode: _expenseSubCode,
       );
       _expAmtCtrl.clear();
       _expRefCtrl.clear();
       _expReasonCtrl.clear();
+      setState(() => _expenseSubCode = null);
       _showBanner(res['message'] ?? 'Local physical cash expense authorized and posted.', 'success', Icons.check_circle_outline);
       _invalidateTreasuryProviders();
     } catch (e) {
@@ -422,11 +430,14 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
         beneficiary: benTxt.isEmpty ? null : benTxt,
         reference: refTxt.isEmpty ? null : refTxt,
         branch: _selectedBranchTab1,
+        subAccountCode: _wdSubCode,
+        bankAccountCode: _wdBankCode,
       );
       _wdAmtCtrl.clear();
       _wdBeneficiaryCtrl.clear();
       _wdRefCtrl.clear();
       _wdReasonCtrl.clear();
+      setState(() => _wdSubCode = null);
       _showBanner(res['message'] ?? 'Branch bank withdrawal request submitted for Area Manager approval.', 'success', Icons.check_circle_outline);
       _invalidateTreasuryProviders();
     } catch (e) {
@@ -463,6 +474,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
         reason: reason,
         reference: refTxt.isEmpty ? null : refTxt,
         branch: _selectedBranchTab1,
+        bankAccountCode: _fundingBankCode,
       );
       _fundAmtCtrl.clear();
       _fundRefCtrl.clear();
@@ -1907,6 +1919,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
       ('Office Expenses', out.officeExpenses),
       ('Laps Return', out.lapsReturns),
       ('Bank Deposit', out.bankDeposit),
+      ('Contingency Out', out.contingencyOut),
       ('Adjustment Out', out.adjustmentOut),
     ];
 
@@ -2930,7 +2943,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                             ],
                           ),
                           const SizedBox(height: 4),
-                          Text('Date: ${req.postingDate}${req.reference != null ? " • Ref: ${req.reference}" : ""}',
+                          Text('Date: ${req.postingDate}${req.subAccountLabel != null && req.subAccountLabel!.isNotEmpty ? " • ${req.subAccountLabel}" : ""}${req.reference != null ? " • Ref: ${req.reference}" : ""}',
                               style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
                           const SizedBox(height: 4),
                           Text('Reason: ${req.reason}', style: TextStyle(fontSize: 12.5, color: tokens.textSecondary)),
@@ -2970,7 +2983,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                                   ],
                                 ),
                                 const SizedBox(height: 3),
-                                Text('Date: ${req.postingDate}${req.reference != null ? " • Ref: ${req.reference}" : ""} • Reason: ${req.reason}',
+                                Text('Date: ${req.postingDate}${req.subAccountLabel != null && req.subAccountLabel!.isNotEmpty ? " • ${req.subAccountLabel}" : ""}${req.reference != null ? " • Ref: ${req.reference}" : ""} • Reason: ${req.reason}',
                                     style: TextStyle(fontSize: 12, color: tokens.textSecondary)),
                               ],
                             ),
@@ -3008,20 +3021,60 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
     final safeDepositOfficer = officerUsernames.contains(_depositOfficer) ? _depositOfficer : '';
     final safeExpenseOfficer = officerUsernames.contains(_expenseOfficer) ? _expenseOfficer : '';
 
-    const withdrawalCategories = <String, String>{
-      'BANK_OFFICE_EXPENSE': 'Branch Office Expense (Bank)',
-      'STAFF_SALARY': 'Staff Salaries (Bank)',
-      'HO_TRANSFER_OUT': 'Transfer to Head Office',
-      'INTER_BRANCH_OUT': 'Transfer to Other Branch',
-      'INTER_AREA_OUT': 'Transfer to Other Area',
-      'ASSET_PROGRAM': 'Fund to Asset Program',
-      'OTHER_BANK_WITHDRAWAL': 'Other Approved Bank Outflow',
-    };
-    const fundingSources = <String, String>{
-      'HO_TRANSFER_IN': 'Funding from Head Office',
-      'INTER_BRANCH_IN': 'Funding from Other Branch',
-      'INTER_AREA_IN': 'Funding from Other Area',
-    };
+    final catalog = ref.watch(treasuryCategoriesCatalogProvider).valueOrNull ?? TreasuryCategoriesCatalog.fallback;
+    final bankOptions = catalog.bankAccounts.isNotEmpty ? catalog.bankAccounts : TreasuryCategoriesCatalog.fallback.bankAccounts;
+    final withdrawalCatOptions = catalog.withdrawalCategories.isNotEmpty ? catalog.withdrawalCategories : TreasuryCategoriesCatalog.fallback.withdrawalCategories;
+    final fundingSourceOptions = catalog.fundingSources.isNotEmpty ? catalog.fundingSources : TreasuryCategoriesCatalog.fallback.fundingSources;
+    final vaultExpenseItems = catalog.itemsForChannel('VAULT', nonSalaryOnly: true);
+    final bankSalaryItems = catalog.itemsForChannel('BANK', salaryOnly: true);
+    final bankExpenseItems = catalog.itemsForChannel('BANK', nonSalaryOnly: true);
+
+    Widget buildBankDropdown(String value, ValueChanged<String> onChanged) {
+      final safeVal = bankOptions.any((b) => b.code == value) ? value : bankOptions.first.code;
+      return DropdownButtonFormField<String>(
+        value: safeVal,
+        isExpanded: true,
+        dropdownColor: tokens.surfaceElevated,
+        decoration: InputDecoration(
+          labelText: 'Commercial Bank Account',
+          filled: true,
+          fillColor: tokens.surfaceSubtle,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: tokens.borderSubtle)),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        ),
+        items: bankOptions.map((b) => DropdownMenuItem(value: b.code, child: Text(b.label, overflow: TextOverflow.ellipsis))).toList(),
+        onChanged: (v) {
+          if (v != null) onChanged(v);
+        },
+      );
+    }
+
+    Widget buildSubCategoryDropdown({
+      required List<ExpenseCategoryOption> items,
+      required String? value,
+      required ValueChanged<String?> onChanged,
+      required String label,
+      required String defaultLabel,
+    }) {
+      final safeVal = (value != null && items.any((i) => i.code == value)) ? value : null;
+      return DropdownButtonFormField<String?>(
+        value: safeVal,
+        isExpanded: true,
+        dropdownColor: tokens.surfaceElevated,
+        decoration: InputDecoration(
+          labelText: label,
+          filled: true,
+          fillColor: tokens.surfaceSubtle,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: tokens.borderSubtle)),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        ),
+        items: [
+          DropdownMenuItem<String?>(value: null, child: Text(defaultLabel, overflow: TextOverflow.ellipsis)),
+          ...items.map((item) => DropdownMenuItem<String?>(value: item.code, child: Text(item.label, overflow: TextOverflow.ellipsis))),
+        ],
+        onChanged: onChanged,
+      );
+    }
 
     Widget buildOfficerDropdown(String value, ValueChanged<String> onChanged, String label) {
       return DropdownButtonFormField<String>(
@@ -3055,6 +3108,8 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
           Text('Reduces physical unbanked vault cash and posts directly to Branch Bank Reserve.', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
           const SizedBox(height: 12),
           buildOfficerDropdown(safeDepositOfficer, (v) => setState(() => _depositOfficer = v), 'Officer / Vault Attribution'),
+          const SizedBox(height: 10),
+          buildBankDropdown(_depositBankCode, (v) => setState(() => _depositBankCode = v)),
           const SizedBox(height: 10),
           if (isMobile) ...[
             _buildNumberInputField('Deposit Amount', _depAmtCtrl),
@@ -3093,6 +3148,14 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
           const SizedBox(height: 12),
           buildOfficerDropdown(safeExpenseOfficer, (v) => setState(() => _expenseOfficer = v), 'Attributed Officer / Branch'),
           const SizedBox(height: 10),
+          buildSubCategoryDropdown(
+            items: vaultExpenseItems,
+            value: _expenseSubCode,
+            onChanged: (v) => setState(() => _expenseSubCode = v),
+            label: 'Expense Category',
+            defaultLabel: 'General Office Expense',
+          ),
+          const SizedBox(height: 10),
           if (isMobile) ...[
             _buildNumberInputField('Expense Amount', _expAmtCtrl),
             const SizedBox(height: 10),
@@ -3121,6 +3184,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
         ],
       );
     } else if (_treasuryActionTab == 2) {
+      final safeWdCat = withdrawalCatOptions.any((c) => c.code == _wdCategory) ? _wdCategory : withdrawalCatOptions.first.code;
       activeForm = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -3129,7 +3193,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
           Text('Paid directly from Branch Commercial Bank Reserve upon Area Manager approval (zero physical Vault cash impact).', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
-            value: _wdCategory,
+            value: safeWdCat,
             isExpanded: true,
             dropdownColor: tokens.surfaceElevated,
             decoration: InputDecoration(
@@ -3139,11 +3203,37 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: tokens.borderSubtle)),
               contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             ),
-            items: withdrawalCategories.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value))).toList(),
+            items: withdrawalCatOptions.map((e) => DropdownMenuItem(value: e.code, child: Text(e.label, overflow: TextOverflow.ellipsis))).toList(),
             onChanged: (v) {
-              if (v != null) setState(() => _wdCategory = v);
+              if (v != null) {
+                setState(() {
+                  _wdCategory = v;
+                  _wdSubCode = null;
+                });
+              }
             },
           ),
+          if (safeWdCat == 'STAFF_SALARY') ...[
+            const SizedBox(height: 10),
+            buildSubCategoryDropdown(
+              items: bankSalaryItems,
+              value: _wdSubCode,
+              onChanged: (v) => setState(() => _wdSubCode = v),
+              label: 'Salary Breakdown',
+              defaultLabel: 'General Staff Salary',
+            ),
+          ] else if (safeWdCat == 'BANK_OFFICE_EXPENSE' || safeWdCat == 'OTHER_BANK_WITHDRAWAL') ...[
+            const SizedBox(height: 10),
+            buildSubCategoryDropdown(
+              items: bankExpenseItems,
+              value: _wdSubCode,
+              onChanged: (v) => setState(() => _wdSubCode = v),
+              label: 'Expense Classification',
+              defaultLabel: 'General Office Expense',
+            ),
+          ],
+          const SizedBox(height: 10),
+          buildBankDropdown(_wdBankCode, (v) => setState(() => _wdBankCode = v)),
           const SizedBox(height: 10),
           if (isMobile) ...[
             _buildNumberInputField('Withdrawal Amount', _wdAmtCtrl),
@@ -3175,15 +3265,16 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
         ],
       );
     } else {
+      final safeFundSrc = fundingSourceOptions.any((s) => s.code == _fundingSource) ? _fundingSource : fundingSourceOptions.first.code;
       activeForm = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('Record Branch Bank Funding Received', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: tokens.textPrimary)),
           const SizedBox(height: 4),
-          Text('Records inbound funds credited to Branch Bank Account from Head Office, Other Branch, or Other Area.', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
+          Text('Records inbound funds credited to Branch Bank Account from Head Office, Asset, Branch Office, Other Area, or Internal Fund.', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
-            value: _fundingSource,
+            value: safeFundSrc,
             isExpanded: true,
             dropdownColor: tokens.surfaceElevated,
             decoration: InputDecoration(
@@ -3193,11 +3284,13 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: tokens.borderSubtle)),
               contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             ),
-            items: fundingSources.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value))).toList(),
+            items: fundingSourceOptions.map((e) => DropdownMenuItem(value: e.code, child: Text(e.label, overflow: TextOverflow.ellipsis))).toList(),
             onChanged: (v) {
               if (v != null) setState(() => _fundingSource = v);
             },
           ),
+          const SizedBox(height: 10),
+          buildBankDropdown(_fundingBankCode, (v) => setState(() => _fundingBankCode = v)),
           const SizedBox(height: 10),
           if (isMobile) ...[
             _buildNumberInputField('Amount Credited', _fundAmtCtrl),
@@ -3331,7 +3424,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            'Date: ${r.postingDate}${r.beneficiary != null && r.beneficiary!.isNotEmpty ? " • Beneficiary: ${r.beneficiary}" : ""}${r.reference != null && r.reference!.isNotEmpty ? " • Ref: ${r.reference}" : ""}',
+                            'Date: ${r.postingDate}${r.subAccountLabel != null && r.subAccountLabel!.isNotEmpty ? " • ${r.subAccountLabel}" : ""}${r.bankAccountLabel != null && r.bankAccountLabel!.isNotEmpty ? " • ${r.bankAccountLabel}" : ""}${r.beneficiary != null && r.beneficiary!.isNotEmpty ? " • Beneficiary: ${r.beneficiary}" : ""}${r.reference != null && r.reference!.isNotEmpty ? " • Ref: ${r.reference}" : ""}',
                             style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
                           ),
                           const SizedBox(height: 2),

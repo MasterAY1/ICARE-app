@@ -836,12 +836,40 @@ class ReceiptsPaymentsItem {
   }
 }
 
+class OverdueMovementMemo {
+  final double overdueBf;
+  final double newlyOverdue;
+  final double overdueRecovered;
+  final double overdueCf;
+  final double liveScheduleOverdueCf;
+
+  const OverdueMovementMemo({
+    this.overdueBf = 0.0,
+    this.newlyOverdue = 0.0,
+    this.overdueRecovered = 0.0,
+    this.overdueCf = 0.0,
+    this.liveScheduleOverdueCf = 0.0,
+  });
+
+  factory OverdueMovementMemo.fromJson(Map<String, dynamic> json) {
+    return OverdueMovementMemo(
+      overdueBf: (json['overdue_bf'] as num? ?? 0.0).toDouble(),
+      newlyOverdue: (json['newly_overdue'] as num? ?? 0.0).toDouble(),
+      overdueRecovered: (json['overdue_recovered'] as num? ?? 0.0).toDouble(),
+      overdueCf: (json['overdue_cf'] as num? ?? 0.0).toDouble(),
+      liveScheduleOverdueCf:
+          (json['live_schedule_overdue_cf'] as num? ?? 0.0).toDouble(),
+    );
+  }
+}
+
 class ReceiptsPaymentsData {
   final List<ReceiptsPaymentsItem> receipts;
   final List<ReceiptsPaymentsItem> payments;
   final double totalReceipts;
   final double totalPayments;
   final double variance;
+  final OverdueMovementMemo? overdueMovementMemo;
 
   const ReceiptsPaymentsData({
     required this.receipts,
@@ -849,9 +877,11 @@ class ReceiptsPaymentsData {
     required this.totalReceipts,
     required this.totalPayments,
     required this.variance,
+    this.overdueMovementMemo,
   });
 
   factory ReceiptsPaymentsData.fromJson(Map<String, dynamic> json) {
+    final rawMemo = json['overdue_movement_memo'];
     return ReceiptsPaymentsData(
       receipts: (json['receipts'] as List<dynamic>? ?? [])
           .map((e) => ReceiptsPaymentsItem.fromJson(e as Map<String, dynamic>))
@@ -862,6 +892,9 @@ class ReceiptsPaymentsData {
       totalReceipts: (json['total_receipts'] as num? ?? 0.0).toDouble(),
       totalPayments: (json['total_payments'] as num? ?? 0.0).toDouble(),
       variance: (json['variance'] as num? ?? 0.0).toDouble(),
+      overdueMovementMemo: rawMemo is Map<String, dynamic>
+          ? OverdueMovementMemo.fromJson(rawMemo)
+          : null,
     );
   }
 }
@@ -1013,6 +1046,7 @@ class MonthlyExecutiveStatementsData {
   final ReceiptsPaymentsData receiptsAndPayments;
   final DepositStatementData? depositStatement;
   final CreditStatementData? creditStatement;
+  final OverdueMovementMemo? overdueMovementMemo;
 
   const MonthlyExecutiveStatementsData({
     required this.branchName,
@@ -1024,6 +1058,7 @@ class MonthlyExecutiveStatementsData {
     required this.receiptsAndPayments,
     this.depositStatement,
     this.creditStatement,
+    this.overdueMovementMemo,
   });
 
   factory MonthlyExecutiveStatementsData.fromJson(Map<String, dynamic> json) {
@@ -1053,6 +1088,7 @@ class MonthlyExecutiveStatementsData {
       cs = const CreditStatementData(rows: []);
     }
 
+    final rawMemo = json['overdue_movement_memo'];
     return MonthlyExecutiveStatementsData(
       branchName: (json['branch_name'] ?? '') as String,
       areaName: (json['area_name'] ?? '') as String,
@@ -1063,6 +1099,9 @@ class MonthlyExecutiveStatementsData {
       receiptsAndPayments: rp,
       depositStatement: ds,
       creditStatement: cs,
+      overdueMovementMemo: rawMemo is Map<String, dynamic>
+          ? OverdueMovementMemo.fromJson(rawMemo)
+          : rp.overdueMovementMemo,
     );
   }
 }
@@ -1160,6 +1199,8 @@ class MonthlyReconciliationData {
   final double tbContingency;
 
   // Authoritative GL Feeds & Bank Reconciliation Variance (BIA-SYS-RPO-001)
+  final double bank1BookBalance;
+  final double bank2BookBalance;
   final double bookBankBalance;
   final double bookVaultBalance;
   final double bankVariance;
@@ -1168,6 +1209,8 @@ class MonthlyReconciliationData {
   final double ledgerExpensesMonth;
   final double ledgerBankDepositsMonth;
   final double ledgerBankWithdrawalsMonth;
+  final double ledgerBankInterestMonth;
+  final double ledgerBankChargesMonth;
   final String statementReference;
   final String reconciliationNotes;
   final String dataSource;
@@ -1217,6 +1260,8 @@ class MonthlyReconciliationData {
     this.tbFundOtherArea = 0.0,
     this.tbFundInternal = 0.0,
     this.tbContingency = 0.0,
+    this.bank1BookBalance = 0.0,
+    this.bank2BookBalance = 0.0,
     this.bookBankBalance = 0.0,
     this.bookVaultBalance = 0.0,
     this.bankVariance = 0.0,
@@ -1225,6 +1270,8 @@ class MonthlyReconciliationData {
     this.ledgerExpensesMonth = 0.0,
     this.ledgerBankDepositsMonth = 0.0,
     this.ledgerBankWithdrawalsMonth = 0.0,
+    this.ledgerBankInterestMonth = 0.0,
+    this.ledgerBankChargesMonth = 0.0,
     this.statementReference = '',
     this.reconciliationNotes = '',
     this.dataSource = 'GENERAL_LEDGER',
@@ -1296,6 +1343,8 @@ class MonthlyReconciliationData {
       tbFundOtherArea: (json['tb_fund_other_area'] as num? ?? 0.0).toDouble(),
       tbFundInternal: (json['tb_fund_internal'] as num? ?? 0.0).toDouble(),
       tbContingency: (json['tb_contingency'] as num? ?? 0.0).toDouble(),
+      bank1BookBalance: (json['bank1_book_balance'] as num? ?? 0.0).toDouble(),
+      bank2BookBalance: (json['bank2_book_balance'] as num? ?? 0.0).toDouble(),
       bookBankBalance: (json['book_bank_balance'] as num? ?? 0.0).toDouble(),
       bookVaultBalance: (json['book_vault_balance'] as num? ?? 0.0).toDouble(),
       bankVariance: (json['bank_variance'] as num? ?? 0.0).toDouble(),
@@ -1310,6 +1359,10 @@ class MonthlyReconciliationData {
           (json['ledger_bank_deposits_month'] as num? ?? 0.0).toDouble(),
       ledgerBankWithdrawalsMonth:
           (json['ledger_bank_withdrawals_month'] as num? ?? 0.0).toDouble(),
+      ledgerBankInterestMonth:
+          (json['ledger_bank_interest_month'] as num? ?? 0.0).toDouble(),
+      ledgerBankChargesMonth:
+          (json['ledger_bank_charges_month'] as num? ?? 0.0).toDouble(),
       statementReference:
           (json['statement_reference'] ?? '').toString(),
       reconciliationNotes:
@@ -1427,6 +1480,7 @@ class Annex1ReportData {
   final int month;
   final String monthLabel;
   final List<Annex1LineItem> sundryReceipts;
+  final List<Annex1CategoryGroup> sundryReceiptsGroups;
   final double totalSundryReceipts;
   final List<Annex1CategoryGroup> sundryPaymentsGroups;
   final double totalSundryPayments;
@@ -1437,6 +1491,7 @@ class Annex1ReportData {
     required this.month,
     required this.monthLabel,
     required this.sundryReceipts,
+    this.sundryReceiptsGroups = const [],
     required this.totalSundryReceipts,
     required this.sundryPaymentsGroups,
     required this.totalSundryPayments,
@@ -1451,6 +1506,9 @@ class Annex1ReportData {
       monthLabel: (json['month_label'] ?? '') as String,
       sundryReceipts: (json['sundry_receipts'] as List<dynamic>? ?? [])
           .map((e) => Annex1LineItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      sundryReceiptsGroups: (json['sundry_receipts_groups'] as List<dynamic>? ?? [])
+          .map((e) => Annex1CategoryGroup.fromJson(e as Map<String, dynamic>))
           .toList(),
       totalSundryReceipts:
           (json['total_sundry_receipts'] as num? ?? 0.0).toDouble(),

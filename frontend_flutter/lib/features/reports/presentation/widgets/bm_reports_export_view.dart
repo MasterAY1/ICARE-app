@@ -12,6 +12,7 @@ import '../../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../../core/widgets/icare_status_badge.dart';
 import '../../data/datasources/reports_api_service.dart';
 import '../../data/models/report_models.dart';
+import '../reports_navigation.dart';
 import 'bm_branch_analytics_charts.dart';
 import 'report_export_actions.dart';
 
@@ -24,7 +25,7 @@ class BmReportsExportView extends ConsumerStatefulWidget {
   final String branchName;
   final int selectedYear;
   final int selectedMonth;
-  final int activeTabIndex;
+  final ReportSection activeSection;
   final String selectedProductName;
   final String selectedOfficerName;
   final String dateMode;
@@ -35,7 +36,7 @@ class BmReportsExportView extends ConsumerStatefulWidget {
   final Future<MonthlyParityData>? parityFuture;
   final Future<MonthlyWorkflowStatusModel>? workflowStatusFuture;
   final bool isWorkflowSubmitting;
-  final ValueChanged<int> onTabChanged;
+  final ValueChanged<ReportSection> onSectionChanged;
   final void Function(int year, int month) onPeriodChanged;
   final ValueChanged<String> onProductChanged;
   final ValueChanged<String> onOfficerChanged;
@@ -54,7 +55,7 @@ class BmReportsExportView extends ConsumerStatefulWidget {
     required this.branchName,
     required this.selectedYear,
     required this.selectedMonth,
-    required this.activeTabIndex,
+    required this.activeSection,
     required this.selectedProductName,
     required this.selectedOfficerName,
     required this.dateMode,
@@ -65,7 +66,7 @@ class BmReportsExportView extends ConsumerStatefulWidget {
     required this.parityFuture,
     required this.workflowStatusFuture,
     required this.isWorkflowSubmitting,
-    required this.onTabChanged,
+    required this.onSectionChanged,
     required this.onPeriodChanged,
     required this.onProductChanged,
     required this.onOfficerChanged,
@@ -204,6 +205,7 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
+    final bool hasSidebarNav = ReportsShellScope.hasSidebarOf(context);
     final Duration switchDuration = IcareFluidMotion.resolveDuration(
       context,
       IcareFluidMotion.tabDuration,
@@ -212,11 +214,13 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildBranchHeader(tokens),
+        _buildBranchHeader(tokens, hasSidebarNav: hasSidebarNav),
         const SizedBox(height: 14),
         _buildPeriodToolbar(tokens),
-        const SizedBox(height: 14),
-        _buildWorkspaceTabs(tokens),
+        if (!hasSidebarNav) ...[
+          const SizedBox(height: 12),
+          _buildWorkspaceTabs(tokens),
+        ],
         const SizedBox(height: 16),
         PageTransitionSwitcher(
           duration: switchDuration,
@@ -233,19 +237,32 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
             );
           },
           child: KeyedSubtree(
-            key: ValueKey<int>(widget.activeTabIndex),
-            child: widget.activeTabIndex == 1
+            key: ValueKey<ReportSection>(widget.activeSection),
+            child: widget.activeSection == ReportSection.exports
                 ? _buildExportsTab(tokens)
-                : _buildStatementsTab(tokens),
+                : (isStatementSection(widget.activeSection)
+                    ? _buildFocusedStatementTab(tokens)
+                    : _buildOverviewTab(tokens)),
           ),
         ),
       ],
     );
   }
 
-  Widget _buildBranchHeader(IcareSurfaceTokens tokens) {
+  Widget _buildBranchHeader(
+    IcareSurfaceTokens tokens, {
+    required bool hasSidebarNav,
+  }) {
+    final String sectionLabel = reportSectionTitle(
+      widget.activeSection,
+      isBm: true,
+      isAm: false,
+      isHoOversight: false,
+    );
+    final bool compactStatementMode =
+        isStatementSection(widget.activeSection);
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: EdgeInsets.all(compactStatementMode ? 14 : 18),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
@@ -300,20 +317,24 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Branch Operational Reports — ${widget.branchName}',
+                hasSidebarNav
+                    ? '${widget.branchName} — $sectionLabel'
+                    : 'Branch Operational Reports — ${widget.branchName}',
                 softWrap: true,
-                style: const TextStyle(
-                  fontSize: 19,
+                style: TextStyle(
+                  fontSize: compactStatementMode ? 17 : 19,
                   fontWeight: FontWeight.w800,
                   color: Colors.white,
                   letterSpacing: -0.3,
                 ),
               ),
               const SizedBox(height: 4),
-              const Text(
-                'Single-branch double-entry statements, treasury reconciliation, and month-end certification.',
+              Text(
+                compactStatementMode
+                    ? 'Single-branch audited statement view. Switch sections from the left menu.'
+                    : 'Single-branch double-entry statements, treasury reconciliation, and month-end certification.',
                 softWrap: true,
-                style: TextStyle(
+                style: const TextStyle(
                   fontSize: 12.5,
                   color: Color(0xFFBFDBFE),
                   height: 1.4,
@@ -480,27 +501,24 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
   }
 
   Widget _buildWorkspaceTabs(IcareSurfaceTokens tokens) {
-    const List<({String label, IconData icon})> items = [
-      (
-        label: 'Monthly Executive Statements',
-        icon: Icons.receipt_long_outlined
-      ),
-      (label: 'Data Exports & Downloads', icon: Icons.download_outlined),
-    ];
+    final List<ReportNavItem> items = reportNavItemsForRole(
+      isBm: true,
+      isAm: false,
+      isHoOversight: false,
+    );
 
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
-        children: List<Widget>.generate(items.length, (idx) {
-          final item = items[idx];
-          final bool isSelected = widget.activeTabIndex == idx;
+        children: items.map((item) {
+          final bool isSelected = widget.activeSection == item.section;
 
           return Padding(
             padding: const EdgeInsets.only(right: 8),
             child: InkWell(
               onTap: () {
                 IcareFluidMotion.selectionHaptic(true);
-                widget.onTabChanged(idx);
+                widget.onSectionChanged(item.section);
               },
               borderRadius: BorderRadius.circular(999),
               child: AnimatedContainer(
@@ -509,7 +527,7 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
                   IcareFluidMotion.microDuration,
                 ),
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                    const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
                 decoration: BoxDecoration(
                   color: isSelected ? const Color(0xFF1D4ED8) : tokens.surface,
                   borderRadius: BorderRadius.circular(999),
@@ -523,16 +541,16 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      item.icon,
-                      size: 16,
+                      isSelected ? item.activeIcon : item.icon,
+                      size: 15,
                       color:
                           isSelected ? Colors.white : const Color(0xFF1D4ED8),
                     ),
-                    const SizedBox(width: 7),
+                    const SizedBox(width: 6),
                     Text(
                       item.label,
                       style: TextStyle(
-                        fontSize: 12.5,
+                        fontSize: 12,
                         fontWeight:
                             isSelected ? FontWeight.w700 : FontWeight.w600,
                         color: isSelected ? Colors.white : tokens.textSecondary,
@@ -543,12 +561,12 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
               ),
             ),
           );
-        }),
+        }).toList(),
       ),
     );
   }
 
-  Widget _buildStatementsTab(IcareSurfaceTokens tokens) {
+  Widget _buildOverviewTab(IcareSurfaceTokens tokens) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -557,7 +575,18 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
         _buildFilterAndQuickActionsCard(tokens),
         const SizedBox(height: 14),
         _buildBranchKpisAndCharts(tokens),
-        const SizedBox(height: 16),
+      ],
+    );
+  }
+
+  Widget _buildFocusedStatementTab(IcareSurfaceTokens tokens) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildWorkflowProgressCard(tokens),
+        const SizedBox(height: 12),
+        _buildFilterAndQuickActionsCard(tokens),
+        const SizedBox(height: 14),
         widget.statementsInspectorBuilder(),
       ],
     );
@@ -1504,6 +1533,45 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
                       ),
                       fileName:
                           'Branch_Workbook_${cleanBranch}_${widget.selectedYear}_$monthPad.xlsx',
+                      mimeType:
+                          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                      shareInsteadOfSave: false,
+                    ),
+                  ),
+                  _ExportActionBtn(
+                    actionKey: 'bm_cb_pdf',
+                    busyKey: _busyExportKey,
+                    icon: Icons.picture_as_pdf_outlined,
+                    label: 'Monthly Cashbook PDF',
+                    tokens: tokens,
+                    onPressed: () => _runExportAction(
+                      actionKey: 'bm_cb_pdf',
+                      fetchBytes: () => api.downloadMonthlyCashbookPdf(
+                        branchName: widget.branchName,
+                        year: widget.selectedYear,
+                        month: widget.selectedMonth,
+                      ),
+                      fileName:
+                          'Monthly_Master_Cashbook_${cleanBranch}_${widget.selectedYear}_$monthPad.pdf',
+                      mimeType: 'application/pdf',
+                      shareInsteadOfSave: false,
+                    ),
+                  ),
+                  _ExportActionBtn(
+                    actionKey: 'bm_cb_xlsx',
+                    busyKey: _busyExportKey,
+                    icon: Icons.grid_on_outlined,
+                    label: 'Monthly Cashbook (.xlsx)',
+                    tokens: tokens,
+                    onPressed: () => _runExportAction(
+                      actionKey: 'bm_cb_xlsx',
+                      fetchBytes: () => api.downloadMonthlyCashbookExcel(
+                        branchName: widget.branchName,
+                        year: widget.selectedYear,
+                        month: widget.selectedMonth,
+                      ),
+                      fileName:
+                          'Monthly_Master_Cashbook_${cleanBranch}_${widget.selectedYear}_$monthPad.xlsx',
                       mimeType:
                           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                       shareInsteadOfSave: false,

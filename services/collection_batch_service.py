@@ -742,15 +742,18 @@ def save_repayment(
                 ev_ref = str(data.get('fee_reference') or data.get('batch_id') or data.get('reference') or str(uuid.uuid4())[:8])
                 c_uuid_str = str(client_id) if is_valid_uuid(client_id) else None
 
-                def _record_fee_with_client_attribution(amount_val: float, fee_category: str, narration_str: str) -> None:
+                def _record_fee_with_client_attribution(amount_val: float, fee_category: str, narration_str: str, sub_acc_override: Optional[str] = None) -> None:
                     if amount_val <= 0:
                         return
+                    from services.coa_catalog import resolve_fee_sub_account
                     fee_row_id = str(uuid.uuid4())
+                    is_cont = (fee_category == "CONTINGENCY")
+                    eff_sub = sub_acc_override or resolve_fee_sub_account(fee_category, product_type=narration_str)
                     event_fee = DomainEvent(
                         event_id=str(uuid.uuid4()),
                         aggregate_id=valid_aggregate_id,
                         aggregate_type="Fee",
-                        event_type="FeeCharged",
+                        event_type="ContingencyCollectedCash" if is_cont else "FeeCharged",
                         payload={
                             "branch": branch,
                             "branch_id": branch_uuid,
@@ -762,6 +765,7 @@ def save_repayment(
                             "amount": amount_val,
                             "date": p_date_str,
                             "classification": fee_category,
+                            "sub_account_code": "2040" if is_cont else eff_sub,
                             "reference": ev_ref,
                             "narration": narration_str
                         }
@@ -802,19 +806,19 @@ def save_repayment(
                 # Passbook Fee / Bonus
                 pb_amt = float(db_data.get('passbook_bonus') or db_data.get('pass_book_paid') or db_data.get('passbook') or 0.0)
                 if pb_amt > 0:
-                    _record_fee_with_client_attribution(pb_amt, "PASSBOOK", f"Passbook fee from {client_name}")
+                    _record_fee_with_client_attribution(pb_amt, "PASSBOOK", f"Passbook fee from {client_name}", "3041")
 
                 # Bonus
                 bon_amt = float(db_data.get('bonus', 0) or 0.0)
                 if bon_amt > 0:
-                    _record_fee_with_client_attribution(bon_amt, "BONUS", f"Bonus fee from {client_name}")
+                    _record_fee_with_client_attribution(bon_amt, "BONUS", f"Bonus fee from {client_name}", "3052")
 
                 # Processing Fee / App Fee
                 app_fee_amt = float(db_data.get('processing_fee_paid') or db_data.get('app_fee') or 0.0)
                 if app_fee_amt > 0:
-                    _record_fee_with_client_attribution(app_fee_amt, "PROCESSING_FEE", f"Processing Fee from {client_name}")
+                    _record_fee_with_client_attribution(app_fee_amt, "PROCESSING_FEE", f"Processing Fee from {client_name}", "3043")
 
-                # Cash and Carry
+                # Cash and Carry (clears to Head Office Asset Fund 3110 symmetrically)
                 cc_amount = float(db_data.get('cash_and_carry', 0) or 0.0)
                 if cc_amount > 0:
                     _append_event_and_post(DomainEvent(
@@ -832,16 +836,31 @@ def save_repayment(
                             "narration": f"Cash & Carry asset sale to {client_name}"
                         }
                     ))
+                    _append_event_and_post(DomainEvent(
+                        event_id=str(uuid.uuid4()),
+                        aggregate_id=valid_aggregate_id,
+                        aggregate_type="Asset",
+                        event_type="CashAndCarryClearedToAssetFund",
+                        payload={
+                            "branch": branch,
+                            "branch_id": branch_uuid,
+                            "officer": officer,
+                            "officer_id": officer_uuid,
+                            "amount": cc_amount,
+                            "date": p_date_str,
+                            "narration": f"Cash & Carry clearing to HO Asset Fund ({client_name})"
+                        }
+                    ))
 
                 # Credit Form Damage
                 cfd_amount = float(db_data.get('credit_form_damage', 0) or 0.0)
                 if cfd_amount > 0:
-                    _record_fee_with_client_attribution(cfd_amount, "CREDIT_FORM_DAMAGE", f"Credit Form Damage fee from {client_name}")
+                    _record_fee_with_client_attribution(cfd_amount, "CREDIT_FORM_DAMAGE", f"Credit Form Damage fee from {client_name}", "3051")
 
                 # Credit Form
                 cf_amount = float(db_data.get('credit_form', 0) or 0.0)
                 if cf_amount > 0:
-                    _record_fee_with_client_attribution(cf_amount, "CREDIT_FORM", f"Credit Form fee from {client_name}")
+                    _record_fee_with_client_attribution(cf_amount, "CREDIT_FORM", f"Credit Form fee from {client_name}", "3043")
 
                 # Asset Credit Sales
                 asset_cr_amount = float(db_data.get('asset_credit_sales', 0) or 0.0)
@@ -870,12 +889,12 @@ def save_repayment(
                 mm_val = float(db_data.get('monthly_markup') or 0.0)
                 cont_val = float(db_data.get('contingency_paid') or 0.0)
 
-                _record_fee_with_client_attribution(d11_val, "MARKUP_11", f"daily 11% markup fee from {client_name}")
-                _record_fee_with_client_attribution(d20_val, "MARKUP_20", f"daily 20% markup fee from {client_name}")
-                _record_fee_with_client_attribution(w11_val, "MARKUP_11", f"weekly 11% markup fee from {client_name}")
-                _record_fee_with_client_attribution(w20_val, "MARKUP_20", f"weekly 20% markup fee from {client_name}")
-                _record_fee_with_client_attribution(mm_val, "MARKUP", f"monthly markup risk premium fee from {client_name}")
-                _record_fee_with_client_attribution(cont_val, "CONTINGENCY", f"contingency fee from {client_name}")
+                _record_fee_with_client_attribution(d11_val, "MARKUP_11", f"daily 11% markup fee from {client_name}", "3011")
+                _record_fee_with_client_attribution(d20_val, "MARKUP_20", f"daily 20% markup fee from {client_name}", "3011")
+                _record_fee_with_client_attribution(w11_val, "MARKUP_11", f"weekly 11% markup fee from {client_name}", "3012")
+                _record_fee_with_client_attribution(w20_val, "MARKUP_20", f"weekly 20% markup fee from {client_name}", "3013")
+                _record_fee_with_client_attribution(mm_val, "MARKUP", f"monthly markup risk premium fee from {client_name}", "3014")
+                _record_fee_with_client_attribution(cont_val, "CONTINGENCY", f"contingency fee from {client_name}", "2040")
 
             # Execute all accumulated member operations in ONE atomic database transaction
             if member_ops:

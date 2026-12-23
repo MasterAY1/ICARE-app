@@ -244,6 +244,7 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
               ),
               if (areas.length > 1)
                 Container(
+                  width: widget.size.isCompact ? double.infinity : null,
                   height: 36,
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                   decoration: BoxDecoration(
@@ -253,13 +254,17 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
                   ),
                   child: DropdownButtonHideUnderline(
                     child: DropdownButton<String>(
+                      isExpanded: widget.size.isCompact,
                       value: areas.contains(_areaFilter) ? _areaFilter : 'ALL',
                       dropdownColor: tokens.surfaceElevated,
                       items: [
                         const DropdownMenuItem(
-                            value: 'ALL', child: Text('All Areas')),
-                        ...areas.map(
-                            (a) => DropdownMenuItem(value: a, child: Text(a))),
+                            value: 'ALL',
+                            child: Text('All Areas',
+                                overflow: TextOverflow.ellipsis)),
+                        ...areas.map((a) => DropdownMenuItem(
+                            value: a,
+                            child: Text(a, overflow: TextOverflow.ellipsis))),
                       ],
                       onChanged: (v) =>
                           setState(() => _areaFilter = v ?? 'ALL'),
@@ -267,6 +272,7 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
                   ),
                 ),
               Container(
+                width: widget.size.isCompact ? double.infinity : null,
                 height: 36,
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 decoration: BoxDecoration(
@@ -276,22 +282,30 @@ class _AdminRankingsTabState extends ConsumerState<AdminRankingsTab> {
                 ),
                 child: DropdownButtonHideUnderline(
                   child: DropdownButton<String>(
+                    isExpanded: widget.size.isCompact,
                     value: _sortBy,
                     dropdownColor: tokens.surfaceElevated,
                     items: const [
                       DropdownMenuItem(
-                          value: 'score', child: Text('Sort: Composite Score')),
+                          value: 'score',
+                          child: Text('Sort: Composite Score',
+                              overflow: TextOverflow.ellipsis)),
                       DropdownMenuItem(
                           value: 'disbursed',
-                          child: Text('Sort: Disbursements')),
+                          child: Text('Sort: Disbursements',
+                              overflow: TextOverflow.ellipsis)),
                       DropdownMenuItem(
                           value: 'overdue',
-                          child: Text('Sort: Overdue Exposure')),
+                          child: Text('Sort: Overdue Exposure',
+                              overflow: TextOverflow.ellipsis)),
                       DropdownMenuItem(
                           value: 'growth',
-                          child: Text('Sort: Net Member Growth')),
+                          child: Text('Sort: Net Member Growth',
+                              overflow: TextOverflow.ellipsis)),
                       DropdownMenuItem(
-                          value: 'assets', child: Text('Sort: Assets Sold')),
+                          value: 'assets',
+                          child: Text('Sort: Assets Sold',
+                              overflow: TextOverflow.ellipsis)),
                     ],
                     onChanged: (v) => setState(() => _sortBy = v ?? 'score'),
                   ),

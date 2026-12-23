@@ -527,6 +527,10 @@ class PendingBranchWithdrawalItemModel {
   final String requestedByName;
   final String status;
   final String statusLabel;
+  final String? subAccountCode;
+  final String? subAccountLabel;
+  final String? bankAccountCode;
+  final String? bankAccountLabel;
   final String createdAt;
 
   PendingBranchWithdrawalItemModel({
@@ -544,6 +548,10 @@ class PendingBranchWithdrawalItemModel {
     this.requestedByName = 'Branch Manager',
     this.status = 'PENDING_AM',
     this.statusLabel = 'Pending Area Manager',
+    this.subAccountCode,
+    this.subAccountLabel,
+    this.bankAccountCode,
+    this.bankAccountLabel,
     this.createdAt = '',
   });
 
@@ -563,6 +571,10 @@ class PendingBranchWithdrawalItemModel {
       requestedByName: json['requested_by_name']?.toString() ?? 'Branch Manager',
       status: json['status']?.toString() ?? 'PENDING_AM',
       statusLabel: json['status_label']?.toString() ?? 'Pending Area Manager',
+      subAccountCode: json['sub_account_code']?.toString(),
+      subAccountLabel: json['sub_account_label']?.toString(),
+      bankAccountCode: json['bank_account_code']?.toString(),
+      bankAccountLabel: json['bank_account_label']?.toString(),
       createdAt: json['created_at']?.toString() ?? '',
     );
   }

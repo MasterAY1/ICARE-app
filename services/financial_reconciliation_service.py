@@ -229,7 +229,7 @@ class FinancialReconciliationService:
                         gl_total_credits += amt_l
                     if acct == "1000":
                         rep_sum += amt_l if s_l == "debit" else -amt_l
-                    elif acct == "1050":
+                    elif acct in ("1050", "1051", "1052"):
                         bank_ledger_total += amt_l if s_l == "debit" else -amt_l
             reports_total = round(rep_sum, 2)
             bank_ledger_total = round(bank_ledger_total, 2)

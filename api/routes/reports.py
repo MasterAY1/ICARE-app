@@ -53,6 +53,8 @@ from api.schemas.reports import (
     MonthlyWorkflowSealAreaRequest,
     MonthlyWorkflowLockRequest,
     MonthlyWorkflowPendingBranchItem,
+    BankItemQuickPostRequest,
+    FiscalYearCloseRequest,
 )
 
 router = APIRouter(prefix="/api/v1/reports", tags=["Reports & Export"])
@@ -1425,12 +1427,21 @@ def export_monthly_parity_excel(
 
     annex1_res = ReportService.get_annex_1_details(uow, branch_id=bid, year=year, month=month)
     annex_rows = []
-    for r in annex1_res.get("sundry_receipts", []):
-        annex_rows.append({"Type": "Receipts", "Category": "Sundry Receipts", "Code": r["code"], "Item": r["name"], "Amount": r["amount"]})
+    for g in annex1_res.get("sundry_receipts_groups", []):
+        for item in g.get("items", []):
+            annex_rows.append({"Type": "Receipts", "Category": g["category_name"], "Code": item["code"], "Item": item["name"], "Amount": item["amount"]})
+    if not annex_rows:
+        for r in annex1_res.get("sundry_receipts", []):
+            annex_rows.append({"Type": "Receipts", "Category": "Sundry Receipts", "Code": r["code"], "Item": r["name"], "Amount": r["amount"]})
     for g in annex1_res.get("sundry_payments_groups", []):
         for item in g.get("items", []):
             annex_rows.append({"Type": "Payments", "Category": g["category_name"], "Code": item["code"], "Item": item["name"], "Amount": item["amount"]})
     df_annex = pd.DataFrame(annex_rows) if annex_rows else pd.DataFrame()
+
+    from api.routes.bm.cashbook import _build_monthly_ledger_dataframe, COL_RENAME_EXCEL
+    b_label_raw = matrix_res.get("branch_name", "Branch")
+    df_cb = _build_monthly_ledger_dataframe(uow, b_label_raw, month, year)
+    df_cb_renamed = df_cb.rename(columns=COL_RENAME_EXCEL) if not df_cb.empty else pd.DataFrame()
 
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
@@ -1446,6 +1457,8 @@ def export_monthly_parity_excel(
             df_tb.to_excel(writer, sheet_name="Official_Trial_Balance", index=False)
         if not df_parity.empty:
             df_parity.to_excel(writer, sheet_name="CO_Monthly_Summary", index=False)
+        if not df_cb_renamed.empty:
+            df_cb_renamed.to_excel(writer, sheet_name="Monthly_Master_Cashbook", index=False)
 
     excel_bytes = output.getvalue()
     b_name = matrix_res.get("branch_name", "Branch").replace(" ", "_")
@@ -1525,6 +1538,188 @@ def export_monthly_parity_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename={filename}"}
     )
+
+
+@router.get("/export/monthly-cashbook-pdf")
+def export_monthly_master_cashbook_pdf(
+    branch_name: Optional[str] = Query(None),
+    year: Optional[int] = Query(None),
+    month: Optional[int] = Query(None),
+    current_user: CurrentUser = Depends(get_current_user),
+    uow: SupabaseUnitOfWork = Depends(get_uow)
+):
+    """Exports printable Landscape A4 Monthly Master Cashbook PDF."""
+    _check_reports_permission(current_user)
+    _, resolved_branch_id, _, _ = _resolve_scope_and_branches(current_user, uow, branch_name)
+    y = year or datetime.now().year
+    m = month or datetime.now().month
+    bid = _resolve_admin_branch_for_period(uow, current_user, branch_name, resolved_branch_id, y, m)
+
+    pdf_bytes = ReportService.generate_monthly_master_cashbook_pdf(uow, branch_id=bid, year=y, month=m)
+    res_b = uow.client.table("branches").select("name").eq("branch_id", bid).limit(1).execute()
+    b_name = (res_b.data[0]["name"] if res_b.data else "Branch").replace(" ", "_")
+    filename = f"Monthly_Master_Cashbook_{b_name}_{y}_{m:02d}.pdf"
+
+    return StreamingResponse(
+        io.BytesIO(pdf_bytes),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename={filename}"}
+    )
+
+
+@router.get("/export/monthly-cashbook-excel")
+def export_monthly_master_cashbook_excel(
+    branch_name: Optional[str] = Query(None),
+    year: Optional[int] = Query(None),
+    month: Optional[int] = Query(None),
+    current_user: CurrentUser = Depends(get_current_user),
+    uow: SupabaseUnitOfWork = Depends(get_uow)
+):
+    """Exports Monthly Master Cashbook (.xlsx) cleanly for BM, AM, and Admin."""
+    _check_reports_permission(current_user)
+    _, resolved_branch_id, _, _ = _resolve_scope_and_branches(current_user, uow, branch_name)
+    y = year or datetime.now().year
+    m = month or datetime.now().month
+    bid = _resolve_admin_branch_for_period(uow, current_user, branch_name, resolved_branch_id, y, m)
+    res_b = uow.client.table("branches").select("name").eq("branch_id", bid).limit(1).execute()
+    selected_branch = res_b.data[0]["name"] if res_b.data else (branch_name or current_user.branch)
+
+    from api.routes.bm.cashbook import _build_monthly_ledger_dataframe, COL_RENAME_EXCEL
+    display_df = _build_monthly_ledger_dataframe(uow, selected_branch, m, y)
+    display_df_renamed = display_df.rename(columns=COL_RENAME_EXCEL)
+    if not display_df.empty:
+        total_row = {}
+        for col in display_df_renamed.columns:
+            if col == "Date":
+                total_row[col] = "MONTH TOTAL"
+            elif col == "Opening Balance":
+                total_row[col] = float(display_df["opening_balance"].iloc[0])
+            elif col == "Closing Balance":
+                total_row[col] = float(display_df["closing_balance"].iloc[-1])
+            elif col == "Total Inflows":
+                total_row[col] = float(display_df["opening_balance"].iloc[0]) + float(
+                    (display_df["total_inflows"] - display_df["opening_balance"]).sum()
+                )
+            else:
+                total_row[col] = float(display_df_renamed[col].sum())
+        display_df_renamed = pd.concat([display_df_renamed, pd.DataFrame([total_row])], ignore_index=True)
+
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        display_df_renamed.to_excel(writer, sheet_name="Monthly_Master_Cashbook", index=False)
+    output.seek(0)
+    filename = f"Monthly_Master_Cashbook_{selected_branch.replace(' ', '_')}_{y}_{m:02d}.xlsx"
+
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename={filename}"}
+    )
+
+
+@router.post("/bank-reconciliation/post-bank-item")
+def post_bank_reconciliation_item(
+    payload: BankItemQuickPostRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+    uow: SupabaseUnitOfWork = Depends(get_uow)
+):
+    """Posts Bank Interest or Bank Charges directly to the General Ledger from Bank Reconciliation."""
+    _check_bf_reconciliation_write_permission(current_user, allow_bm_bank_statement=True)
+    scope_level, resolved_branch_id, _, _ = _resolve_scope_and_branches(current_user, uow, payload.branch_name)
+    bid = _resolve_validated_branch_id(scope_level, resolved_branch_id, payload.branch_id, uow)
+    if not bid:
+        raise HTTPException(status_code=400, detail="Valid branch is required.")
+
+    try:
+        tx_date = date.fromisoformat(str(payload.date)[:10])
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD.")
+
+    norm_role = RBACScopeService.normalize_role(current_user.role)
+    sub_state = MonthlyReportWorkflowService.get_submission_status(uow, bid, tx_date.year, tx_date.month)
+    wf_status = str(sub_state.get("status") or "DRAFT").upper()
+    if wf_status == "ADMIN_LOCKED" and norm_role != "Admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Period is locked and cannot be modified.")
+    if norm_role == "Branch Manager" and wf_status not in ("DRAFT", "RETURNED", ""):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Monthly statement is submitted or locked.")
+
+    res_b = uow.client.table("branches").select("name").eq("branch_id", bid).limit(1).execute()
+    b_name = res_b.data[0]["name"] if res_b.data else (payload.branch_name or current_user.branch)
+
+    from services.branch_treasury_request_service import BranchTreasuryRequestService
+    try:
+        tx_id = BranchTreasuryRequestService.post_bank_interest_or_charge(
+            uow=uow,
+            branch_id=bid,
+            branch_name=b_name,
+            posting_date=tx_date,
+            entry_type=payload.entry_type,
+            amount=payload.amount,
+            bank_account_code=payload.bank_account_code,
+            reason=payload.reason,
+            actor_username=current_user.username,
+            actor_role=current_user.role,
+            reference=payload.reference,
+        )
+        return {
+            "success": True,
+            "treasury_id": tx_id,
+            "message": f"{payload.entry_type.replace('_', ' ').title()} of NGN {payload.amount:,.2f} posted to General Ledger.",
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as ex:
+        raise HTTPException(status_code=500, detail=f"Failed to post bank entry: {ex}")
+
+
+@router.get("/fiscal-year-close/status")
+def get_fiscal_year_close_status(
+    branch_name: Optional[str] = Query(None),
+    branch_id: Optional[str] = Query(None),
+    fiscal_year: int = Query(...),
+    current_user: CurrentUser = Depends(get_current_user),
+    uow: SupabaseUnitOfWork = Depends(get_uow)
+):
+    """Returns Fiscal Year-End Close status for a branch/year."""
+    _check_reports_permission(current_user)
+    scope_level, resolved_branch_id, _, _ = _resolve_scope_and_branches(current_user, uow, branch_name)
+    bid = _resolve_validated_branch_id(scope_level, resolved_branch_id, branch_id, uow)
+    if not bid:
+        raise HTTPException(status_code=400, detail="Valid branch is required.")
+    from services.fiscal_close_service import FiscalCloseService
+    return FiscalCloseService.get_fiscal_close_status(uow, bid, fiscal_year)
+
+
+@router.post("/fiscal-year-close")
+def execute_fiscal_year_close(
+    payload: FiscalYearCloseRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+    uow: SupabaseUnitOfWork = Depends(get_uow)
+):
+    """Admin / Super Admin only: Closes Income & Expense accounts into Retained Earnings for a fiscal year."""
+    _check_reports_write_permission(current_user)
+    if (current_user.role or "").strip() not in ("Admin", "Super Admin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access Denied: Only Head Office Administrators can execute Fiscal Year-End Close."
+        )
+    scope_level, resolved_branch_id, _, _ = _resolve_scope_and_branches(current_user, uow, payload.branch_name)
+    bid = _resolve_validated_branch_id(scope_level, resolved_branch_id, payload.branch_id, uow)
+    if not bid:
+        raise HTTPException(status_code=400, detail="Valid branch is required.")
+    from services.fiscal_close_service import FiscalCloseService
+    try:
+        return FiscalCloseService.execute_fiscal_year_close(
+            uow=uow,
+            branch_id=bid,
+            fiscal_year=payload.fiscal_year,
+            actor_id=current_user.id,
+            notes=payload.notes,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as ex:
+        raise HTTPException(status_code=500, detail=f"Fiscal year-end close failed: {ex}")
 
 
 # -----------------------------------------------------------------------------
