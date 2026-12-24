@@ -13,10 +13,21 @@ class ProcurementApiService {
   final ApiClient _client;
   ProcurementApiService(this._client);
 
-  Future<Map<String, dynamic>> getOverview({String? branchId}) async {
-    final query = <String, dynamic>{};
+  Future<Map<String, dynamic>> getOverview({
+    String? branchId,
+    String period = 'all',
+    int? year,
+    int? month,
+    String? businessDate,
+  }) async {
+    final query = <String, dynamic>{'period': period};
     if (branchId != null && branchId.isNotEmpty && branchId != 'ALL') {
       query['branch_id'] = branchId;
+    }
+    if (year != null) query['year'] = year;
+    if (month != null) query['month'] = month;
+    if (businessDate != null && businessDate.isNotEmpty) {
+      query['business_date'] = businessDate;
     }
     final response = await _client.get('/api/v1/procurement/overview', queryParameters: query);
     return Map<String, dynamic>.from(response.data as Map);

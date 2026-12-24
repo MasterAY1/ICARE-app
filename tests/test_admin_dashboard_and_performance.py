@@ -60,14 +60,20 @@ def test_performance_service_computes_composite_scores():
         assert "composite_score" in first_branch
         assert 0.0 <= first_branch["composite_score"] <= 100.0
 
-        # Scorecard check
+        # Scorecard check (Phase 28 6-pillar executive scorecard + compatibility aliases)
         scorecard = first_branch.get("scorecard", {})
+        assert "disbursement_score" in scorecard
+        assert "overdue_recovery_score" in scorecard
+        assert "collections_score" in scorecard
+        assert "portfolio_growth_score" in scorecard
+        assert "savings_assets_score" in scorecard
+        assert "net_savings_score" in scorecard
+        assert "asset_sales_score" in scorecard
+        assert "client_compliance_score" in scorecard
         assert "capital_deployment_score" in scorecard
         assert "delinquency_control_score" in scorecard
-        assert "overdue_recovery_score" in scorecard
         assert "borrower_outreach_score" in scorecard
         assert "repayment_compliance_score" in scorecard
-        assert "vault_discipline_score" in scorecard
 
 
 # ============================================================================
@@ -129,8 +135,13 @@ def test_admin_dashboard_operations_admin_success():
         assert "overview" in data
         assert "total_clients_display" in data["overview"]
         assert "active_branches_count" in data["overview"]
-        assert "financial_activity_week" in data
-        assert len(data["financial_activity_week"]) == 7
+        assert "head_office_pulse" in data
+        assert "disbursed_today" in data["overview"]
+        assert "disbursed_month" in data["overview"]
+        assert "disbursed_ytd" in data["overview"]
+        assert data["show_bonus_targets"] is False
+        assert data["can_approve_reversals"] is True
+        assert data["bonus_targets"] is None
         assert "branch_performance_summary" in data
         assert "liquidity" in data
         assert "vault_cash_in_custody" in data["liquidity"]
@@ -290,16 +301,15 @@ def test_admin_dashboard_risk_health_admin_success():
 
         data = res.json()
         assert "risk_indicators" in data
-        assert "engine_health" in data
+        assert "engine_health" not in data  # Relocated to /api/v1/admin/system/telemetry in Phase 28
         risk = data["risk_indicators"]
         assert "par_pct" in risk
         assert "recovery_overview" in risk
         assert "settlement_overview" in risk
-        engine = data["engine_health"]
-        assert "projection_engine_status" in engine
-        assert "Synchronized / Up to Date" not in engine["projection_engine_status"]
-        assert "All Field Nodes Active" not in engine["offline_device_sync_status"]
-        assert "Supabase PostgreSQL Managed" not in engine["database_cluster"]
+        aging = risk.get("aging_buckets", {})
+        assert "1_7_days_count" in aging
+        assert "8_30_days_count" in aging
+        assert "over_30_days_count" in aging
     finally:
         app.dependency_overrides.pop(get_current_user, None)
         app.dependency_overrides.pop(get_uow, None)
@@ -376,7 +386,7 @@ def test_admin_operations_and_performance_zero_hardcoded_compliance():
     app.dependency_overrides[get_uow] = lambda: mock_uow
 
     try:
-        ops_res = client.get("/api/v1/admin/dashboard/operations?business_date=2026-02-01")
+        ops_res = client.get("/api/v1/admin/dashboard/operations?period=ytd&year=2026&business_date=2026-02-01")
         assert ops_res.status_code == 200
         ops_data = ops_res.json()
         # Live schedule ratio 15,000 / 20,000 = 75.0% (NOT static 98.4%)

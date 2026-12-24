@@ -105,11 +105,16 @@ def _canonical_scope_role_key(role: Optional[str]) -> str:
         return ROLE_AREA_MANAGER
     if clean in ("BRANCH MANAGER", "BM", "MANAGER"):
         return ROLE_BRANCH_MANAGER
-    if clean in ("ACCOUNT MANAGER", "ACCOUNTANT"):
+    if clean in ("ACCOUNT MANAGER", "ACCOUNTANT", "FINANCE MANAGER", "FINANCE"):
         return ROLE_ACCOUNT_MANAGER
     if clean in ("CREDIT OFFICER", "CO", "OFFICER", "FIELD OFFICER"):
         return ROLE_CREDIT_OFFICER
     return ""
+
+
+def is_finance_manager_role(role: Optional[str]) -> bool:
+    """Return True strictly for Finance Manager / Account Manager / Accountant (unit HO-FIN)."""
+    return _canonical_scope_role_key(role) == ROLE_ACCOUNT_MANAGER
 
 
 def get_role_org_scope(role: Optional[str]) -> str:

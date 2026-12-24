@@ -59,9 +59,10 @@ class MonthlyReportWorkflowService:
 
     @staticmethod
     def _get_supervised_branches_for_user(uow: UnitOfWork, user_id: str) -> List[Dict[str, Any]]:
+        from services.rbac_scope_service import RBACScopeService
         user = uow.users.find_by_id(user_id)
-        role = (user.role or "").strip() if user else ""
-        if role in ["Admin", "Super Admin", "ADMIN", "Director", "Auditor", "Internal Auditor"]:
+        norm_role = RBACScopeService.normalize_role_or_none(user.role if user else None)
+        if norm_role in ("Admin", "Director", "Auditor", "Account Manager"):
             from config.roles import is_operational_branch_row
             res = uow.client.table("branches").select("branch_id, name, code, is_operational").execute()
             return [

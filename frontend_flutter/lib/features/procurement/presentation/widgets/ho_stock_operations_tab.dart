@@ -10,6 +10,7 @@ import '../../../../core/widgets/icare_metric_card.dart';
 import '../../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../../core/widgets/icare_status_badge.dart';
 import '../../data/datasources/procurement_api_service.dart';
+import '../asset_procurement_screen.dart';
 
 class HoStockOperationsTab extends ConsumerStatefulWidget {
   final bool canEdit;
@@ -96,6 +97,15 @@ class _HoStockOperationsTabState extends ConsumerState<HoStockOperationsTab> {
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
+    final targetSection = ref.watch(activeHoStockSectionProvider);
+    if (targetSection >= 0 && targetSection <= 4 && targetSection != _section) {
+      _section = targetSection;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ref.read(activeHoStockSectionProvider) == targetSection) {
+          ref.read(activeHoStockSectionProvider.notifier).state = -1;
+        }
+      });
+    }
     if (_loading) {
       return const IcareTableSkeleton(rowCount: 6, hasFilterBar: true);
     }

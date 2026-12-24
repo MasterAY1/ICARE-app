@@ -22,6 +22,23 @@ class RegionalSummaryModel {
   final double recoveryRatePct;
   final double parPct;
   final Map<String, dynamic>? parBand;
+  final String period;
+  final String periodLabel;
+  final double disbursedPeriod;
+  final int disbursedCountPeriod;
+  final double disbursedToday;
+  final double disbursedMonth;
+  final double disbursedYtd;
+  final double expectedPeriod;
+  final double collectedPeriod;
+  final double collectionRatePct;
+  final int newClientsPeriod;
+  final int closedClientsPeriod;
+  final int netClientGrowthPeriod;
+  final double netSavingsMovementPeriod;
+  final double assetSalesValuePeriod;
+  final int assetSalesUnitsPeriod;
+  final double bankBalanceTotal;
 
   RegionalSummaryModel({
     required this.areaName,
@@ -45,6 +62,23 @@ class RegionalSummaryModel {
     this.recoveryRatePct = 0.0,
     this.parPct = 0.0,
     this.parBand,
+    this.period = 'today',
+    this.periodLabel = 'Today',
+    this.disbursedPeriod = 0.0,
+    this.disbursedCountPeriod = 0,
+    this.disbursedToday = 0.0,
+    this.disbursedMonth = 0.0,
+    this.disbursedYtd = 0.0,
+    this.expectedPeriod = 0.0,
+    this.collectedPeriod = 0.0,
+    this.collectionRatePct = 0.0,
+    this.newClientsPeriod = 0,
+    this.closedClientsPeriod = 0,
+    this.netClientGrowthPeriod = 0,
+    this.netSavingsMovementPeriod = 0.0,
+    this.assetSalesValuePeriod = 0.0,
+    this.assetSalesUnitsPeriod = 0,
+    this.bankBalanceTotal = 0.0,
   });
 
   factory RegionalSummaryModel.fromJson(Map<String, dynamic> json) {
@@ -73,6 +107,23 @@ class RegionalSummaryModel {
       recoveryRatePct: (json['recovery_rate_pct'] as num?)?.toDouble() ?? 0.0,
       parPct: parsedPar,
       parBand: json['par_band'] as Map<String, dynamic>?,
+      period: json['period']?.toString() ?? 'today',
+      periodLabel: json['period_label']?.toString() ?? 'Today',
+      disbursedPeriod: (json['disbursed_period'] as num?)?.toDouble() ?? 0.0,
+      disbursedCountPeriod: (json['disbursed_count_period'] as num?)?.toInt() ?? 0,
+      disbursedToday: (json['disbursed_today'] as num?)?.toDouble() ?? 0.0,
+      disbursedMonth: (json['disbursed_month'] as num?)?.toDouble() ?? 0.0,
+      disbursedYtd: (json['disbursed_ytd'] as num?)?.toDouble() ?? 0.0,
+      expectedPeriod: (json['expected_period'] as num?)?.toDouble() ?? 0.0,
+      collectedPeriod: (json['collected_period'] as num?)?.toDouble() ?? 0.0,
+      collectionRatePct: (json['collection_rate_pct'] as num?)?.toDouble() ?? 0.0,
+      newClientsPeriod: (json['new_clients_period'] as num?)?.toInt() ?? 0,
+      closedClientsPeriod: (json['closed_clients_period'] as num?)?.toInt() ?? 0,
+      netClientGrowthPeriod: (json['net_client_growth_period'] as num?)?.toInt() ?? 0,
+      netSavingsMovementPeriod: (json['net_savings_movement_period'] as num?)?.toDouble() ?? 0.0,
+      assetSalesValuePeriod: (json['asset_sales_value_period'] as num?)?.toDouble() ?? 0.0,
+      assetSalesUnitsPeriod: (json['asset_sales_units_period'] as num?)?.toInt() ?? 0,
+      bankBalanceTotal: (json['bank_balance_total'] as num?)?.toDouble() ?? 0.0,
     );
   }
 
@@ -98,6 +149,23 @@ class RegionalSummaryModel {
     'recovery_rate_pct': recoveryRatePct,
     'par_pct': parPct,
     if (parBand != null) 'par_band': parBand,
+    'period': period,
+    'period_label': periodLabel,
+    'disbursed_period': disbursedPeriod,
+    'disbursed_count_period': disbursedCountPeriod,
+    'disbursed_today': disbursedToday,
+    'disbursed_month': disbursedMonth,
+    'disbursed_ytd': disbursedYtd,
+    'expected_period': expectedPeriod,
+    'collected_period': collectedPeriod,
+    'collection_rate_pct': collectionRatePct,
+    'new_clients_period': newClientsPeriod,
+    'closed_clients_period': closedClientsPeriod,
+    'net_client_growth_period': netClientGrowthPeriod,
+    'net_savings_movement_period': netSavingsMovementPeriod,
+    'asset_sales_value_period': assetSalesValuePeriod,
+    'asset_sales_units_period': assetSalesUnitsPeriod,
+    'bank_balance_total': bankBalanceTotal,
   };
 }
 
@@ -131,6 +199,16 @@ class BranchPerformanceItemModel {
   final double recoveryRatePct;
   final double parPct;
   final Map<String, dynamic>? parBand;
+  final double bankBalance;
+  final double totalLiquidCash;
+  final double disbursedPeriod;
+  final int newClientsPeriod;
+  final int closedClientsPeriod;
+  final int netClientGrowthPeriod;
+  final double netSavingsBalance;
+  final double netSavingsMovementPeriod;
+  final double assetSalesValuePeriod;
+  final int assetSalesUnitsPeriod;
 
   BranchPerformanceItemModel({
     required this.branchId,
@@ -162,12 +240,24 @@ class BranchPerformanceItemModel {
     this.recoveryRatePct = 0.0,
     this.parPct = 0.0,
     this.parBand,
+    this.bankBalance = 0.0,
+    this.totalLiquidCash = 0.0,
+    this.disbursedPeriod = 0.0,
+    this.newClientsPeriod = 0,
+    this.closedClientsPeriod = 0,
+    this.netClientGrowthPeriod = 0,
+    this.netSavingsBalance = 0.0,
+    this.netSavingsMovementPeriod = 0.0,
+    this.assetSalesValuePeriod = 0.0,
+    this.assetSalesUnitsPeriod = 0,
   });
 
   factory BranchPerformanceItemModel.fromJson(Map<String, dynamic> json) {
     final parStr = json['par']?.toString() ?? '0.0%';
     final parsedPar = (json['par_pct'] as num?)?.toDouble() ??
         (double.tryParse(parStr.replaceAll('%', '').trim()) ?? 0.0);
+    final vault = (json['vault_cash_acct_1000'] as num?)?.toDouble() ?? 0.0;
+    final bank = (json['bank_balance'] as num?)?.toDouble() ?? 0.0;
     return BranchPerformanceItemModel(
       branchId: json['branch_id'] ?? '',
       branchName: json['branch_name'] ?? '',
@@ -178,7 +268,7 @@ class BranchPerformanceItemModel {
       collected: (json['collected'] as num?)?.toDouble() ?? 0.0,
       outstandingToday: (json['outstanding_today'] as num?)?.toDouble() ?? 0.0,
       compliancePct: (json['compliance_pct'] as num?)?.toDouble() ?? 0.0,
-      vaultCashAcct1000: (json['vault_cash_acct_1000'] as num?)?.toDouble() ?? 0.0,
+      vaultCashAcct1000: vault,
       par: parStr,
       defaultersCount: (json['defaulters_count'] as num?)?.toInt() ?? 0,
       cashVariance: (json['cash_variance'] as num?)?.toDouble() ?? 0.0,
@@ -198,6 +288,16 @@ class BranchPerformanceItemModel {
       recoveryRatePct: (json['recovery_rate_pct'] as num?)?.toDouble() ?? 0.0,
       parPct: parsedPar,
       parBand: json['par_band'] as Map<String, dynamic>?,
+      bankBalance: bank,
+      totalLiquidCash: (json['total_liquid_cash'] as num?)?.toDouble() ?? (vault + bank),
+      disbursedPeriod: (json['disbursed_period'] as num?)?.toDouble() ?? 0.0,
+      newClientsPeriod: (json['new_clients_period'] as num?)?.toInt() ?? 0,
+      closedClientsPeriod: (json['closed_clients_period'] as num?)?.toInt() ?? 0,
+      netClientGrowthPeriod: (json['net_client_growth_period'] as num?)?.toInt() ?? 0,
+      netSavingsBalance: (json['net_savings_balance'] as num?)?.toDouble() ?? 0.0,
+      netSavingsMovementPeriod: (json['net_savings_movement_period'] as num?)?.toDouble() ?? 0.0,
+      assetSalesValuePeriod: (json['asset_sales_value_period'] as num?)?.toDouble() ?? 0.0,
+      assetSalesUnitsPeriod: (json['asset_sales_units_period'] as num?)?.toInt() ?? 0,
     );
   }
 }

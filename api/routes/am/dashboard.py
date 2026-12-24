@@ -73,14 +73,17 @@ def get_am_dashboard(
     target_date: Optional[str] = Query(None, description="Alias for business_date (YYYY-MM-DD)"),
     start_date: Optional[str] = Query(None, description="Period start date (YYYY-MM-DD)"),
     end_date: Optional[str] = Query(None, description="Period end date (YYYY-MM-DD)"),
+    period: str = Query("today", pattern="^(today|month|ytd)$", description="KPI window: today, month, or ytd"),
+    year: Optional[int] = Query(None),
+    month: Optional[int] = Query(None, ge=1, le=12),
     current_user: CurrentUser = Depends(require_role(["AM", "Area Manager", "Admin", "Super Admin", "Director"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
     Returns the comprehensive Area Manager dashboard:
-    1. Regional Executive Summary & KPIs.
-    2. Branch Comparative Performance Matrix (including capital deployment & active loan progress).
-    3. Area Approvals Hub (High-value loans, transfers, EODs).
+    1. Regional Executive Summary & period-synced KPIs (no salary bonus targets).
+    2. Branch Comparative Performance Matrix with Vault + Bank cash and growth.
+    3. Area Approvals Hub (High-value loans, transfers, EODs, withdrawals, reversals).
     """
     _check_am_permissions(current_user)
 
@@ -102,11 +105,102 @@ def get_am_dashboard(
         except Exception: pass
 
     try:
+        from services.institution_performance_service import InstitutionPerformanceService
+
         reg_dict = AreaManagerService.get_regional_summary(uow, current_user.id, target_d)
         perf_list = AreaManagerService.get_branch_performance_matrix(
             uow, current_user.id, target_date=target_d, start_date=s_d, end_date=e_d
         )
         appr_dict = AreaManagerService.get_pending_area_approvals(uow, current_user.id, target_d)
+
+        # Enrich with period-synced metrics (Today | Month | YTD) scoped strictly to assigned branches
+        p_win = InstitutionPerformanceService.resolve_period_window(
+            period=period,
+            year=year,
+            month=month,
+            business_date=target_d.isoformat(),
+        )
+        assigned_bids = {str(b.get("branch_id") or "") for b in perf_list if b.get("branch_id")}
+        b_perf_by_id: Dict[str, Dict[str, Any]] = {}
+        try:
+            b_rank_res = InstitutionPerformanceService.get_branch_performance_rankings(
+                uow,
+                year=p_win["year"],
+                month=p_win["month"],
+                period=p_win["period"],
+                business_date=target_d.isoformat(),
+            )
+            for br in (b_rank_res.get("rankings") or []):
+                bid = str(br.get("branch_id") or "")
+                if bid and (not assigned_bids or bid in assigned_bids):
+                    b_perf_by_id[bid] = br
+        except Exception:
+            b_perf_by_id = {}
+
+        disb_period = 0.0
+        disb_cnt_period = 0
+        disb_today = 0.0
+        disb_month = 0.0
+        disb_ytd = 0.0
+        exp_period = 0.0
+        col_period = 0.0
+        new_period = 0
+        closed_period = 0
+        net_sav_mov = 0.0
+        assets_val = 0.0
+        assets_units = 0
+        bank_total = 0.0
+
+        for b in perf_list:
+            bid = str(b.get("branch_id") or "")
+            br = b_perf_by_id.get(bid)
+            if br:
+                b_bank = round(float(br.get("bank_cash") or 0.0), 2)
+                b_vault = round(float(b.get("vault_cash_acct_1000") or br.get("vault_cash") or 0.0), 2)
+                b["bank_balance"] = b_bank
+                b["total_liquid_cash"] = round(b_vault + b_bank, 2)
+                b["disbursed_period"] = round(float(br.get("disb_principal") or 0.0), 2)
+                b["new_clients_period"] = int(br.get("new_members_registered") or 0)
+                b["closed_clients_period"] = int(br.get("closed_members") or 0)
+                b["net_client_growth_period"] = int(br.get("net_member_growth") or 0)
+                b["net_savings_balance"] = round(float(br.get("net_savings_balance") or 0.0), 2)
+                b["net_savings_movement_period"] = round(float(br.get("period_net_savings") or 0.0), 2)
+                b["asset_sales_value_period"] = round(float(br.get("assets_sold_value") or 0.0), 2)
+                b["asset_sales_units_period"] = int(br.get("assets_sold_units") or 0)
+
+                disb_period += b["disbursed_period"]
+                disb_cnt_period += int(br.get("disb_count") or 0)
+                disb_today += float(br.get("disbursed_today") or 0.0)
+                disb_month += float(br.get("disbursed_month") or 0.0)
+                disb_ytd += float(br.get("disbursed_ytd") or 0.0)
+                exp_period += float(br.get("expected_repayment") or 0.0)
+                col_period += float(br.get("collected_amount") or 0.0)
+                new_period += b["new_clients_period"]
+                closed_period += b["closed_clients_period"]
+                net_sav_mov += b["net_savings_movement_period"]
+                assets_val += b["asset_sales_value_period"]
+                assets_units += b["asset_sales_units_period"]
+                bank_total += b_bank
+            else:
+                b["total_liquid_cash"] = round(float(b.get("vault_cash_acct_1000") or 0.0), 2)
+
+        reg_dict["period"] = p_win["period"]
+        reg_dict["period_label"] = p_win["label"]
+        reg_dict["disbursed_period"] = round(disb_period, 2)
+        reg_dict["disbursed_count_period"] = disb_cnt_period
+        reg_dict["disbursed_today"] = round(disb_today, 2)
+        reg_dict["disbursed_month"] = round(disb_month, 2)
+        reg_dict["disbursed_ytd"] = round(disb_ytd, 2)
+        reg_dict["expected_period"] = round(exp_period, 2)
+        reg_dict["collected_period"] = round(col_period, 2)
+        reg_dict["collection_rate_pct"] = round((col_period / exp_period * 100.0), 1) if exp_period > 0 else 0.0
+        reg_dict["new_clients_period"] = new_period
+        reg_dict["closed_clients_period"] = closed_period
+        reg_dict["net_client_growth_period"] = new_period - closed_period
+        reg_dict["net_savings_movement_period"] = round(net_sav_mov, 2)
+        reg_dict["asset_sales_value_period"] = round(assets_val, 2)
+        reg_dict["asset_sales_units_period"] = assets_units
+        reg_dict["bank_balance_total"] = round(bank_total, 2)
 
         regional_summary = RegionalSummary(**reg_dict)
         branch_performance = [BranchPerformanceItem(**b) for b in perf_list]
@@ -129,6 +223,27 @@ def get_am_dashboard(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to load Area Manager dashboard: {str(e)}"
         )
+
+
+@router.get("/rankings")
+def get_am_area_rankings(
+    period: str = Query("today", pattern="^(today|month|ytd)$"),
+    year: Optional[int] = Query(None),
+    month: Optional[int] = Query(None, ge=1, le=12),
+    business_date: Optional[str] = Query(None),
+    current_user: CurrentUser = Depends(require_role(["AM", "Area Manager", "Admin", "Super Admin", "Director"])),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+) -> Dict[str, Any]:
+    """Area-scoped Branch & Credit Officer peer rankings (zero salary bonus targets)."""
+    _check_am_permissions(current_user)
+    return AreaManagerService.get_area_period_rankings(
+        uow,
+        current_user.id,
+        period=period,
+        year=year,
+        month=month,
+        business_date=business_date,
+    )
 
 
 @router.get("/branch-officer-productivity/{branch_id}", response_model=BranchOfficerProductivityResponse)

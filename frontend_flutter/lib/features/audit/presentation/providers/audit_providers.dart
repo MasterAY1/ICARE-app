@@ -62,6 +62,41 @@ class AuditLedgerFilterQuery {
       );
 }
 
+final auditTargetTabProvider = StateProvider<String?>((ref) => null);
+final auditTargetBranchNameProvider = StateProvider<String?>((ref) => null);
+
+@immutable
+class AuditCommandQuery {
+  final String period;
+  final String? branchId;
+  final String? areaName;
+
+  const AuditCommandQuery({
+    this.period = 'today',
+    this.branchId,
+    this.areaName,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      other is AuditCommandQuery &&
+      other.period == period &&
+      other.branchId == branchId &&
+      other.areaName == areaName;
+
+  @override
+  int get hashCode => Object.hash(period, branchId, areaName);
+}
+
+final auditCommandSummaryProvider = FutureProvider.autoDispose
+    .family<AuditCommandSummaryModel, AuditCommandQuery>((ref, q) {
+  return ref.watch(auditApiServiceProvider).getCommandSummary(
+        period: q.period,
+        branchId: q.branchId,
+        areaName: q.areaName,
+      );
+});
+
 final auditMetaProvider =
     FutureProvider.autoDispose.family<AuditMetaModel, String?>((ref, branchId) {
   return ref.watch(auditApiServiceProvider).getMetadata(branchId: branchId);
@@ -185,6 +220,7 @@ void invalidateAllAuditProviders(WidgetRef ref) {
   ref.invalidate(collectionPerformanceProvider);
   ref.invalidate(withdrawalAuditProvider);
   ref.invalidate(overdueRecoveriesAuditProvider);
+  ref.invalidate(auditCommandSummaryProvider);
   ref.invalidate(exceptionReportsProvider);
   ref.invalidate(performanceInsightsProvider);
 }

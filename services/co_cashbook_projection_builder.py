@@ -287,14 +287,14 @@ class CoCashbookProjectionBuilder:
             if event_type == "ContingencyReservedFromSavings" and ((acc in ["2000", "2010", "2020"] and side == "Debit") or (acc == CONTINGENCY_RESERVE_CODE and side == "Credit")):
                 if ev_id not in processed_cont_events:
                     contingency += amount
-                    contingency_out += amount
+                    product_withdrawal += amount
                     processed_cont_events.add(ev_id)
                 continue
 
-            if event_type == "ContingencyReservedFromSavings_Reversed" and ((acc in ["2000", "2010", "2020"] and side == "Credit") or (acc == CONTINGENCY_RESERVE_CODE and side == "Debit")):
+            if event_type in ("ContingencyReservedFromSavings_Reversed", "ContingencyReservedReversed") and ((acc in ["2000", "2010", "2020"] and side == "Credit") or (acc == CONTINGENCY_RESERVE_CODE and side == "Debit")):
                 if ev_id not in processed_cont_events:
                     contingency -= amount
-                    contingency_out -= amount
+                    product_withdrawal -= amount
                     processed_cont_events.add(ev_id)
                 continue
 
@@ -302,12 +302,7 @@ class CoCashbookProjectionBuilder:
                 fee_type_val = str(ev_payload.get("fee_type") or ev_payload.get("classification") or "")
                 prod_hint = f"{ev_payload.get('product_type') or ''} {narr}".strip()
                 b_key = CoCashbookProjectionBuilder.classify_fee_bucket(prod_hint, fee_type_val)
-                if b_key == "contingency":
-                    if ev_id not in processed_cont_events:
-                        contingency += amount
-                        contingency_out += amount
-                        processed_cont_events.add(ev_id)
-                elif ev_id not in processed_pwd_events:
+                if ev_id not in processed_pwd_events:
                     product_withdrawal += amount
                     CoCashbookProjectionBuilder.apply_fee_bucket(fee_buckets, b_key, amount)
                     processed_pwd_events.add(ev_id)
@@ -543,7 +538,7 @@ class CoCashbookProjectionBuilder:
                 if event_type == "FeeReversed":
                     b_key = CoCashbookProjectionBuilder.classify_fee_bucket(narr, str(ev_payload.get("fee_type") or ""))
                     CoCashbookProjectionBuilder.apply_fee_bucket(fee_buckets, b_key, -amount)
-                elif event_type == "ContingencyCollectedCash_Reversed":
+                elif event_type in ("ContingencyCollectedCash_Reversed", "ContingencyCollectedReversed"):
                     contingency -= amount
                 elif event_type == "ContingencyRemitted":
                     contingency_out += amount

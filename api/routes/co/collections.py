@@ -672,12 +672,17 @@ def get_single_client_options(
 
     sav_map = {}
     try:
-        res_sav = uow.client.table("individual_savings").select("client_id, deposit_amount, withdrawal_amount").in_("client_id", client_ids).execute()
-        for s in (res_sav.data or []):
-            cid = s.get("client_id")
-            d_amt = float(s.get("deposit_amount") or 0.0)
-            w_amt = float(s.get("withdrawal_amount") or 0.0)
-            sav_map[cid] = sav_map.get(cid, 0.0) + (d_amt - w_amt)
+        from database.query_utils import fetch_all_paginated
+        for i in range(0, len(client_ids), 50):
+            cid_chunk = client_ids[i:i+50]
+            sav_rows = fetch_all_paginated(
+                uow.client.table("individual_savings").select("client_id, deposit_amount, withdrawal_amount").in_("client_id", cid_chunk)
+            )
+            for s in sav_rows:
+                cid = s.get("client_id")
+                d_amt = float(s.get("deposit_amount") or 0.0)
+                w_amt = float(s.get("withdrawal_amount") or 0.0)
+                sav_map[cid] = sav_map.get(cid, 0.0) + (d_amt - w_amt)
     except Exception:
         pass
 
@@ -685,19 +690,21 @@ def get_single_client_options(
     all_active_loans = []
     try:
         from database.query_utils import fetch_all_paginated
-        res_l_rows = fetch_all_paginated(
-            uow.client.table("loans").select(
-                "loan_id, client_id, loan_amount, active_credit, total_due, loan_repay, start_date, product_category, status, is_deleted, extra_fields, loan_products(name, repayment_cycle, installments)"
-            ).in_("client_id", client_ids).in_("status", ["Active", "Approved", "ACTIVE", "Disbursed", "Defaulter", "DEFAULTER"])
-        )
-        for l in res_l_rows:
-            if l.get("is_deleted"):
-                continue
-            cid = l.get("client_id")
-            if cid not in loans_by_cid:
-                loans_by_cid[cid] = []
-            loans_by_cid[cid].append(l)
-            all_active_loans.append(l)
+        for i in range(0, len(client_ids), 50):
+            cid_chunk = client_ids[i:i+50]
+            res_l_rows = fetch_all_paginated(
+                uow.client.table("loans").select(
+                    "loan_id, client_id, loan_amount, active_credit, total_due, loan_repay, start_date, product_category, status, is_deleted, extra_fields, loan_products(name, repayment_cycle, installments)"
+                ).in_("client_id", cid_chunk).in_("status", ["Active", "Approved", "ACTIVE", "Disbursed", "Defaulter", "DEFAULTER"])
+            )
+            for l in res_l_rows:
+                if l.get("is_deleted"):
+                    continue
+                cid = l.get("client_id")
+                if cid not in loans_by_cid:
+                    loans_by_cid[cid] = []
+                loans_by_cid[cid].append(l)
+                all_active_loans.append(l)
     except Exception:
         pass
 

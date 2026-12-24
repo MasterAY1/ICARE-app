@@ -33,6 +33,7 @@ import '../../bm/presentation/user_management_screen.dart';
 import '../../am/presentation/am_dashboard_screen.dart';
 import '../../am/presentation/am_portfolio_screen.dart';
 import '../../audit/presentation/audit_ledger_screen.dart';
+import '../../audit/presentation/auditor_dashboard_screen.dart';
 import '../../audit/presentation/providers/audit_providers.dart';
 import '../../reports/data/bf_governance_api_service.dart';
 import '../../reports/presentation/bf_cutover_workbench_screen.dart';
@@ -49,6 +50,8 @@ import '../../procurement/presentation/procurement_dashboard_screen.dart';
 import '../../hr/data/hr_api_service.dart';
 import '../../hr/presentation/hr_dashboard_screen.dart';
 import '../../hr/presentation/hr_workforce_logs_screen.dart';
+import '../../finance/data/datasources/finance_api_service.dart';
+import '../../finance/presentation/finance_dashboard_screen.dart';
 import '../../auth/presentation/login_screen.dart';
 import '../data/overdue_monitor_api_service.dart';
 import 'widgets/overdue_monitor_view.dart';
@@ -149,7 +152,13 @@ class CoAppScaffold extends ConsumerWidget {
           ref.invalidate(hrDashboardProvider);
           invalidateAllUserManagementProviders(ref);
           ref.read(globalRefreshSignalProvider.notifier).state++;
-        } else if (isAdmin || isDirector || isAuditor || isAccountManager) {
+        } else if (isAccountManager) {
+          ref.invalidate(financeDashboardProvider);
+          ref.read(globalRefreshSignalProvider.notifier).state++;
+        } else if (isAuditor) {
+          ref.invalidate(auditCommandSummaryProvider);
+          ref.read(globalRefreshSignalProvider.notifier).state++;
+        } else if (isAdmin || isDirector) {
           ref.invalidate(adminOperationsProvider);
           ref.invalidate(institutionPerformanceProvider);
           ref.invalidate(adminRiskHealthProvider);
@@ -558,7 +567,6 @@ class CoAppScaffold extends ConsumerWidget {
         'Dashboard',
         'Asset & Procurement',
         'Stock Inventory',
-        'Portfolio',
         'Overdues & Recoveries',
         'Audit Ledger',
         'Reports & Export',
@@ -568,7 +576,6 @@ class CoAppScaffold extends ConsumerWidget {
         'Dashboard',
         'Asset & Procurement',
         'Stock Inventory',
-        'Portfolio',
         'Overdues & Recoveries',
         'Groups & Members',
         'Master Cashbook',
@@ -584,9 +591,10 @@ class CoAppScaffold extends ConsumerWidget {
     } else if (isAccountManager) {
       navItems = [
         'Dashboard',
-        'Overdues & Recoveries',
-        'Stock Inventory',
         'Master Cashbook',
+        'Audit Ledger',
+        'Stock Inventory',
+        'Overdues & Recoveries',
         'Reports & Export',
       ];
     } else if (isProcurement) {
@@ -601,7 +609,6 @@ class CoAppScaffold extends ConsumerWidget {
         'System Control',
         'Asset & Procurement',
         'Stock Inventory',
-        'Portfolio',
         'Overdues & Recoveries',
         'Groups & Members',
         'Master Cashbook',
@@ -1076,6 +1083,7 @@ class CoAppScaffold extends ConsumerWidget {
       destinations = [
         (key: 'Dashboard', shortLabel: 'Dashboard', icon: Icons.dashboard_outlined, activeIcon: Icons.dashboard),
         (key: 'Master Cashbook', shortLabel: 'Cashbook', icon: Icons.account_balance_outlined, activeIcon: Icons.account_balance),
+        (key: 'Audit Ledger', shortLabel: 'Audit', icon: Icons.security_outlined, activeIcon: Icons.security),
         (key: 'Reports & Export', shortLabel: 'Reports', icon: Icons.analytics_outlined, activeIcon: Icons.analytics),
       ];
     } else if (isBm) {
@@ -2301,7 +2309,9 @@ class CoAppScaffold extends ConsumerWidget {
       case 'Dashboard':
         if (isProcurement) return const ProcurementDashboardScreen();
         if (isHr) return const HrDashboardScreen();
-        if (isAdmin || isDirector || isAuditor || isAccountManager) return const AdminDashboardScreen();
+        if (isAccountManager) return const FinanceDashboardScreen();
+        if (isAuditor) return const AuditorDashboardScreen();
+        if (isAdmin || isDirector) return const AdminDashboardScreen();
         if (isAm) return const AmDashboardScreen();
         return isBm ? const BmDashboardScreen() : const CoDashboardScreen();
       case 'Asset & Procurement':

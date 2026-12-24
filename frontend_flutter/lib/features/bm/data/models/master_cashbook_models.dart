@@ -967,7 +967,7 @@ class TreasuryCategoriesCatalog {
       LabeledCodeOption(code: 'INTER_BRANCH_OUT', label: 'Transfer to Branch Office'),
       LabeledCodeOption(code: 'INTER_AREA_OUT', label: 'Transfer to Other Area'),
       LabeledCodeOption(code: 'INTERNAL_FUND_OUT', label: 'Transfer to Internal Fund'),
-      LabeledCodeOption(code: 'CONTINGENCY_REMITTANCE', label: 'Remittance of Contingency Reserve'),
+      LabeledCodeOption(code: 'CONTINGENCY_REMITTANCE', label: 'Monthly Contingency Remittance to Head Office'),
       LabeledCodeOption(code: 'OTHER_BANK_WITHDRAWAL', label: 'Other Approved Bank Outflow'),
     ],
   );

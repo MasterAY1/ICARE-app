@@ -1093,9 +1093,34 @@ class AssetInventoryService:
 
     @classmethod
     def get_procurement_overview(
-        cls, uow: Any, branch_id: Optional[str] = None
+        cls,
+        uow: Any,
+        branch_id: Optional[str] = None,
+        period: str = "all",
+        year: Optional[int] = None,
+        month: Optional[int] = None,
+        business_date: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Returns institution-wide or branch-filtered inventory valuation, cost readiness, and P&L analytics."""
+        """Returns live point-in-time inventory valuation, cost readiness, period-synced P&L, and action queues."""
+        from services.institution_performance_service import InstitutionPerformanceService
+
+        norm_period = str(period or "all").strip().lower()
+        if norm_period not in ("all", "today", "month", "ytd"):
+            norm_period = "all"
+        p_start_str: Optional[str] = None
+        p_end_str: Optional[str] = None
+        period_label = "All-Time"
+        if norm_period != "all":
+            p_win = InstitutionPerformanceService.resolve_period_window(
+                period=norm_period,
+                year=year,
+                month=month,
+                business_date=business_date,
+            )
+            p_start_str = p_win["start_str"]
+            p_end_str = p_win["end_str"]
+            period_label = str(p_win["label"])
+
         branches, cat_rows, inv_rows, mov_rows, db_backed = cls._load_institution_snapshot(uow)
         branch_map = {b["branch_id"]: b["name"] for b in branches}
         cat_map: Dict[str, Dict[str, Any]] = {}
@@ -1149,6 +1174,7 @@ class AssetInventoryService:
             "inventory_cash_value": 0.0,
             "inventory_60d_value": 0.0,
         }
+        low_stock_alerts: List[Dict[str, Any]] = []
         for hv in ho_inv_rows:
             iid = str(hv.get("item_id") or "")
             c_meta = cat_map.get(iid)
@@ -1161,6 +1187,19 @@ class AssetInventoryService:
                 ho_summary["stocked_skus"] += 1
             if rl > 0 and oh <= rl:
                 ho_summary["low_stock_skus"] += 1
+                low_stock_alerts.append({
+                    "location_type": "HO_WAREHOUSE",
+                    "branch_id": None,
+                    "location_name": "Head Office Central Warehouse",
+                    "item_id": iid,
+                    "sku_code": c_meta["sku_code"],
+                    "item_name": c_meta["item_name"],
+                    "category": c_meta["category"],
+                    "on_hand_qty": oh,
+                    "available_qty": oh,
+                    "reorder_level": rl,
+                    "shortfall": max(0, rl - oh),
+                })
             ho_summary["units_on_hand"] += oh
             ho_summary["units_in_transit_out"] += tr
             ho_summary["units_available"] += oh
@@ -1222,6 +1261,22 @@ class AssetInventoryService:
             reserved = int(inv.get("quantity_reserved") or 0)
             pending_trf = int(inv.get("quantity_pending_transfer") or 0)
             avail = max(0, on_hand - reserved - pending_trf)
+            b_rl = int(inv.get("reorder_level") or 0)
+
+            if b_rl > 0 and avail <= b_rl and (target_bid is None or bid == target_bid):
+                low_stock_alerts.append({
+                    "location_type": "BRANCH",
+                    "branch_id": bid,
+                    "location_name": branch_map.get(bid, "Branch"),
+                    "item_id": iid,
+                    "sku_code": c_meta["sku_code"],
+                    "item_name": c_meta["item_name"],
+                    "category": c_meta["category"],
+                    "on_hand_qty": on_hand,
+                    "available_qty": avail,
+                    "reorder_level": b_rl,
+                    "shortfall": max(0, b_rl - avail),
+                })
 
             ba = branch_acc[bid]
             if on_hand > 0:
@@ -1285,9 +1340,17 @@ class AssetInventoryService:
 
         item_pnl_acc: Dict[str, Dict[str, Any]] = {}
 
+        def _in_period(mov: Dict[str, Any]) -> bool:
+            if not p_start_str or not p_end_str:
+                return True
+            ts = str(mov.get("created_at") or "")[:10]
+            return bool(ts and p_start_str <= ts <= p_end_str)
+
         for m in mov_rows:
             mbid = str(m.get("branch_id") or "")
             if target_bid and mbid != target_bid:
+                continue
+            if not _in_period(m):
                 continue
             iid = str(m.get("item_id") or "")
             c_meta = cat_map.get(iid)
@@ -1424,7 +1487,10 @@ class AssetInventoryService:
 
         # Latest 60 movements sorted descending
         filtered_movs = [
-            m for m in mov_rows if target_bid is None or str(m.get("branch_id") or "") == target_bid
+            m
+            for m in mov_rows
+            if (target_bid is None or str(m.get("branch_id") or "") == target_bid)
+            and _in_period(m)
         ]
         filtered_movs.sort(key=lambda m: str(m.get("created_at") or ""), reverse=True)
         recent_movements: List[Dict[str, Any]] = []
@@ -1468,11 +1534,21 @@ class AssetInventoryService:
                 }
             )
 
+        low_stock_alerts.sort(
+            key=lambda x: (x["available_qty"] > 0, -x["shortfall"], x["location_name"].lower(), x["item_name"].lower())
+        )
         ordered_cats = [c for c in MASTER_ASSET_CATEGORIES if c in categories_set] + [
             c for c in categories_set if c not in MASTER_ASSET_CATEGORIES
         ]
         return {
             "db_backed": db_backed,
+            "period": norm_period,
+            "period_meta": {
+                "period": norm_period,
+                "start_date": p_start_str,
+                "end_date": p_end_str,
+                "label": period_label,
+            },
             "selected_branch_id": target_bid,
             "branches": branches,
             "categories": ordered_cats,
@@ -1484,6 +1560,10 @@ class AssetInventoryService:
             },
             "ho_warehouse_summary": ho_summary,
             "pending_counts": pending_counts,
+            "pending_requisitions_count": int(pending_counts["requisitions"]),
+            "pending_transfers_count": int(pending_counts["transfer_requests"]),
+            "pending_adjustments_count": int(pending_counts["write_off_requests"]),
+            "low_stock_alerts": low_stock_alerts,
             "inventory_summary": inv_summary,
             "branch_summaries": list(branch_acc.values()),
             "pnl_summary": {

@@ -2,6 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/datasources/user_management_api_service.dart';
 import '../../data/models/user_management_models.dart';
 
+/// Deep-link coordination providers for HR Dashboard -> User Management jumps.
+final umTargetTabProvider = StateProvider<String?>((ref) => null);
+final umTargetBranchFilterProvider = StateProvider<String?>((ref) => null);
+final umTargetStatusFilterProvider = StateProvider<String?>((ref) => null);
+final umOpenTransferDialogProvider = StateProvider<bool>((ref) => false);
+
 /// Live Riverpod providers for User Management so tab switches preserve state
 /// without FutureBuilder rebuild thrashing.
 final userDirectoryProvider = FutureProvider.autoDispose<UserListResponseModel>((ref) {

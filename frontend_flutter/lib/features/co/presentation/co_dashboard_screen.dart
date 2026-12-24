@@ -22,7 +22,6 @@ import '../../../core/offline/offline_sync_manager.dart';
 import '../data/datasources/co_api_service.dart';
 import '../data/models/co_dashboard_models.dart';
 import '../../shared/presentation/co_app_scaffold.dart';
-import 'widgets/co_dashboard_charts.dart';
 
 CoDashboardData _markOfflineSnapshot(Map<String, dynamic> cached) {
   final copy = Map<String, dynamic>.from(cached);
@@ -455,14 +454,6 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
         if (isMobile) ...[
           _buildMobileSegmentedHub(context, ref, data),
         ] else ...[
-          const IcareSectionHeader(
-            title: 'Live Field Analytics & Collection Mix',
-            subtitle: 'Expected vs collected performance by group and repayment status distribution',
-          ),
-          const SizedBox(height: 10),
-          CoDashboardAnalyticsSection(data: data),
-          const SizedBox(height: 24),
-
           // ---------------------------------------------------------------------
           // LEVEL 6: Today's Solidarity Meeting Portfolio (Desktop & Tablet)
           // ---------------------------------------------------------------------
@@ -1135,9 +1126,6 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
           ),
         ),
         const SizedBox(height: 12),
-        CoDashboardAnalyticsSection(data: data),
-        const SizedBox(height: 12),
-        const SizedBox(height: 8),
         Row(
           children: [
             Expanded(

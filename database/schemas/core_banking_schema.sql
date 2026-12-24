@@ -832,6 +832,7 @@ INSERT INTO public.posting_rules (event_type, debit_account, credit_account, ver
 ('ContingencyCollectedReversed', '2040', '1000', 1, TRUE),
 ('ContingencyRemitted', '2040', '1050', 1, TRUE),
 ('ContingencyRemittedReversed', '1050', '2040', 1, TRUE),
+('ContingencyRemitted_Reversed', '1050', '2040', 1, TRUE),
 ('StaffWarrantyDeposited', '1000', '2051', 1, TRUE),
 ('StaffWarrantyReversed', '2051', '1000', 1, TRUE),
 ('OpeningVaultCashBF', '1000', '3910', 1, TRUE),
@@ -885,3 +886,30 @@ CREATE TABLE public.correction_requests (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
+
+-- 29. READ-ONLY LEDGER INTEGRITY AGGREGATE RPC (BIA-PHASE28)
+CREATE OR REPLACE FUNCTION public.get_ledger_integrity_summary()
+RETURNS jsonb
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS 
+    SELECT jsonb_build_object(
+        'total_entries', COUNT(*)::bigint,
+        'total_debits', COALESCE(SUM(CASE WHEN LOWER(side) = 'debit' THEN amount ELSE 0 END), 0)::numeric(18, 2),
+        'total_credits', COALESCE(SUM(CASE WHEN LOWER(side) = 'credit' THEN amount ELSE 0 END), 0)::numeric(18, 2),
+        'variance', ABS(
+            COALESCE(SUM(CASE WHEN LOWER(side) = 'debit' THEN amount ELSE 0 END), 0) -
+            COALESCE(SUM(CASE WHEN LOWER(side) = 'credit' THEN amount ELSE 0 END), 0)
+        )::numeric(18, 2),
+        'is_balanced', ABS(
+            COALESCE(SUM(CASE WHEN LOWER(side) = 'debit' THEN amount ELSE 0 END), 0) -
+            COALESCE(SUM(CASE WHEN LOWER(side) = 'credit' THEN amount ELSE 0 END), 0)
+        ) < 0.01
+    )
+    FROM public.financial_ledger_entries;
+;
+
+REVOKE ALL ON FUNCTION public.get_ledger_integrity_summary() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_ledger_integrity_summary() TO authenticated, service_role;

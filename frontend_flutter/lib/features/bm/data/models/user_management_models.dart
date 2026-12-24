@@ -38,6 +38,7 @@ class UserListItemModel {
   final bool isActive;
   final String? createdAt;
   final String? lastLogin;
+  final bool hasHrDossier;
   final Map<String, dynamic>? extraFields;
 
   UserListItemModel({
@@ -54,6 +55,7 @@ class UserListItemModel {
     required this.isActive,
     this.createdAt,
     this.lastLogin,
+    this.hasHrDossier = false,
     this.extraFields,
   });
 
@@ -75,8 +77,16 @@ class UserListItemModel {
       isActive: json['is_active'] == true,
       createdAt: json['created_at']?.toString(),
       lastLogin: json['last_login']?.toString(),
+      hasHrDossier: json['has_hr_dossier'] == true,
       extraFields: json['extra_fields'] is Map<String, dynamic> ? json['extra_fields'] as Map<String, dynamic> : null,
     );
+  }
+
+  bool get emailVerified {
+    final e = extraFields;
+    if (e == null) return false;
+    final email = (e['email']?.toString() ?? '').trim();
+    return email.isNotEmpty && e['email_verified'] == true;
   }
 
   bool get isHeadOfficeOrArea =>

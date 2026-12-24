@@ -32,6 +32,7 @@ from api.routes import observability
 from api.routes import procurement
 from api.routes import bf_governance
 from api.routes import overdues
+from api.routes import finance
 from auth.session import get_auth_secret
 from database.connection import verify_supabase_credentials
 import os
@@ -285,6 +286,7 @@ app.include_router(observability.router)
 app.include_router(procurement.router)
 app.include_router(bf_governance.router)
 app.include_router(overdues.router)
+app.include_router(finance.router)
 
 
 @app.get("/health")

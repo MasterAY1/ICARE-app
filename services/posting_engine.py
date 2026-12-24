@@ -1,3 +1,5 @@
+import contextlib
+import contextvars
 from typing import Optional, List
 from datetime import date, datetime
 from domain.entities.event_store import DomainEvent
@@ -7,10 +9,29 @@ from decimal import Decimal
 from core.exceptions import RepositoryError
 from core.money import to_decimal, format_money_str
 
+_defer_projections_ctx: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "icare_defer_projections", default=False
+)
+
 class FinancialPostingEngine:
     _branch_cache = {}
     _officer_cache = {}
     _rules_cache = {}
+
+    @classmethod
+    def is_projections_deferred(cls) -> bool:
+        """Returns True if projection rebuilds are deferred in the current context or legacy flag."""
+        return bool(_defer_projections_ctx.get() or getattr(cls, "defer_projections", False))
+
+    @classmethod
+    @contextlib.contextmanager
+    def deferred_projections(cls):
+        """Thread-safe and async-task-safe context manager to defer cashbook projection rebuilds."""
+        token = _defer_projections_ctx.set(True)
+        try:
+            yield
+        finally:
+            _defer_projections_ctx.reset(token)
 
     @classmethod
     def _resolve_branch_id(cls, uow: UnitOfWork, branch_name: str) -> str:
@@ -151,10 +172,13 @@ class FinancialPostingEngine:
                     "AssetInventoryAllocationReversed": ("3110", "1300"),
                     "ContingencyReservedFromSavings": ("2000", "2040"),
                     "ContingencyReservedReversed": ("2040", "2000"),
+                    "ContingencyReservedFromSavings_Reversed": ("2040", "2000"),
                     "ContingencyCollectedCash": ("1000", "2040"),
                     "ContingencyCollectedReversed": ("2040", "1000"),
+                    "ContingencyCollectedCash_Reversed": ("2040", "1000"),
                     "ContingencyRemitted": ("2040", "1050"),
                     "ContingencyRemittedReversed": ("1050", "2040"),
+                    "ContingencyRemitted_Reversed": ("1050", "2040"),
                     "StaffWarrantyDeposited": ("1000", "2051"),
                     "StaffWarrantyReversed": ("2051", "1000"),
                     "OpeningVaultCashBF": ("1000", "3910"),
@@ -249,6 +273,7 @@ class FinancialPostingEngine:
                 "InternalFundTransferred_Reversed",
                 "BankChargeReversed",
                 "ContingencyRemittedReversed",
+                "ContingencyRemitted_Reversed",
             ):
                 debit_acc = orig_acc if orig_acc in ("1000", "1050", "1051", "1052") else "1050"
             elif event.event_type in (
@@ -371,7 +396,7 @@ class FinancialPostingEngine:
                     print(f"[SAVINGS TRACE] Event marked posted in event_store: {event.event_id}")
 
                     # 8. Trigger Projection Updates
-                    if not getattr(cls, 'defer_projections', False):
+                    if not cls.is_projections_deferred():
                         uow.cashbook.rebuild_projection(uow, branch_id, p_date)
                         print(f"[SAVINGS TRACE] Cashbook projection rebuild completed for branch_id: {branch_id}")
                     else:

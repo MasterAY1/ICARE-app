@@ -2,7 +2,7 @@
 services/institution_performance_service.py
 Authoritative Multi-Pillar Performance, Target & Institutional Analytics Engine.
 Strict adherence to ICARE Governance Invariants:
-1. Double-entry ledger truth (Account 1000 Vault Cash, Account 1050 Bank Reserve).
+1. Double-entry ledger truth (Vault Cash + Commercial Bank Reserves 1050/1051/1052).
 2. Complete active savings definition (Individual + Group + Internal/Misc, excluding LAPS).
 3. Authoritative client status & history metrics.
 4. Permanent Full Loan Completion, Excess Payment & Overdue Recovery records.
@@ -17,19 +17,22 @@ from config.roles import is_operational_branch_row
 from database.query_utils import fetch_all_paginated
 from database.repositories.unit_of_work import UnitOfWork
 from services.business_date_service import BusinessDateService
+from services.coa_catalog import BANK_ACCOUNT_CODES
 
 
 class InstitutionPerformanceService:
     """
-    Computes institutional KPIs, bonus target attainment, and 5-pillar performance rankings
-    across all operational branches (scales cleanly to 25+) and active field officers.
+    Computes institutional KPIs, Head Office pulse, and 6-pillar peer-based performance rankings
+    across Areas, operational branches (scales cleanly to 25+), and active field officers.
 
-    5-Pillar Composite Scorecard (0 - 100 Points):
-    - Pillar 1 (35 pts): Overdue Control, Recovery & Zero-Overdue Champion Bonus (0% overdue = 35/35; any overdue capped at 25/35)
-    - Pillar 2 (20 pts): Disbursements vs Monthly Bonus Target (₦20M Branch / ₦5M CO, period-scaled)
-    - Pillar 3 (20 pts): Repayment Schedule Compliance %
-    - Pillar 4 (15 pts): Net Member Growth (New Registered - Closed Members)
-    - Pillar 5 (10 pts): Assets Sold (Asset Loans + Cash & Carry Sales)
+    6-Pillar Composite Scorecard (0 - 100 Points — Zero Salary Target Tie):
+    - Pillar 1 (25 pts): Disbursement Volume (relative to peers)
+    - Pillar 2 (25 pts): Overdue Control & Recovery (clean ₦0 overdue / 0 defaulters = 25/25;
+                         any remaining overdue capped at 18/25; Zero Overdue wins ties)
+    - Pillar 3 (20 pts): Collections Performance (Actual vs. Expected)
+    - Pillar 4 (15 pts): Portfolio Growth (New Registered - Closed Members)
+    - Pillar 5 (10 pts): Net Savings (5 pts) + Asset Sales (5 pts)
+    - Pillar 6 (5 pts):  Client Compliance (Schedule Adherence % — strictly lowest)
     """
 
     DEFAULT_CO_MONTHLY_TARGET = 5000000.0
@@ -173,33 +176,105 @@ class InstitutionPerformanceService:
         par_pct: float,
     ) -> Tuple[float, float, str, float, bool]:
         """
-        5-Pillar Pillar 1 (max 35.0 pts):
-          - Clean 0% overdue book all period (no current overdue, no overdue recovery needed,
-            no defaulters, no missed period installments): full 35.0/35 (ZERO_OVERDUE_CHAMPION).
-          - Any book with overdue/recovery/default history: capped at 25.0/35:
-              par_score = up to 12.0 pts
-              recovery_score = up to 13.0 pts
+        6-Pillar Overdue Control & Recovery Pillar (max 25.0 pts):
+          - Clean book at period-end (overdue_amount <= 0.01 AND defaulters_count == 0): full 25.0 / 25:
+              * Zero missed installments & zero recoveries needed all period -> ZERO_OVERDUE_CHAMPION (wins ties)
+              * Had overdues during period, 100% recovered to ₦0 -> FULLY_RECOVERED
+          - Any remaining unpaid overdue or active defaulter at period-end: capped at 18.0 / 25:
+              * PAR Control: up to 9.0 pts
+              * Recovery Effort: up to 9.0 pts
           - Zero portfolio activity: 0.0 pts (INACTIVE).
         """
         total_exposure = overdue_amount + overdue_recovered
-        rec_rate = (overdue_recovered / total_exposure * 100.0) if total_exposure > 0 else (100.0 if (has_portfolio and overdue_amount == 0) else 0.0)
+        rec_rate = (
+            (overdue_recovered / total_exposure * 100.0)
+            if total_exposure > 0
+            else (100.0 if (has_portfolio and overdue_amount <= 0.01 and defaulters_count == 0) else 0.0)
+        )
         if not has_portfolio:
             return 0.0, 0.0, "INACTIVE", 0.0, False
 
-        had_any_overdue = (
-            overdue_amount > 0.01
-            or overdue_recovered > 0.01
-            or defaulters_count > 0
-            or period_new_overdues > 0.01
-        )
-        if not had_any_overdue:
-            return 35.0, 12.0, "ZERO_OVERDUE_CHAMPION", 100.0, True
+        is_clean_at_end = (overdue_amount <= 0.01 and defaulters_count == 0)
+        if is_clean_at_end:
+            had_recovery_or_miss = (overdue_recovered > 0.01 or period_new_overdues > 0.01)
+            if had_recovery_or_miss:
+                return 25.0, 9.0, "FULLY_RECOVERED", 100.0, False
+            return 25.0, 9.0, "ZERO_OVERDUE_CHAMPION", 100.0, True
 
-        par_score = max(0.0, 12.0 * (1.0 - min(max(0.0, par_pct), 25.0) / 25.0)) if active_credit_book > 0 or overdue_amount > 0 else 0.0
-        rec_score = 13.0 * (min(max(0.0, rec_rate), 100.0) / 100.0) if total_exposure > 0 else 0.0
-        total_p1 = round(min(25.0, par_score + rec_score), 2)
+        par_score = (
+            max(0.0, 9.0 * (1.0 - min(max(0.0, par_pct), 25.0) / 25.0))
+            if (active_credit_book > 0 or overdue_amount > 0)
+            else 0.0
+        )
+        rec_score = 9.0 * (min(max(0.0, rec_rate), 100.0) / 100.0) if total_exposure > 0 else 0.0
+        total_p = round(min(18.0, par_score + rec_score), 2)
         tier = "RECOVERING" if overdue_recovered > 0 else "UNRECOVERED"
-        return total_p1, round(par_score, 2), tier, round(rec_rate, 1), False
+        return total_p, round(par_score, 2), tier, round(rec_rate, 1), False
+
+    @staticmethod
+    def _compute_six_pillar_scorecard(
+        *,
+        disb_principal: float,
+        max_disb: float,
+        overdue_recovery_score: float,
+        par_sub_score: float,
+        collected_amount: float,
+        expected_repayment: float,
+        max_collected: float,
+        net_member_growth: int,
+        max_pos_growth: int,
+        period_net_savings: float,
+        max_pos_savings: float,
+        assets_sold_value: float,
+        max_assets_val: float,
+        compliance_pct: float,
+    ) -> Dict[str, float]:
+        """Shared 100-point peer-based executive scorecard (25 / 25 / 20 / 15 / 10 / 5)."""
+        disb_s = round(min(25.0, (disb_principal / max_disb) * 25.0), 2) if (disb_principal > 0 and max_disb > 0) else 0.0
+        ov_s = round(min(25.0, max(0.0, overdue_recovery_score)), 2)
+
+        if expected_repayment > 0:
+            col_s = round(min(20.0, (max(0.0, collected_amount) / expected_repayment) * 20.0), 2)
+        elif collected_amount > 0 and max_collected > 0:
+            col_s = round(min(20.0, (collected_amount / max_collected) * 20.0), 2)
+        else:
+            col_s = 0.0
+
+        growth_s = (
+            round(min(15.0, (net_member_growth / max_pos_growth) * 15.0), 2)
+            if (net_member_growth > 0 and max_pos_growth > 0)
+            else 0.0
+        )
+        sav_s = (
+            round(min(5.0, (period_net_savings / max_pos_savings) * 5.0), 2)
+            if (period_net_savings > 0 and max_pos_savings > 0)
+            else 0.0
+        )
+        asset_s = (
+            round(min(5.0, (assets_sold_value / max_assets_val) * 5.0), 2)
+            if (assets_sold_value > 0 and max_assets_val > 0)
+            else 0.0
+        )
+        sav_assets_s = round(sav_s + asset_s, 2)
+        comp_s = round((min(100.0, max(0.0, compliance_pct)) / 100.0) * 5.0, 2) if expected_repayment > 0 else 0.0
+
+        composite = round(min(100.0, disb_s + ov_s + col_s + growth_s + sav_assets_s + comp_s), 1)
+        return {
+            "disbursement_score": round(disb_s, 1),
+            "overdue_recovery_score": round(ov_s, 1),
+            "collections_score": round(col_s, 1),
+            "portfolio_growth_score": round(growth_s, 1),
+            "net_savings_score": round(sav_s, 1),
+            "asset_sales_score": round(asset_s, 1),
+            "savings_assets_score": round(sav_assets_s, 1),
+            "client_compliance_score": round(comp_s, 1),
+            # Compatibility aliases for existing consumers
+            "capital_deployment_score": round(disb_s, 1),
+            "delinquency_control_score": round(par_sub_score, 1),
+            "borrower_outreach_score": round(growth_s, 1),
+            "repayment_compliance_score": round(comp_s, 1),
+            "composite_score": composite,
+        }
 
     @classmethod
     def _compute_schedule_overdue_by_loan(
@@ -387,31 +462,76 @@ class InstitutionPerformanceService:
         return out
 
     @classmethod
-    def _load_branch_area_map(cls, uow: UnitOfWork, branch_rows: List[dict]) -> Dict[str, str]:
-        """Resolves Area / Zone labels for each operational branch dynamically."""
-        area_map: Dict[str, str] = {}
+    def _load_branch_area_directory(
+        cls,
+        uow: UnitOfWork,
+        branch_rows: List[dict],
+        user_name_map: Optional[Dict[str, str]] = None,
+    ) -> Tuple[Dict[str, str], Dict[str, str], Dict[str, str]]:
+        """
+        Resolves area labels and supervising Area Managers from zones & area_manager_assignments,
+        falling back to AreaManagerService.resolve_area_name only when zone metadata is missing.
+        Returns (area_by_branch, am_by_branch, am_by_area).
+        """
+        zone_name_by_id: Dict[str, str] = {}
         try:
-            from services.area_manager_service import AreaManagerService
-            for b in branch_rows:
-                bid = str(b.get("branch_id") or b.get("id") or "")
-                if bid:
-                    area_map[bid] = AreaManagerService.resolve_area_name(uow, branch_id=bid)
+            res_z = uow.client.table("zones").select("zone_id, name").execute()
+            for z in (getattr(res_z, "data", None) or []):
+                if isinstance(z, dict) and z.get("zone_id") and z.get("name"):
+                    zone_name_by_id[str(z["zone_id"])] = str(z["name"]).strip()
         except Exception:
-            for b in branch_rows:
-                bid = str(b.get("branch_id") or b.get("id") or "")
-                if bid:
+            pass
+
+        am_by_branch: Dict[str, str] = {}
+        u_map = user_name_map or {}
+        try:
+            res_am = uow.client.table("area_manager_assignments").select("am_id, branch_id").execute()
+            for row in (getattr(res_am, "data", None) or []):
+                if not isinstance(row, dict):
+                    continue
+                bid = str(row.get("branch_id") or "")
+                am_id = str(row.get("am_id") or "")
+                if bid and am_id and bid not in am_by_branch:
+                    am_by_branch[bid] = u_map.get(am_id, "Assigned Area Manager")
+        except Exception:
+            pass
+
+        area_map: Dict[str, str] = {}
+        am_by_area: Dict[str, str] = {}
+        for b in branch_rows:
+            bid = str(b.get("branch_id") or b.get("id") or "")
+            if not bid:
+                continue
+            zid = str(b.get("zone_id") or "")
+            if zid and zid in zone_name_by_id:
+                area_map[bid] = zone_name_by_id[zid]
+            else:
+                try:
+                    from services.area_manager_service import AreaManagerService
+                    area_map[bid] = AreaManagerService.resolve_area_name(uow, branch_id=bid)
+                except Exception:
                     area_map[bid] = f"{b.get('name') or 'Branch'} Zone"
+            aname = area_map[bid]
+            am_name = am_by_branch.get(bid)
+            if aname and am_name and aname not in am_by_area:
+                am_by_area[aname] = am_name
+        return area_map, am_by_branch, am_by_area
+
+    @classmethod
+    def _load_branch_area_map(cls, uow: UnitOfWork, branch_rows: List[dict]) -> Dict[str, str]:
+        """Backward-compatible wrapper returning {branch_id: area_name}."""
+        area_map, _, _ = cls._load_branch_area_directory(uow, branch_rows)
         return area_map
 
     @classmethod
-    def _load_asset_sales(
+    def _load_asset_sales_detailed(
         cls,
         uow: UnitOfWork,
         all_loans: List[dict],
         s_date: str,
         e_date: str,
         user_lookup_by_name: Dict[str, str],
-    ) -> Tuple[Dict[str, int], Dict[str, float], Dict[str, int], Dict[str, float]]:
+    ) -> Tuple[Dict[str, int], Dict[str, float], Dict[str, int], Dict[str, float], Dict[str, Any]]:
         """
         Attributes Asset Loans + Cash & Carry sales (units and Naira value) to branches and officers
         for the selected window without double-counting Asset Loans that also emitted stock movements.
@@ -420,8 +540,11 @@ class InstitutionPerformanceService:
         branch_value: Dict[str, float] = defaultdict(float)
         officer_units: Dict[str, int] = defaultdict(int)
         officer_value: Dict[str, float] = defaultdict(float)
+        asset_loans_units = 0
+        asset_loans_value = 0.0
+        cc_units = 0
+        cc_value = 0.0
 
-        loan_map = {str(l.get("loan_id") or ""): l for l in all_loans if isinstance(l, dict) and l.get("loan_id")}
         movs_by_loan: Dict[str, List[dict]] = defaultdict(list)
         end_next = (date.fromisoformat(e_date) + timedelta(days=1)).isoformat()
 
@@ -445,6 +568,8 @@ class InstitutionPerformanceService:
                     movs_by_loan[lid].append(m)
                 elif sale_t == "CASH_AND_CARRY" and units > 0:
                     val = round(units * unit_p, 2)
+                    cc_units += units
+                    cc_value += val
                     if bid:
                         branch_units[bid] += units
                         branch_value[bid] += val
@@ -482,6 +607,8 @@ class InstitutionPerformanceService:
                 if units <= 0:
                     units = 1
             val = float(l.get("loan_amount") or 0.0)
+            asset_loans_units += units
+            asset_loans_value += val
             if bid:
                 branch_units[bid] += units
                 branch_value[bid] += val
@@ -489,7 +616,310 @@ class InstitutionPerformanceService:
                 officer_units[oid] += units
                 officer_value[oid] += val
 
-        return dict(branch_units), {k: round(v, 2) for k, v in branch_value.items()}, dict(officer_units), {k: round(v, 2) for k, v in officer_value.items()}
+        breakdown = {
+            "asset_loans_units": asset_loans_units,
+            "asset_loans_value": round(asset_loans_value, 2),
+            "cash_and_carry_units": cc_units,
+            "cash_and_carry_value": round(cc_value, 2),
+        }
+        return (
+            dict(branch_units),
+            {k: round(v, 2) for k, v in branch_value.items()},
+            dict(officer_units),
+            {k: round(v, 2) for k, v in officer_value.items()},
+            breakdown,
+        )
+
+    @classmethod
+    def _load_asset_sales(
+        cls,
+        uow: UnitOfWork,
+        all_loans: List[dict],
+        s_date: str,
+        e_date: str,
+        user_lookup_by_name: Dict[str, str],
+    ) -> Tuple[Dict[str, int], Dict[str, float], Dict[str, int], Dict[str, float]]:
+        b_u, b_v, o_u, o_v, _ = cls._load_asset_sales_detailed(uow, all_loans, s_date, e_date, user_lookup_by_name)
+        return b_u, b_v, o_u, o_v
+
+    @classmethod
+    def build_area_performance_rankings(
+        cls,
+        branch_rankings: List[Dict[str, Any]],
+        area_managers_by_area: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Aggregates operational branch metrics into ranked Area Performance leaderboards."""
+        from services.overdue_metrics_service import OverdueMetricsService
+
+        am_lookup = area_managers_by_area or {}
+        grouped: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        for b in (branch_rankings or []):
+            aname = str(b.get("area_name") or "Assigned Region").strip() or "Assigned Region"
+            grouped[aname].append(b)
+
+        area_stats: List[Dict[str, Any]] = []
+        for aname, rows in grouped.items():
+            disb_p = round(sum(float(r.get("disb_principal") or 0.0) for r in rows), 2)
+            disb_c = sum(int(r.get("disb_count") or 0) for r in rows)
+            exp_rep = round(sum(float(r.get("expected_repayment") or 0.0) for r in rows), 2)
+            col_amt = round(sum(float(r.get("collected_amount") or 0.0) for r in rows), 2)
+            col_rate = round((col_amt / exp_rep * 100.0), 1) if exp_rep > 0 else 0.0
+            comp_num = sum(float(r.get("expected_repayment") or 0.0) * float(r.get("compliance_pct") or 0.0) for r in rows)
+            comp_pct = round((comp_num / exp_rep), 1) if exp_rep > 0 else 0.0
+
+            act_book = round(sum(float(r.get("active_credit_book") or 0.0) for r in rows), 2)
+            act_loans = sum(int(r.get("active_loans_count") or 0) for r in rows)
+            ov_amt = round(sum(float(r.get("overdue_amount") or 0.0) for r in rows), 2)
+            ov_new = round(sum(float(r.get("period_new_overdues") or 0.0) for r in rows), 2)
+            ov_rec = round(sum(float(r.get("overdue_recovered") or 0.0) for r in rows), 2)
+            def_cnt = sum(int(r.get("defaulters_count") or 0) for r in rows)
+            par_pct = round((ov_amt / act_book * 100.0), 2) if act_book > 0 else 0.0
+            par_band = OverdueMetricsService.classify_par_band(par_pct)
+
+            new_reg = sum(int(r.get("new_members_registered") or 0) for r in rows)
+            closed_m = sum(int(r.get("closed_members") or 0) for r in rows)
+            net_growth = new_reg - closed_m
+            net_sav = round(sum(float(r.get("net_savings_balance") or 0.0) for r in rows), 2)
+            p_net_sav = round(sum(float(r.get("period_net_savings") or 0.0) for r in rows), 2)
+            assets_u = sum(int(r.get("assets_sold_units") or 0) for r in rows)
+            assets_v = round(sum(float(r.get("assets_sold_value") or 0.0) for r in rows), 2)
+            vault_c = round(sum(float(r.get("vault_cash") or 0.0) for r in rows), 2)
+            bank_c = round(sum(float(r.get("bank_cash") or 0.0) for r in rows), 2)
+            zero_branches = sum(1 for r in rows if r.get("zero_overdue_champion"))
+
+            has_port = (act_book > 0 or disb_p > 0 or exp_rep > 0 or ov_amt > 0 or ov_rec > 0)
+            ov_score, par_sub, prev_tier, rec_rate, zero_champ = cls._score_overdue_and_recovery(
+                has_portfolio=has_port,
+                overdue_amount=ov_amt,
+                overdue_recovered=ov_rec,
+                defaulters_count=def_cnt,
+                period_new_overdues=ov_new,
+                active_credit_book=act_book,
+                par_pct=par_pct,
+            )
+
+            area_stats.append({
+                "area_name": aname,
+                "area_manager_name": am_lookup.get(aname, "Unassigned"),
+                "branch_count": len(rows),
+                "zero_overdue_branches_count": zero_branches,
+                "disb_principal": disb_p,
+                "disb_count": disb_c,
+                "expected_repayment": exp_rep,
+                "collected_amount": col_amt,
+                "collection_rate_pct": col_rate,
+                "compliance_pct": comp_pct,
+                "active_credit_book": act_book,
+                "active_loans_count": act_loans,
+                "overdue_amount": ov_amt,
+                "par_pct": par_pct,
+                "par_band": par_band,
+                "defaulters_count": def_cnt,
+                "overdue_recovered": ov_rec,
+                "recovery_rate_pct": rec_rate,
+                "prevention_tier": prev_tier,
+                "zero_overdue_champion": zero_champ,
+                "new_members_registered": new_reg,
+                "closed_members": closed_m,
+                "net_member_growth": net_growth,
+                "net_savings_balance": net_sav,
+                "period_net_savings": p_net_sav,
+                "assets_sold_units": assets_u,
+                "assets_sold_value": assets_v,
+                "vault_cash": vault_c,
+                "bank_cash": bank_c,
+                "_ov_score": ov_score,
+                "_par_sub": par_sub,
+            })
+
+        max_disb = max([a["disb_principal"] for a in area_stats] or [0.0])
+        max_col = max([a["collected_amount"] for a in area_stats] or [0.0])
+        max_growth = max([max(0, a["net_member_growth"]) for a in area_stats] or [0])
+        max_sav = max([max(0.0, a["period_net_savings"]) for a in area_stats] or [0.0])
+        max_assets = max([a["assets_sold_value"] for a in area_stats] or [0.0])
+
+        for a in area_stats:
+            sc = cls._compute_six_pillar_scorecard(
+                disb_principal=a["disb_principal"],
+                max_disb=max_disb,
+                overdue_recovery_score=float(a.pop("_ov_score", 0.0)),
+                par_sub_score=float(a.pop("_par_sub", 0.0)),
+                collected_amount=a["collected_amount"],
+                expected_repayment=a["expected_repayment"],
+                max_collected=max_col,
+                net_member_growth=a["net_member_growth"],
+                max_pos_growth=max_growth,
+                period_net_savings=a["period_net_savings"],
+                max_pos_savings=max_sav,
+                assets_sold_value=a["assets_sold_value"],
+                max_assets_val=max_assets,
+                compliance_pct=a["compliance_pct"],
+            )
+            a["scorecard"] = sc
+            a["composite_score"] = sc["composite_score"]
+
+        area_stats.sort(
+            key=lambda x: (
+                x["composite_score"],
+                1 if x["zero_overdue_champion"] else 0,
+                1 if x["prevention_tier"] == "FULLY_RECOVERED" else 0,
+                x["disb_principal"],
+                x["net_member_growth"],
+            ),
+            reverse=True,
+        )
+        for idx, a in enumerate(area_stats, start=1):
+            a["rank"] = idx
+
+        return {
+            "total_areas": len(area_stats),
+            "top_three": area_stats[:3] if len(area_stats) >= 3 else area_stats,
+            "rankings": area_stats,
+        }
+
+    @classmethod
+    def compute_head_office_pulse(
+        cls,
+        uow: UnitOfWork,
+        *,
+        start_date: str,
+        end_date: str,
+        ref_date: date,
+        eod_closed_count: int = 0,
+        eod_pending_count: int = 0,
+        total_operational_branches: int = 0,
+        pending_reversals_count: int = 0,
+    ) -> Dict[str, Any]:
+        """Computes live Head Office daily/period activity across treasury funds, stock dispatches, and EOD coverage."""
+        cutover_events = {
+            "OpeningVaultCashBF",
+            "OpeningVaultCashBF_Reversed",
+            "OpeningBankCashBF",
+            "OpeningBankCashBF_Reversed",
+            "FiscalYearClosed",
+        }
+        ho_sent_events = {
+            "CashTransferred_HO_In",
+            "CashTransferred_HO_In_Reversed",
+            "AssetFundReceived",
+            "AssetFundReceived_Reversed",
+            "AssetInventoryAllocatedFromHO",
+            "AssetInventoryAllocatedFromHO_Reversed",
+            "AssetInventoryAllocationReversed",
+            "CashAndCarryClearedToAssetFund",
+            "CashAndCarryClearedToAssetFund_Reversed",
+            "CashAndCarryClearedReversed",
+        }
+        ho_remit_events = {
+            "CashTransferred_HO_Out",
+            "CashTransferred_HO_Out_Reversed",
+            "AssetFundRemitted",
+            "AssetFundRemitted_Reversed",
+        }
+        cont_remit_events = {
+            "ContingencyRemitted",
+            "ContingencyRemittedReversed",
+            "ContingencyRemitted_Reversed",
+        }
+
+        funds_sent = 0.0
+        remittances_received = 0.0
+        try:
+            q_ho = (
+                uow.client.table("financial_ledger_entries")
+                .select("account_code, side, amount, financial_transactions!inner(posting_date, event_store(event_type))")
+                .in_("account_code", ["3100", "3110", "2040"])
+                .gte("financial_transactions.posting_date", start_date)
+                .lte("financial_transactions.posting_date", end_date)
+            )
+            for row in fetch_all_paginated(q_ho):
+                if not isinstance(row, dict):
+                    continue
+                code = str(row.get("account_code") or "").strip()
+                side_l = str(row.get("side") or "").strip().lower()
+                amt = float(row.get("amount") or 0.0)
+                if amt == 0.0:
+                    continue
+                tx = row.get("financial_transactions")
+                if isinstance(tx, list):
+                    tx = tx[0] if tx and isinstance(tx[0], dict) else {}
+                elif not isinstance(tx, dict):
+                    tx = {}
+                ev = tx.get("event_store")
+                if isinstance(ev, list):
+                    ev = ev[0] if ev and isinstance(ev[0], dict) else {}
+                elif not isinstance(ev, dict):
+                    ev = {}
+                ev_type = str(ev.get("event_type") or "")
+                if ev_type in cutover_events:
+                    continue
+                net_cr = amt if side_l == "credit" else -amt
+                net_dr = amt if side_l == "debit" else -amt
+                if code in ("3100", "3110"):
+                    if ev_type in ho_sent_events:
+                        funds_sent += net_cr
+                    elif ev_type in ho_remit_events:
+                        remittances_received += net_dr
+                elif code == "2040" and ev_type in cont_remit_events:
+                    remittances_received += net_dr
+        except Exception:
+            pass
+
+        dispatches_count = 0
+        units_dispatched = 0
+        dispatch_value = 0.0
+        end_next = (date.fromisoformat(end_date) + timedelta(days=1)).isoformat()
+        try:
+            q_dsp = (
+                uow.client.table("stock_dispatches")
+                .select("dispatch_id, dispatch_type, source_location_type, status, dispatched_at, created_at")
+                .gte("created_at", f"{start_date}T00:00:00")
+                .lt("created_at", f"{end_next}T00:00:00")
+            )
+            matching_ids: List[str] = []
+            for d in fetch_all_paginated(q_dsp):
+                if not isinstance(d, dict):
+                    continue
+                st_u = str(d.get("status") or "").strip().upper()
+                if st_u in ("CANCELLED", "REJECTED"):
+                    continue
+                src_t = str(d.get("source_location_type") or "").strip().upper()
+                dsp_t = str(d.get("dispatch_type") or "").strip().upper()
+                if src_t == "HO_WAREHOUSE" or dsp_t == "HO_DISPATCH":
+                    did = str(d.get("dispatch_id") or "")
+                    if did:
+                        matching_ids.append(did)
+            dispatches_count = len(matching_ids)
+            for i in range(0, len(matching_ids), 50):
+                chunk = matching_ids[i:i + 50]
+                q_ln = (
+                    uow.client.table("stock_dispatch_lines")
+                    .select("dispatch_id, quantity_dispatched, unit_cost_snapshot, unit_cash_price_snapshot")
+                    .in_("dispatch_id", chunk)
+                )
+                for ln in fetch_all_paginated(q_ln):
+                    if not isinstance(ln, dict):
+                        continue
+                    qty = max(0, int(ln.get("quantity_dispatched") or 0))
+                    cost_v = float(ln.get("unit_cost_snapshot") or 0.0)
+                    cash_v = float(ln.get("unit_cash_price_snapshot") or 0.0)
+                    unit_val = cost_v if cost_v > 0 else cash_v
+                    units_dispatched += qty
+                    dispatch_value += qty * unit_val
+        except Exception:
+            pass
+
+        return {
+            "funds_sent_to_branches": round(max(0.0, funds_sent), 2),
+            "remittances_received_from_branches": round(max(0.0, remittances_received), 2),
+            "stock_dispatches_count": dispatches_count,
+            "stock_units_dispatched": units_dispatched,
+            "stock_dispatch_value": round(dispatch_value, 2),
+            "branches_eod_closed": int(eod_closed_count),
+            "branches_eod_pending": int(eod_pending_count),
+            "total_operational_branches": int(total_operational_branches),
+            "pending_reversals_count": int(pending_reversals_count),
+        }
 
     @classmethod
     def compute_institution_performance(
@@ -501,7 +931,7 @@ class InstitutionPerformanceService:
         business_date: Optional[str] = None,
         branch_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Calculates consolidated institution performance including branch and officer rankings."""
+        """Calculates consolidated institution performance including Area, Branch, and Officer rankings."""
         p_win = cls.resolve_period_window(period=period, year=year, month=month, business_date=business_date)
         b_res = cls.get_branch_performance_rankings(
             uow,
@@ -518,6 +948,11 @@ class InstitutionPerformanceService:
             period=p_win["period"],
             business_date=business_date,
         )
+        a_res = cls.build_area_performance_rankings(
+            b_res.get("rankings", []),
+            area_managers_by_area=b_res.get("_area_managers_by_area") or {},
+        )
+        b_res.pop("_area_managers_by_area", None)
         targets = cls.get_disbursement_targets(uow)
         return {
             "year": p_win["year"],
@@ -538,8 +973,10 @@ class InstitutionPerformanceService:
                 "branches_bonus_qualified": sum(1 for b in b_res.get("rankings", []) if b.get("bonus_qualified")),
                 "officers_bonus_qualified": sum(1 for o in o_res.get("rankings", []) if o.get("bonus_qualified")),
             },
+            "area_performance": a_res,
             "branch_performance": b_res,
             "officer_performance": o_res,
+            "area_rankings": a_res.get("rankings", []),
             "branch_rankings": b_res.get("rankings", []),
             "officer_rankings": o_res.get("rankings", []),
         }
@@ -575,10 +1012,14 @@ class InstitutionPerformanceService:
         # 1. Fetch operational branches
         branches_data = []
         try:
-            res_branches = uow.client.table("branches").select("branch_id, name, code, is_operational, is_active").execute()
+            res_branches = uow.client.table("branches").select("branch_id, zone_id, name, code, is_operational, is_active").execute()
             branches_data = res_branches.data or []
         except Exception:
-            branches_data = []
+            try:
+                res_branches = uow.client.table("branches").select("branch_id, name, code, is_operational, is_active").execute()
+                branches_data = res_branches.data or []
+            except Exception:
+                branches_data = []
 
         branches_data = [
             b for b in branches_data
@@ -594,9 +1035,8 @@ class InstitutionPerformanceService:
                 "top_three": [],
                 "rankings": [],
                 "summary": {},
+                "_area_managers_by_area": {},
             }
-
-        area_map = cls._load_branch_area_map(uow, branches_data)
 
         # 2. Bulk fetch Branch Managers & Staff Directory (via user_roles -> roles)
         bm_map: Dict[str, str] = {}
@@ -618,6 +1058,8 @@ class InstitutionPerformanceService:
                         user_lookup_by_name[fname.lower()] = uid
         except Exception:
             pass
+
+        area_map, _, area_managers_by_area = cls._load_branch_area_directory(uow, branches_data, user_name_map)
 
         try:
             res_bm = fetch_all_paginated(
@@ -704,13 +1146,13 @@ class InstitutionPerformanceService:
         except Exception:
             all_payoffs_excess = []
 
-        # Account 1000 & Account 1050 via financial_transactions.posting_date (SOT-001, Bug R3 fix)
+        # Vault Cash (1000) & Commercial Bank Reserves (1050/1051/1052) via posting_date (SOT-001, Phase 27)
         all_ledger_entries: List[dict] = []
         try:
             q_leg = (
                 uow.client.table("financial_ledger_entries")
                 .select("branch_id, account_code, amount, side, financial_transactions!inner(posting_date)")
-                .in_("account_code", ["1000", "1050"])
+                .in_("account_code", ["1000", *BANK_ACCOUNT_CODES])
                 .lte("financial_transactions.posting_date", e_date)
             )
             all_ledger_entries = [r for r in fetch_all_paginated(q_leg) if isinstance(r, dict)]
@@ -868,10 +1310,18 @@ class InstitutionPerformanceService:
         except Exception:
             ov_snap_branches = {}
 
-        # Assets Sold
-        asset_b_units, asset_b_val, _, _ = cls._load_asset_sales(
+        # Assets Sold (detailed split between Asset Loans & Cash & Carry)
+        asset_b_units, asset_b_val, _, _, asset_breakdown = cls._load_asset_sales_detailed(
             uow, all_loans, s_date, e_date, user_lookup_by_name
         )
+
+        # Multi-horizon reference boundaries anchored to p_win["ref_date"]
+        ref_date = p_win["ref_date"]
+        ref_today_str = ref_date.isoformat()
+        ref_m_start = date(ref_date.year, ref_date.month, 1).isoformat()
+        ref_m_end = date(ref_date.year, ref_date.month, calendar.monthrange(ref_date.year, ref_date.month)[1]).isoformat()
+        ref_y_start = date(ref_date.year, 1, 1).isoformat()
+        ref_y_end = date(ref_date.year, 12, 31).isoformat()
 
         # Pre-group collections by branch
         reps_by_branch: Dict[str, List[dict]] = defaultdict(list)
@@ -921,6 +1371,12 @@ class InstitutionPerformanceService:
             # A. Disbursements & Bonus Target (Finance + Asset, excluding legacy migration records)
             disb_principal = 0.0
             disb_count = 0
+            disb_today = 0.0
+            disb_today_count = 0
+            disb_month = 0.0
+            disb_month_count = 0
+            disb_ytd = 0.0
+            disb_ytd_count = 0
             monthly_disb_buckets: Dict[int, float] = defaultdict(float)
             for l in b_loans:
                 if cls._is_legacy_loan(l):
@@ -928,8 +1384,17 @@ class InstitutionPerformanceService:
                 st = str(l.get("status") or "").upper()
                 if st in ("ACTIVE", "APPROVED", "DISBURSED", "DEFAULTER", "COMPLETED", "CLOSED"):
                     d_date = str(l.get("disbursement_date") or l.get("start_date") or "")[:10]
+                    amt = float(l.get("loan_amount") or 0.0)
+                    if d_date == ref_today_str:
+                        disb_today += amt
+                        disb_today_count += 1
+                    if ref_m_start <= d_date <= ref_m_end:
+                        disb_month += amt
+                        disb_month_count += 1
+                    if ref_y_start <= d_date <= ref_y_end:
+                        disb_ytd += amt
+                        disb_ytd_count += 1
                     if s_date <= d_date <= e_date:
-                        amt = float(l.get("loan_amount") or 0.0)
                         disb_count += 1
                         disb_principal += amt
                         try:
@@ -1014,13 +1479,13 @@ class InstitutionPerformanceService:
                     full_completions_amount += amt
                 excess_cash_collected += float(p.get("excess_amount") or 0.0)
 
-            # G. Vault Cash (1000) & Bank Reserve (1050) + Live Cash Variance by posting_date
+            # G. Vault Cash (1000) & Commercial Bank Reserve (1050/1051/1052) + Live Cash Variance by posting_date
             v_deb = sum(float(le["amount"]) for le in b_ledger if str(le.get("account_code")) == "1000" and le.get("side") == "Debit")
             v_crd = sum(float(le["amount"]) for le in b_ledger if str(le.get("account_code")) == "1000" and le.get("side") == "Credit")
             vault_cash = round(v_deb - v_crd, 2)
 
-            bk_deb = sum(float(le["amount"]) for le in b_ledger if str(le.get("account_code")) == "1050" and le.get("side") == "Debit")
-            bk_crd = sum(float(le["amount"]) for le in b_ledger if str(le.get("account_code")) == "1050" and le.get("side") == "Credit")
+            bk_deb = sum(float(le["amount"]) for le in b_ledger if str(le.get("account_code")) in BANK_ACCOUNT_CODES and le.get("side") == "Debit")
+            bk_crd = sum(float(le["amount"]) for le in b_ledger if str(le.get("account_code")) in BANK_ACCOUNT_CODES and le.get("side") == "Credit")
             bank_cash = round(bk_deb - bk_crd, 2)
 
             cash_variance = 0.0
@@ -1091,6 +1556,12 @@ class InstitutionPerformanceService:
                 "bm_name": bm_name,
                 "disb_principal": round(disb_principal, 2),
                 "disb_count": disb_count,
+                "disbursed_today": round(disb_today, 2),
+                "disbursed_today_count": disb_today_count,
+                "disbursed_month": round(disb_month, 2),
+                "disbursed_month_count": disb_month_count,
+                "disbursed_ytd": round(disb_ytd, 2),
+                "disbursed_ytd_count": disb_ytd_count,
                 "disbursement_target": branch_period_target,
                 "monthly_target": branch_monthly_target,
                 "target_achievement_pct": target_pct,
@@ -1137,56 +1608,40 @@ class InstitutionPerformanceService:
                 "_p1_par_sub": par_sub,
             })
 
-        # 4. Compute 5-Pillar 100-Point Composite Scores (Zero hardcoding per BR-DASH-003 / FP-006)
+        # 4. Compute 6-Pillar 100-Point Peer-Based Composite Scores (Zero hardcoding per BR-DASH-003 / FP-006)
+        max_b_disb = max([b["disb_principal"] for b in branch_stats] or [0.0])
+        max_b_col = max([b["collected_amount"] for b in branch_stats] or [0.0])
         max_pos_growth = max([max(0, b["net_member_growth"]) for b in branch_stats] or [0])
+        max_pos_sav = max([max(0.0, b["period_net_savings"]) for b in branch_stats] or [0.0])
         max_assets_val = max([b["assets_sold_value"] for b in branch_stats] or [0.0])
 
         for b in branch_stats:
             p1_total = float(b.pop("_p1_overdue_rec", 0.0))
             p1_par = float(b.pop("_p1_par_sub", 0.0))
-
-            # Pillar 2 (20 pts): Disbursement vs Branch Target
-            p2_disb = (
-                round(min(20.0, (b["disb_principal"] / branch_period_target) * 20.0), 2)
-                if (branch_period_target > 0 and b["disb_principal"] > 0)
-                else 0.0
+            sc = cls._compute_six_pillar_scorecard(
+                disb_principal=b["disb_principal"],
+                max_disb=max_b_disb,
+                overdue_recovery_score=p1_total,
+                par_sub_score=p1_par,
+                collected_amount=b["collected_amount"],
+                expected_repayment=b["expected_repayment"],
+                max_collected=max_b_col,
+                net_member_growth=b["net_member_growth"],
+                max_pos_growth=max_pos_growth,
+                period_net_savings=b["period_net_savings"],
+                max_pos_savings=max_pos_sav,
+                assets_sold_value=b["assets_sold_value"],
+                max_assets_val=max_assets_val,
+                compliance_pct=b["compliance_pct"],
             )
-            # Pillar 3 (20 pts): Repayment Schedule Compliance %
-            p3_comp = (
-                round((min(100.0, b["compliance_pct"]) / 100.0) * 20.0, 2)
-                if b["expected_repayment"] > 0
-                else 0.0
-            )
-            # Pillar 4 (15 pts): Net Member Growth (New Registered - Closed)
-            p4_growth = (
-                round(min(15.0, (b["net_member_growth"] / max_pos_growth) * 15.0), 2)
-                if (b["net_member_growth"] > 0 and max_pos_growth > 0)
-                else 0.0
-            )
-            # Pillar 5 (10 pts): Assets Sold
-            p5_assets = (
-                round(min(10.0, (b["assets_sold_value"] / max_assets_val) * 10.0), 2)
-                if (b["assets_sold_value"] > 0 and max_assets_val > 0)
-                else 0.0
-            )
-
-            total_composite = round(p1_total + p2_disb + p3_comp + p4_growth + p5_assets, 1)
-
-            b["scorecard"] = {
-                "overdue_recovery_score": round(p1_total, 1),
-                "delinquency_control_score": round(p1_par, 1),
-                "capital_deployment_score": round(p2_disb, 1),
-                "repayment_compliance_score": round(p3_comp, 1),
-                "borrower_outreach_score": round(p4_growth, 1),
-                "asset_sales_score": round(p5_assets, 1),
-                "composite_score": total_composite,
-            }
-            b["composite_score"] = total_composite
+            b["scorecard"] = sc
+            b["composite_score"] = sc["composite_score"]
 
         branch_stats.sort(
             key=lambda x: (
                 x["composite_score"],
                 1 if x["zero_overdue_champion"] else 0,
+                1 if x["prevention_tier"] == "FULLY_RECOVERED" else 0,
                 x["disb_principal"],
                 x["net_member_growth"],
             ),
@@ -1220,6 +1675,12 @@ class InstitutionPerformanceService:
             "summary": {
                 "total_disbursed_ytd": total_disb,
                 "total_disbursed_count": total_disb_count,
+                "disbursed_today": round(sum(b["disbursed_today"] for b in branch_stats), 2),
+                "disbursed_today_count": sum(b["disbursed_today_count"] for b in branch_stats),
+                "disbursed_month": round(sum(b["disbursed_month"] for b in branch_stats), 2),
+                "disbursed_month_count": sum(b["disbursed_month_count"] for b in branch_stats),
+                "disbursed_ytd": round(sum(b["disbursed_ytd"] for b in branch_stats), 2),
+                "disbursed_ytd_count": sum(b["disbursed_ytd_count"] for b in branch_stats),
                 "total_expected_repayment": round(sum(b["expected_repayment"] for b in branch_stats), 2),
                 "total_collected": round(sum(b["collected_amount"] for b in branch_stats), 2),
                 "total_overdue_recovered_ytd": total_recovered,
@@ -1235,6 +1696,10 @@ class InstitutionPerformanceService:
                 "total_net_member_growth": sum(b["net_member_growth"] for b in branch_stats),
                 "total_assets_sold_units": sum(b["assets_sold_units"] for b in branch_stats),
                 "total_assets_sold_value": round(sum(b["assets_sold_value"] for b in branch_stats), 2),
+                "asset_loans_units": asset_breakdown["asset_loans_units"],
+                "asset_loans_value": asset_breakdown["asset_loans_value"],
+                "cash_and_carry_units": asset_breakdown["cash_and_carry_units"],
+                "cash_and_carry_value": asset_breakdown["cash_and_carry_value"],
                 "total_full_payoffs_count": total_full_comp_count,
                 "total_full_payoffs_amount": total_full_comp_amount,
                 "total_full_completions_count": total_full_comp_count,
@@ -1247,6 +1712,7 @@ class InstitutionPerformanceService:
                 "branch_monthly_target": branch_monthly_target,
                 "average_par": avg_par,
             },
+            "_area_managers_by_area": area_managers_by_area,
         }
 
     @classmethod
@@ -1270,6 +1736,14 @@ class InstitutionPerformanceService:
         eval_cutoff = p_win["eval_cutoff"]
         eval_cutoff_str = p_win["eval_cutoff_str"]
         end_next = (p_win["end_date"] + timedelta(days=1)).isoformat()
+
+        # Multi-horizon reference boundaries anchored to p_win["ref_date"]
+        ref_date = p_win["ref_date"]
+        ref_today_str = ref_date.isoformat()
+        ref_m_start = date(ref_date.year, ref_date.month, 1).isoformat()
+        ref_m_end = date(ref_date.year, ref_date.month, calendar.monthrange(ref_date.year, ref_date.month)[1]).isoformat()
+        ref_y_start = date(ref_date.year, 1, 1).isoformat()
+        ref_y_end = date(ref_date.year, 12, 31).isoformat()
 
         targets = cls.get_disbursement_targets(uow)
         co_monthly_target = targets["co_monthly_target"]
@@ -1568,6 +2042,12 @@ class InstitutionPerformanceService:
             # Disbursements in window (exclude legacy loans)
             disb_principal = 0.0
             disb_count = 0
+            disb_today = 0.0
+            disb_today_count = 0
+            disb_month = 0.0
+            disb_month_count = 0
+            disb_ytd = 0.0
+            disb_ytd_count = 0
             monthly_disb: Dict[int, float] = defaultdict(float)
             for l in o_loans:
                 if cls._is_legacy_loan(l):
@@ -1575,8 +2055,17 @@ class InstitutionPerformanceService:
                 st = str(l.get("status") or "").upper()
                 if st in ("ACTIVE", "APPROVED", "DISBURSED", "DEFAULTER", "COMPLETED", "CLOSED"):
                     d_str = str(l.get("disbursement_date") or l.get("start_date") or "")[:10]
+                    amt = float(l.get("loan_amount") or 0.0)
+                    if d_str == ref_today_str:
+                        disb_today += amt
+                        disb_today_count += 1
+                    if ref_m_start <= d_str <= ref_m_end:
+                        disb_month += amt
+                        disb_month_count += 1
+                    if ref_y_start <= d_str <= ref_y_end:
+                        disb_ytd += amt
+                        disb_ytd_count += 1
                     if s_date <= d_str <= e_date:
-                        amt = float(l.get("loan_amount") or 0.0)
                         disb_count += 1
                         disb_principal += amt
                         try:
@@ -1620,7 +2109,7 @@ class InstitutionPerformanceService:
                 or overdue_amount > 0
                 or overdue_recovered > 0
             )
-            p1_score, _, prev_tier, rec_rate_o, zero_champ = cls._score_overdue_and_recovery(
+            p1_score, par_sub_o, prev_tier, rec_rate_o, zero_champ = cls._score_overdue_and_recovery(
                 has_portfolio=has_portfolio,
                 overdue_amount=overdue_amount,
                 overdue_recovered=overdue_recovered,
@@ -1643,6 +2132,12 @@ class InstitutionPerformanceService:
                 "active_credit": round(active_credit, 2),
                 "disb_principal": round(disb_principal, 2),
                 "disb_count": disb_count,
+                "disbursed_today": round(disb_today, 2),
+                "disbursed_today_count": disb_today_count,
+                "disbursed_month": round(disb_month, 2),
+                "disbursed_month_count": disb_month_count,
+                "disbursed_ytd": round(disb_ytd, 2),
+                "disbursed_ytd_count": disb_ytd_count,
                 "disbursement_target": co_period_target,
                 "monthly_target": co_monthly_target,
                 "target_achievement_pct": target_pct,
@@ -1668,47 +2163,42 @@ class InstitutionPerformanceService:
                 "expected_repayment": o_sched_due,
                 "compliance_pct": compliance_pct,
                 "_p1_overdue_rec": p1_score,
+                "_p1_par_sub": par_sub_o,
             })
 
+        max_co_disb = max([o["disb_principal"] for o in officer_stats] or [0.0])
+        max_co_col = max([o["collected_amount"] for o in officer_stats] or [0.0])
         max_co_growth = max([max(0, o["net_member_growth"]) for o in officer_stats] or [0])
+        max_co_sav = max([max(0.0, o["period_net_savings"]) for o in officer_stats] or [0.0])
         max_co_assets = max([o["assets_sold_value"] for o in officer_stats] or [0.0])
 
         for o in officer_stats:
             p1_total = float(o.pop("_p1_overdue_rec", 0.0))
-            p2_disb = (
-                round(min(20.0, (o["disb_principal"] / co_period_target) * 20.0), 2)
-                if (co_period_target > 0 and o["disb_principal"] > 0)
-                else 0.0
+            p1_par = float(o.pop("_p1_par_sub", 0.0))
+            sc = cls._compute_six_pillar_scorecard(
+                disb_principal=o["disb_principal"],
+                max_disb=max_co_disb,
+                overdue_recovery_score=p1_total,
+                par_sub_score=p1_par,
+                collected_amount=o["collected_amount"],
+                expected_repayment=o["expected_repayment"],
+                max_collected=max_co_col,
+                net_member_growth=o["net_member_growth"],
+                max_pos_growth=max_co_growth,
+                period_net_savings=o["period_net_savings"],
+                max_pos_savings=max_co_sav,
+                assets_sold_value=o["assets_sold_value"],
+                max_assets_val=max_co_assets,
+                compliance_pct=o["compliance_pct"],
             )
-            p3_comp = (
-                round((min(100.0, o["compliance_pct"]) / 100.0) * 20.0, 2)
-                if o["expected_repayment"] > 0
-                else 0.0
-            )
-            p4_growth = (
-                round(min(15.0, (o["net_member_growth"] / max_co_growth) * 15.0), 2)
-                if (o["net_member_growth"] > 0 and max_co_growth > 0)
-                else 0.0
-            )
-            p5_assets = (
-                round(min(10.0, (o["assets_sold_value"] / max_co_assets) * 10.0), 2)
-                if (o["assets_sold_value"] > 0 and max_co_assets > 0)
-                else 0.0
-            )
-
-            o["scorecard"] = {
-                "overdue_recovery_score": round(p1_total, 1),
-                "capital_deployment_score": round(p2_disb, 1),
-                "repayment_compliance_score": round(p3_comp, 1),
-                "borrower_outreach_score": round(p4_growth, 1),
-                "asset_sales_score": round(p5_assets, 1),
-            }
-            o["composite_score"] = round(p1_total + p2_disb + p3_comp + p4_growth + p5_assets, 1)
+            o["scorecard"] = sc
+            o["composite_score"] = sc["composite_score"]
 
         officer_stats.sort(
             key=lambda x: (
                 x["composite_score"],
                 1 if x["zero_overdue_champion"] else 0,
+                1 if x["prevention_tier"] == "FULLY_RECOVERED" else 0,
                 x["disb_principal"],
                 x["net_member_growth"],
             ),
@@ -1857,7 +2347,7 @@ class InstitutionPerformanceService:
         except Exception:
             pass
 
-        # Vault Cash (1000) & Bank Reserve (1050) strictly by posting_date
+        # Vault Cash (1000) & Commercial Bank Reserve (1050/1051/1052) strictly by posting_date
         vault_cash = 0.0
         bank_cash = 0.0
         try:
@@ -1865,15 +2355,16 @@ class InstitutionPerformanceService:
                 uow.client.table("financial_ledger_entries")
                 .select("account_code, amount, side, financial_transactions!inner(posting_date)")
                 .eq("branch_id", branch_id)
-                .in_("account_code", ["1000", "1050"])
+                .in_("account_code", ["1000", *BANK_ACCOUNT_CODES])
                 .lte("financial_transactions.posting_date", p_date_str)
             )
             for r in fetch_all_paginated(q_leg):
                 amt = float(r.get("amount") or 0.0)
                 delta = amt if r.get("side") == "Debit" else -amt
-                if str(r.get("account_code")) == "1000":
+                ac = str(r.get("account_code"))
+                if ac == "1000":
                     vault_cash += delta
-                elif str(r.get("account_code")) == "1050":
+                elif ac in BANK_ACCOUNT_CODES:
                     bank_cash += delta
             vault_cash = round(vault_cash, 2)
             bank_cash = round(bank_cash, 2)
@@ -1893,14 +2384,45 @@ class InstitutionPerformanceService:
         recovery_rate_pct = 0.0
         total_disbursed_ytd = 0.0
         disb_count_ytd = 0
+        disbursed_today = 0.0
+        disbursed_month = 0.0
+        expected_repayment_today = 0.0
+        assets_sold_value = 0.0
+        net_savings_balance = 0.0
+        area_name = "Assigned Region"
         ytd_start_str = date(p_date.year, 1, 1).isoformat()
+        m_start_str = date(p_date.year, p_date.month, 1).isoformat()
+        m_end_str = date(p_date.year, p_date.month, calendar.monthrange(p_date.year, p_date.month)[1]).isoformat()
+
+        try:
+            res_b_area = uow.client.table("branches").select("branch_id, zone_id, name").eq("branch_id", branch_id).execute()
+            if res_b_area.data:
+                a_map, _, _ = cls._load_branch_area_directory(uow, res_b_area.data)
+                area_name = a_map.get(branch_id, "Assigned Region")
+        except Exception:
+            pass
+
+        try:
+            for tbl in ("individual_savings", "group_savings", "internal_savings"):
+                q_sv = (
+                    uow.client.table(tbl)
+                    .select("deposit_amount, withdrawal_amount")
+                    .eq("branch_id", branch_id)
+                    .lte("posting_date", p_date_str)
+                )
+                for sr in fetch_all_paginated(q_sv):
+                    if isinstance(sr, dict):
+                        net_savings_balance += float(sr.get("deposit_amount") or 0.0) - float(sr.get("withdrawal_amount") or 0.0)
+            net_savings_balance = round(net_savings_balance, 2)
+        except Exception:
+            pass
 
         try:
             res_loans = fetch_all_paginated(
                 uow.client.table("loans")
                 .select(
                     "loan_id, client_id, branch_id, officer_id, loan_amount, active_credit, total_due, "
-                    "loan_repay, disbursement_date, start_date, created_at, status, expected_end_date, is_deleted, extra_fields, "
+                    "loan_repay, product_category, disbursement_date, start_date, created_at, status, expected_end_date, is_deleted, extra_fields, "
                     "loan_products(name, repayment_cycle, installments)"
                 )
                 .eq("branch_id", branch_id)
@@ -1911,11 +2433,29 @@ class InstitutionPerformanceService:
                 l_amt = float(l.get("loan_amount") or 0.0)
                 if not cls._is_legacy_loan(l) and st in ("ACTIVE", "APPROVED", "DISBURSED", "DEFAULTER", "COMPLETED", "CLOSED"):
                     d_d = str(l.get("disbursement_date") or l.get("start_date") or "")[:10]
+                    if d_d == p_date_str:
+                        disbursed_today += l_amt
+                    if m_start_str <= d_d <= m_end_str:
+                        disbursed_month += l_amt
                     if ytd_start_str <= d_d <= p_date_str:
                         total_disbursed_ytd += l_amt
                         disb_count_ytd += 1
                 if st in ("ACTIVE", "APPROVED", "DISBURSED", "DEFAULTER") and l.get("client_id"):
                     active_borrowers_set.add(str(l.get("client_id")))
+
+            try:
+                _, b_a_val, _, _, _ = cls._load_asset_sales_detailed(uow, branch_loans, ytd_start_str, p_date_str, {})
+                assets_sold_value = round(float(b_a_val.get(branch_id, 0.0)), 2)
+            except Exception:
+                pass
+
+            try:
+                sch_today = cls.compute_period_schedule_metrics_by_loan(
+                    uow, branch_loans, {}, start_date=p_date_str, eval_cutoff=p_date
+                )
+                expected_repayment_today = round(sum(v[0] for v in sch_today.values()), 2)
+            except Exception:
+                pass
 
             b_det_snap = OverdueMetricsService.compute_overdue_and_par_snapshot(
                 uow,
@@ -1991,6 +2531,7 @@ class InstitutionPerformanceService:
         return {
             "branch_id": branch_id,
             "branch_name": branch_name,
+            "area_name": area_name,
             "manager_name": manager_name,
             "operational_status": op_state,
             "vault_cash_in_custody": vault_cash,
@@ -1998,6 +2539,7 @@ class InstitutionPerformanceService:
             "active_credit_book": active_credit_book,
             "active_borrowers_count": len(active_borrowers_set),
             "today_collections": round(today_collections, 2),
+            "expected_repayment_today": expected_repayment_today,
             "overdue_amount": overdue_amount,
             "par_pct": par_pct,
             "par_band": par_band,
@@ -2008,8 +2550,12 @@ class InstitutionPerformanceService:
             "recovery_rate_pct": recovery_rate_pct,
             "prevention_tier": prev_tier_det,
             "zero_overdue_champion": zero_champ,
+            "disbursed_today": round(disbursed_today, 2),
+            "disbursed_month": round(disbursed_month, 2),
             "total_disbursed_ytd": round(total_disbursed_ytd, 2),
             "total_disbursed_count": disb_count_ytd,
+            "net_savings_balance": net_savings_balance,
+            "assets_sold_value": assets_sold_value,
             "officers_count": len(officers_list),
             "officers": officers_list,
         }

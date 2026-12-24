@@ -175,3 +175,98 @@ class WithdrawalAuditResponse(BaseModel):
     summary: WithdrawalAuditSummary
     requests: List[Dict[str, Any]] = Field(default_factory=list)
     audit_events: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class AuditCommandSixWayWatch(BaseModel):
+    total_branches: int = 0
+    balanced_branches: int = 0
+    unbalanced_branches: int = 0
+    institution_gl_balanced: bool = True
+    institution_gl_variance: float = 0.0
+    ledger_variance_exposure: float = 0.0
+
+
+class AuditCommandExceptionsSummary(BaseModel):
+    total_open: int = 0
+    critical_count: int = 0
+    warning_count: int = 0
+    info_count: int = 0
+    total_exposure: float = 0.0
+
+
+class AuditCommandReversalsSummary(BaseModel):
+    total: int = 0
+    pending: int = 0
+    approved: int = 0
+    rejected: int = 0
+
+
+class AuditCommandEodCompliance(BaseModel):
+    branches_with_unclosed_eod: int = 0
+    total_unclosed_prior_eod_days: int = 0
+    total_branches: int = 0
+
+
+class AuditCommandBranchMatrixRow(BaseModel):
+    branch_id: str
+    branch_name: str
+    area_name: str
+    six_way_status: str
+    checks_passed: int = 0
+    checks_total: int = 6
+    checks: Dict[str, bool] = Field(default_factory=dict)
+    vault_variance: float = 0.0
+    bank_variance: float = 0.0
+    loan_variance: float = 0.0
+    savings_variance: float = 0.0
+    laps_variance: float = 0.0
+    trial_balance_variance: float = 0.0
+    cash_bank_variance: float = 0.0
+    ledger_variance_exposure: float = 0.0
+    open_exceptions: int = 0
+    critical_exceptions: int = 0
+    warning_exceptions: int = 0
+    pending_reversals: int = 0
+    eod_status: str = "OPEN"
+    eod_label: str = "Open"
+    unclosed_prior_days: int = 0
+    monthly_close_status: str = "DRAFT"
+    monthly_close_label: str = "Draft"
+
+
+class AuditCommandAlertItem(BaseModel):
+    severity: str
+    category: str
+    branch_id: str
+    branch_name: str
+    title: str
+    detail: str
+    amount: float = 0.0
+    count: int = 1
+
+
+class AuditCommandReversalItem(BaseModel):
+    id: str
+    branch_id: str
+    branch_name: str
+    record_id: str
+    record_type: str
+    reason: str
+    status: str
+    requested_by: str
+    reviewed_by: Optional[str] = None
+    approval_date: Optional[str] = None
+    created_at: str
+
+
+class AuditCommandSummaryResponse(BaseModel):
+    period: str
+    period_meta: Dict[str, Any] = Field(default_factory=dict)
+    filters: Dict[str, Any] = Field(default_factory=dict)
+    six_way_watch: AuditCommandSixWayWatch
+    exceptions_summary: AuditCommandExceptionsSummary
+    reversals_summary: AuditCommandReversalsSummary
+    eod_compliance: AuditCommandEodCompliance
+    branch_matrix: List[AuditCommandBranchMatrixRow] = Field(default_factory=list)
+    exception_alerts: List[AuditCommandAlertItem] = Field(default_factory=list)
+    recent_reversals: List[AuditCommandReversalItem] = Field(default_factory=list)

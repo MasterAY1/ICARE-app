@@ -797,6 +797,8 @@ def get_client_dossier(
             "phone_number": str(c_info.get("phone") or "N/A"),
             "address": str(c_info.get("address") or "N/A"),
             "residential_address": str(c_info.get("address") or "N/A"),
+            "occupation": str(c_info.get("occupation") or ""),
+            "business_type": str(c_info.get("business_type") or ""),
             "registration_date": str(c_info.get("registration_date") or c_info.get("created_at") or "N/A")[:10],
             "created_at": str(c_info.get("registration_date") or c_info.get("created_at") or "N/A")[:10],
             "officer_name": str(c_info.get("officer_name") or "Unassigned"),

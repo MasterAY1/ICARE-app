@@ -5,26 +5,43 @@ Strict Zero-Emoji Governance & Corporate Banking Abstraction.
 """
 from collections import defaultdict
 from datetime import date, timedelta
-import time
 from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, Query, HTTPException, status
 from pydantic import BaseModel, Field
 
 from api.dependencies import get_uow, require_role
-from config.roles import is_operational_branch_row
+from config.roles import is_finance_manager_role, is_operational_branch_row
 from database.query_utils import fetch_all_paginated
 from database.repositories.unit_of_work import SupabaseUnitOfWork
 from models.user import CurrentUser
 from services.business_date_service import BusinessDateService
-from services.circuit_breaker import get_circuit_breaker
 from services.correction_service import CorrectionService
 from services.institution_performance_service import InstitutionPerformanceService
-from services.metrics_service import get_metrics_service
 from services.overdue_metrics_service import OverdueMetricsService
-from services.schedule_service import ScheduleService
 
 
 router = APIRouter(prefix="/api/v1/admin/dashboard", tags=["Global Administrator Dashboard"])
+
+_BONUS_TARGET_KEYS = (
+    "disbursement_target",
+    "monthly_target",
+    "target_achievement_pct",
+    "bonus_qualified",
+    "months_bonus_met",
+)
+
+
+def _strip_bonus_keys(row: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in row.items() if k not in _BONUS_TARGET_KEYS}
+
+
+def _strip_bonus_keys_list(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return [_strip_bonus_keys(i) for i in (items or []) if isinstance(i, dict)]
+
+
+def _is_admin_actor(role: Optional[str]) -> bool:
+    clean = " ".join(str(role or "").strip().upper().replace("_", " ").split())
+    return clean in ("ADMIN", "SUPER ADMIN", "SUPERADMIN", "ADMINISTRATOR", "GLOBAL ADMIN", "SYSTEM ADMIN", "SYSTEM ADMINISTRATOR")
 
 
 class AdminReversalApprovalRequest(BaseModel):
@@ -55,13 +72,15 @@ def get_admin_operations(
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ) -> Dict[str, Any]:
     """
-    Returns period-aware operational pulse for Global Admin & Director across Today, Monthly, and YTD:
-    - Expected Repayment vs Actual Collections & Overdues (institution + per-branch)
+    Returns read-only period-aware executive pulse for Admin, Director, Auditor, and Finance Manager
+    across Today, Monthly, and YTD:
+    - Money Disbursed (with Today, Month, and YTD horizons)
+    - Expected Repayment vs Actual Collections & Overdues
+    - Portfolio Growth (New Registrations vs Closed Members)
     - Net Savings Movements (Individual + Group + Misc, excluding LAPS)
-    - Disbursements & Monthly Bonus Target Pulse (₦20M Branch / ₦5M CO)
-    - New Member Registrations vs Closed Members
-    - Total Active Loans & Open Loan Book
-    - Primary Vault Cash & Bank Reserve + Multi-Branch Operational Status Matrix
+    - Period-Synced Asset Sales (Asset Loans + Cash & Carry)
+    - Head Office Activity Pulse (funds sent, remittances received, stock dispatches, EOD status, pending reversals)
+    - Salary-linked bonus targets strictly gated to Finance Manager (Account Manager / HO-FIN)
     """
     p_win = InstitutionPerformanceService.resolve_period_window(
         period=period,
@@ -73,11 +92,8 @@ def get_admin_operations(
     p_date_str = target_date.isoformat()
     s_date = p_win["start_str"]
     e_date = p_win["end_str"]
-
-    ScheduleService.maybe_sync_overdue_states(
-        uow,
-        evaluation_date=p_win["eval_cutoff"],
-    )
+    is_finance = is_finance_manager_role(current_user.role)
+    can_approve = _is_admin_actor(current_user.role)
 
     perf = InstitutionPerformanceService.compute_institution_performance(
         uow,
@@ -187,14 +203,24 @@ def get_admin_operations(
             "expected_repayment": float(b.get("expected_repayment") or 0.0),
             "period_overdue": float(b.get("period_new_overdues") or 0.0),
             "overdue_amount": float(b.get("overdue_amount") or 0.0),
+            "par_pct": float(b.get("par_pct") or 0.0),
             "overdue_recovered": float(b.get("overdue_recovered") or 0.0),
+            "recovery_rate_pct": float(b.get("recovery_rate_pct") or 0.0),
             "disb_principal": float(b.get("disb_principal") or 0.0),
             "disb_count": int(b.get("disb_count") or 0),
-            "disbursement_target": float(b.get("disbursement_target") or 0.0),
-            "target_achievement_pct": float(b.get("target_achievement_pct") or 0.0),
-            "bonus_qualified": bool(b.get("bonus_qualified")),
+            **(
+                {
+                    "disbursement_target": float(b.get("disbursement_target") or 0.0),
+                    "target_achievement_pct": float(b.get("target_achievement_pct") or 0.0),
+                    "bonus_qualified": bool(b.get("bonus_qualified")),
+                }
+                if is_finance
+                else {}
+            ),
             "period_net_savings": float(b.get("period_net_savings") or 0.0),
             "net_savings_balance": float(b.get("net_savings_balance") or 0.0),
+            "assets_sold_units": int(b.get("assets_sold_units") or 0),
+            "assets_sold_value": float(b.get("assets_sold_value") or 0.0),
             "new_members_registered": int(b.get("new_members_registered") or 0),
             "closed_members": int(b.get("closed_members") or 0),
             "net_member_growth": int(b.get("net_member_growth") or 0),
@@ -254,19 +280,29 @@ def get_admin_operations(
     total_sched_due = sum(float(b.get("expected_repayment") or 0.0) for b in b_rankings)
     total_sched_paid_weighted = sum((float(b.get("expected_repayment") or 0.0) * float(b.get("compliance_pct") or 0.0) / 100.0) for b in b_rankings)
     collection_compliance_pct = round((total_sched_paid_weighted / total_sched_due * 100.0), 1) if total_sched_due > 0 else 0.0
+    total_par_pct = round((total_overdue_exposure / total_active_portfolio * 100.0), 2) if total_active_portfolio > 0 else 0.0
+    ov_pool = total_overdue_exposure + total_overdue_recovered
+    total_recovery_rate_pct = round((total_overdue_recovered / ov_pool * 100.0), 1) if ov_pool > 0 else (100.0 if total_active_portfolio > 0 and total_overdue_exposure <= 0.01 else 0.0)
 
-    # Working Week Financial Activity
-    try:
-        financial_activity_week = InstitutionPerformanceService.get_working_days_financial_activity(uow, target_date)
-    except Exception:
-        financial_activity_week = []
+    eod_closed_cnt = sum(1 for bs in branch_statuses if bs.get("operational_status") == "CLOSED")
+    eod_pending_cnt = sum(1 for bs in branch_statuses if bs.get("operational_status") == "EOD_PENDING")
+    head_office_pulse = InstitutionPerformanceService.compute_head_office_pulse(
+        uow,
+        start_date=s_date,
+        end_date=e_date,
+        ref_date=target_date,
+        eod_closed_count=eod_closed_cnt,
+        eod_pending_count=eod_pending_cnt,
+        total_operational_branches=len(branch_statuses),
+        pending_reversals_count=len(pending_reversals),
+    )
 
     branch_performance_summary = []
     max_b_vol = max([float(b.get("today_collected") or 0.0) for b in branch_statuses] or [0.0])
     for b in branch_statuses:
         vol = float(b.get("today_collected") or 0.0)
         rel_pct = round((vol / max_b_vol), 2) if max_b_vol > 0 else 0.0
-        branch_performance_summary.append({
+        row_out: Dict[str, Any] = {
             "branch_id": str(b.get("branch_id") or ""),
             "branch_name": str(b.get("branch_name") or "Branch"),
             "area_name": str(b.get("area_name") or "Assigned Region"),
@@ -277,12 +313,14 @@ def get_admin_operations(
             "expected_repayment": float(b.get("expected_repayment") or 0.0),
             "period_overdue": float(b.get("period_overdue") or 0.0),
             "overdue_amount": float(b.get("overdue_amount") or 0.0),
+            "par_pct": float(b.get("par_pct") or 0.0),
             "overdue_recovered": float(b.get("overdue_recovered") or 0.0),
+            "recovery_rate_pct": float(b.get("recovery_rate_pct") or 0.0),
             "disb_principal": float(b.get("disb_principal") or 0.0),
-            "disbursement_target": float(b.get("disbursement_target") or 0.0),
-            "target_achievement_pct": float(b.get("target_achievement_pct") or 0.0),
-            "bonus_qualified": bool(b.get("bonus_qualified")),
             "period_net_savings": float(b.get("period_net_savings") or 0.0),
+            "net_savings_balance": float(b.get("net_savings_balance") or 0.0),
+            "assets_sold_units": int(b.get("assets_sold_units") or 0),
+            "assets_sold_value": float(b.get("assets_sold_value") or 0.0),
             "new_members_registered": int(b.get("new_members_registered") or 0),
             "closed_members": int(b.get("closed_members") or 0),
             "net_member_growth": int(b.get("net_member_growth") or 0),
@@ -290,12 +328,35 @@ def get_admin_operations(
             "manager_name": str(b.get("manager_name") or "Unassigned"),
             "status": str(b.get("operational_status") or "OPEN"),
             "is_head_office": False,
-        })
+        }
+        if is_finance:
+            row_out["disbursement_target"] = float(b.get("disbursement_target") or 0.0)
+            row_out["target_achievement_pct"] = float(b.get("target_achievement_pct") or 0.0)
+            row_out["bonus_qualified"] = bool(b.get("bonus_qualified"))
+        branch_performance_summary.append(row_out)
+
+    bonus_targets_payload = (
+        {
+            "co_monthly_target": float(targets.get("co_monthly_target") or 5000000.0),
+            "branch_monthly_target": float(targets.get("branch_monthly_target") or 20000000.0),
+            "co_period_target": float(targets.get("period_co_target") or 5000000.0),
+            "branch_period_target": float(targets.get("period_branch_target") or 20000000.0),
+            "branches_qualified": int(targets.get("branches_bonus_qualified") or 0),
+            "total_branches": len(b_rankings),
+            "officers_qualified": int(targets.get("officers_bonus_qualified") or 0),
+            "total_officers": int(o_perf.get("total_officers") or 0),
+        }
+        if is_finance
+        else None
+    )
 
     return {
         "business_date": p_date_str,
         "period": p_win["period"],
         "period_meta": perf.get("period_meta"),
+        "show_bonus_targets": is_finance,
+        "can_approve_reversals": can_approve,
+        "can_manage_bf": can_approve,
         "business_date_status": {
             "is_working_day": is_working_day,
             "status_reason": status_reason,
@@ -315,27 +376,33 @@ def get_admin_operations(
             "actual_collection": total_collections,
             "period_overdue": total_period_overdue,
             "overdue_exposure": total_overdue_exposure,
+            "par_pct": total_par_pct,
             "overdue_recovered": total_overdue_recovered,
+            "recovery_rate_pct": total_recovery_rate_pct,
             "net_savings": period_net_savings,
             "total_active_savings_book": round(float(b_summary.get("total_net_savings") or 0.0), 2),
             "disbursements_amount": total_disbursements,
             "disbursements_count": disb_count,
+            "disbursed_today": round(float(b_summary.get("disbursed_today") or 0.0), 2),
+            "disbursed_today_count": int(b_summary.get("disbursed_today_count") or 0),
+            "disbursed_month": round(float(b_summary.get("disbursed_month") or 0.0), 2),
+            "disbursed_month_count": int(b_summary.get("disbursed_month_count") or 0),
+            "disbursed_ytd": round(float(b_summary.get("disbursed_ytd") or 0.0), 2),
+            "disbursed_ytd_count": int(b_summary.get("disbursed_ytd_count") or 0),
+            "asset_sales_units": int(b_summary.get("total_assets_sold_units") or 0),
+            "asset_sales_value": round(float(b_summary.get("total_assets_sold_value") or 0.0), 2),
+            "asset_loans_units": int(b_summary.get("asset_loans_units") or 0),
+            "asset_loans_value": round(float(b_summary.get("asset_loans_value") or 0.0), 2),
+            "cash_and_carry_units": int(b_summary.get("cash_and_carry_units") or 0),
+            "cash_and_carry_value": round(float(b_summary.get("cash_and_carry_value") or 0.0), 2),
             "new_members_registered": new_members_reg,
             "closed_members": closed_members,
             "net_member_growth": net_member_growth,
             "vault_cash_balance": vault_cash_total,
             "bank_cash_balance": bank_cash_total,
         },
-        "bonus_targets": {
-            "co_monthly_target": float(targets.get("co_monthly_target") or 5000000.0),
-            "branch_monthly_target": float(targets.get("branch_monthly_target") or 20000000.0),
-            "co_period_target": float(targets.get("period_co_target") or 5000000.0),
-            "branch_period_target": float(targets.get("period_branch_target") or 20000000.0),
-            "branches_qualified": int(targets.get("branches_bonus_qualified") or 0),
-            "total_branches": len(b_rankings),
-            "officers_qualified": int(targets.get("officers_bonus_qualified") or 0),
-            "total_officers": int(o_perf.get("total_officers") or 0),
-        },
+        "head_office_pulse": head_office_pulse,
+        "bonus_targets": bonus_targets_payload,
         "liquidity": {
             "vault_cash_in_custody": vault_cash_total,
             "bank_cash_in_custody": bank_cash_total,
@@ -350,7 +417,7 @@ def get_admin_operations(
             "today_net_savings": period_net_savings,
             "collection_compliance_pct": collection_compliance_pct,
         },
-        "financial_activity_week": financial_activity_week,
+        "financial_activity_week": [],
         "branch_performance_summary": branch_performance_summary,
         "branch_matrix": branch_statuses,
         "action_center": {
@@ -384,10 +451,12 @@ def get_institution_performance(
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ) -> Dict[str, Any]:
     """
-    Returns Branch and Officer Performance Rankings across Today, Monthly, or YTD
-    using the 5-Pillar Scorecard with Zero-Overdue Champion priority and Bonus Target progress.
+    Returns Area, Branch, and Officer Performance Rankings across Today, Monthly, or YTD
+    using the 6-Pillar peer-based scorecard (25 / 25 / 20 / 15 / 10 / 5).
+    Salary-linked bonus targets are strictly gated to Finance Manager (Account Manager / HO-FIN).
     """
-    return InstitutionPerformanceService.compute_institution_performance(
+    is_finance = is_finance_manager_role(current_user.role)
+    perf = InstitutionPerformanceService.compute_institution_performance(
         uow,
         year=year,
         month=month,
@@ -395,6 +464,30 @@ def get_institution_performance(
         business_date=business_date,
         branch_id=branch_id,
     )
+    perf["show_bonus_targets"] = is_finance
+    if not is_finance:
+        perf["targets"] = None
+        perf["branch_rankings"] = _strip_bonus_keys_list(perf.get("branch_rankings") or [])
+        perf["officer_rankings"] = _strip_bonus_keys_list(perf.get("officer_rankings") or [])
+        bp = perf.get("branch_performance") or {}
+        if isinstance(bp, dict):
+            bp["rankings"] = _strip_bonus_keys_list(bp.get("rankings") or [])
+            bp["top_three"] = _strip_bonus_keys_list(bp.get("top_three") or [])
+            if isinstance(bp.get("summary"), dict):
+                bp["summary"] = {
+                    k: v
+                    for k, v in bp["summary"].items()
+                    if k not in ("branches_bonus_qualified", "branch_period_target", "branch_monthly_target")
+                }
+            perf["branch_performance"] = bp
+        op = perf.get("officer_performance") or {}
+        if isinstance(op, dict):
+            op["rankings"] = _strip_bonus_keys_list(op.get("rankings") or [])
+            op["top_three"] = _strip_bonus_keys_list(op.get("top_three") or [])
+            for ok in ("co_period_target", "co_monthly_target", "officers_bonus_qualified"):
+                op.pop(ok, None)
+            perf["officer_performance"] = op
+    return perf
 
 
 @router.get("/risk-health")
@@ -407,8 +500,9 @@ def get_risk_and_platform_health(
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ) -> Dict[str, Any]:
     """
-    Returns institutional loan health, overdue exposure, recovery performance,
-    Full Loan Completions, Excess Collections, aging buckets, and platform engine telemetry.
+    Read-only institutional loan health, overdue exposure, recovery performance,
+    Full Loan Completions, Excess Collections, and aging buckets.
+    Infrastructure/DB telemetry lives exclusively in /api/v1/admin/system/telemetry.
     """
     p_win = InstitutionPerformanceService.resolve_period_window(
         period=period,
@@ -419,11 +513,6 @@ def get_risk_and_platform_health(
     eval_date: date = p_win["eval_cutoff"]
     s_date = p_win["start_str"]
     e_date = p_win["end_str"]
-
-    ScheduleService.maybe_sync_overdue_states(
-        uow,
-        evaluation_date=eval_date,
-    )
 
     try:
         inst_snap = OverdueMetricsService.compute_overdue_and_par_snapshot(
@@ -470,8 +559,20 @@ def get_risk_and_platform_health(
     except Exception:
         pass
 
-    # Live Overdue Aging Buckets (1-7d, 8-30d, 30+d) from unpaid overdue schedules
-    aging = {"1_7_days": 0.0, "8_30_days": 0.0, "over_30_days": 0.0}
+    # Live Overdue Aging Buckets (1-7d, 8-30d, 30+d) with Naira amounts and distinct loan counts
+    aging = {
+        "1_7_days": 0.0,
+        "1_7_days_count": 0,
+        "8_30_days": 0.0,
+        "8_30_days_count": 0,
+        "over_30_days": 0.0,
+        "over_30_days_count": 0,
+    }
+    bucket_loans: Dict[str, set[str]] = {
+        "1_7_days": set(),
+        "8_30_days": set(),
+        "over_30_days": set(),
+    }
     by_loan_map: Dict[str, Dict[str, Any]] = inst_snap.get("by_loan") or {}
     overdue_lids = [lid for lid, meta in by_loan_map.items() if float(meta.get("overdue_amount") or 0.0) > 0]
     if overdue_lids:
@@ -490,6 +591,7 @@ def get_risk_and_platform_health(
                     unpaid = max(0.0, due_v - paid_v)
                     if unpaid <= 0:
                         continue
+                    lid_s = str(row.get("loan_id") or "").strip()
                     try:
                         due_d = date.fromisoformat(str(row.get("due_date") or "")[:10])
                     except Exception:
@@ -497,11 +599,24 @@ def get_risk_and_platform_health(
                     age_days = max(1, (eval_date - due_d).days)
                     if age_days <= 7:
                         aging["1_7_days"] += unpaid
+                        if lid_s:
+                            bucket_loans["1_7_days"].add(lid_s)
                     elif age_days <= 30:
                         aging["8_30_days"] += unpaid
+                        if lid_s:
+                            bucket_loans["8_30_days"].add(lid_s)
                     else:
                         aging["over_30_days"] += unpaid
-            aging = {k: round(v, 2) for k, v in aging.items()}
+                        if lid_s:
+                            bucket_loans["over_30_days"].add(lid_s)
+            aging = {
+                "1_7_days": round(aging["1_7_days"], 2),
+                "1_7_days_count": len(bucket_loans["1_7_days"]),
+                "8_30_days": round(aging["8_30_days"], 2),
+                "8_30_days_count": len(bucket_loans["8_30_days"]),
+                "over_30_days": round(aging["over_30_days"], 2),
+                "over_30_days_count": len(bucket_loans["over_30_days"]),
+            }
         except Exception:
             pass
 
@@ -509,106 +624,15 @@ def get_risk_and_platform_health(
     by_branch_ov: Dict[str, Dict[str, Any]] = inst_snap.get("by_branch") or {}
     zero_overdue_branches_count = 0
     at_risk_branches_count = 0
+    total_active_loans_cnt = 0
     for bid, bm in by_branch_ov.items():
-        if int(bm.get("open_loans_count") or 0) > 0:
+        open_c = int(bm.get("open_loans_count") or 0)
+        total_active_loans_cnt += open_c
+        if open_c > 0:
             if float(bm.get("overdue_amount") or 0.0) <= 0.01 and int(bm.get("defaulters_count") or 0) == 0:
                 zero_overdue_branches_count += 1
             else:
                 at_risk_branches_count += 1
-
-    # Live Engine, Queue, EOD & DB Health Telemetry (Fixes Bug D6 financial_ledger_entries.select("entry_id"))
-    today_wat = BusinessDateService.get_nigeria_today()
-    today_iso = today_wat.isoformat()
-    db_t0 = time.monotonic()
-    db_connected = False
-    db_latency_ms = 0.0
-    db_error_name = ""
-    field_branch_ids: List[str] = []
-    try:
-        res_branches = uow.client.table("branches").select("branch_id, name, code, is_operational").execute()
-        db_connected = True
-        db_latency_ms = round((time.monotonic() - db_t0) * 1000.0, 1)
-        for br in (res_branches.data or []):
-            if not is_operational_branch_row(br):
-                continue
-            bid = str(br.get("branch_id") or "").strip()
-            if bid:
-                field_branch_ids.append(bid)
-    except Exception as db_exc:
-        db_connected = False
-        db_error_name = type(db_exc).__name__
-
-    pending_reversals_cnt = 0
-    try:
-        res_rev_p = uow.client.table("correction_requests").select("id", count="exact").eq("status", "Pending").execute()
-        cnt = getattr(res_rev_p, "count", None)
-        pending_reversals_cnt = cnt if isinstance(cnt, int) else len(res_rev_p.data or [])
-    except Exception:
-        pass
-
-    pending_loans_cnt = 0
-    try:
-        res_loan_p = uow.client.table("loans").select("loan_id", count="exact").in_("status", ["PENDING", "Pending", "AWAITING_APPROVAL"]).execute()
-        cnt = getattr(res_loan_p, "count", None)
-        pending_loans_cnt = cnt if isinstance(cnt, int) else len(res_loan_p.data or [])
-    except Exception:
-        pass
-
-    pending_eod_cnt = 0
-    confirmed_eod_branch_ids = set()
-    try:
-        res_eod = uow.client.table("area_eod_confirmations").select("branch_id, status").eq("closure_date", today_iso).execute()
-        for row in (res_eod.data or []):
-            bid = str(row.get("branch_id") or "").strip()
-            e_st = str(row.get("status") or "").upper()
-            if e_st in ("CONFIRMED", "CLOSED", "BRANCH_CONFIRMED", "AREA_LOCKED") and bid:
-                confirmed_eod_branch_ids.add(bid)
-            elif e_st in ("PENDING", "READY_FOR_REVIEW") and bid:
-                pending_eod_cnt += 1
-    except Exception:
-        pass
-
-    # Bug D6 fix: primary key is `entry_id` (not `id`) + real double-entry debit==credit check
-    ledger_entries_cnt = 0
-    ledger_verified = False
-    ledger_balanced = True
-    try:
-        res_led = uow.client.table("financial_ledger_entries").select("entry_id", count="exact").limit(1).execute()
-        ledger_verified = True
-        cnt_val = getattr(res_led, "count", None)
-        ledger_entries_cnt = cnt_val if isinstance(cnt_val, int) else len(res_led.data or [])
-        all_led = fetch_all_paginated(uow.client.table("financial_ledger_entries").select("amount, side"))
-        tot_deb = sum(float(r.get("amount") or 0.0) for r in all_led if r.get("side") == "Debit")
-        tot_crd = sum(float(r.get("amount") or 0.0) for r in all_led if r.get("side") == "Credit")
-        ledger_balanced = abs(tot_deb - tot_crd) < 0.01
-    except Exception:
-        ledger_verified = False
-
-    pending_backlog = pending_reversals_cnt + pending_loans_cnt + pending_eod_cnt
-    cb_status = get_circuit_breaker("database").get_status()
-    cb_state = str(cb_status.get("state") or "UNKNOWN")
-    active_alerts = get_metrics_service().get_active_alerts()
-
-    if not db_connected or cb_state != "CLOSED":
-        projection_status = f"Degraded ({db_error_name or cb_state})"
-    elif active_alerts:
-        projection_status = f"Attention ({len(active_alerts)} active alerts)"
-    elif pending_backlog > 0:
-        projection_status = f"Live ({pending_backlog} queued approvals)"
-    else:
-        projection_status = f"Live ({db_latency_ms:.0f} ms)"
-
-    if field_branch_ids:
-        closed_cnt = len([b for b in field_branch_ids if b in confirmed_eod_branch_ids])
-        eod_sync_status = f"{closed_cnt}/{len(field_branch_ids)} Field Branches EOD Closed"
-    else:
-        eod_sync_status = "0 Field Branches Found"
-
-    audit_state_str = (
-        f"Verified Balanced ({ledger_entries_cnt:,} ledger rows)"
-        if (ledger_verified and ledger_balanced)
-        else (f"Variance Detected ({ledger_entries_cnt:,} rows)" if ledger_verified else "Ledger Check Unavailable")
-    )
 
     return {
         "period": p_win["period"],
@@ -623,6 +647,7 @@ def get_risk_and_platform_health(
             "par_pct": par_val,
             "par_band": par_band,
             "total_active_credit": total_active_credit,
+            "active_loans_count": int(inst_snap.get("open_loans_count") or total_active_loans_cnt),
             "total_overdue_amount": total_overdue_amt,
             "overdue_loans_count": int(inst_snap.get("overdue_loans_count") or 0),
             "defaulters_count": int(inst_snap.get("defaulters_count") or 0),
@@ -643,13 +668,6 @@ def get_risk_and_platform_health(
                 "excess_cash_collected": round(excess_cash_collected, 2),
                 "excess_events_count": excess_events_count,
             },
-        },
-        "engine_health": {
-            "projection_engine_status": projection_status,
-            "pending_event_backlog": pending_backlog,
-            "offline_device_sync_status": eod_sync_status,
-            "database_cluster": f"Connected ({db_latency_ms:.0f} ms)" if db_connected else f"Unavailable ({db_error_name or cb_state})",
-            "immutable_audit_state": audit_state_str,
         },
     }
 

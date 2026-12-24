@@ -31,6 +31,7 @@ class UserListItem(BaseModel):
     is_active: bool = True
     created_at: Optional[str] = None
     last_login: Optional[str] = None
+    has_hr_dossier: bool = False
     extra_fields: Optional[Dict[str, Any]] = None
 
 

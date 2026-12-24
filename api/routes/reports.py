@@ -1915,8 +1915,8 @@ def get_pending_am_monthly_submissions(
     year = year or datetime.now().year
     month = month or datetime.now().month
 
-    role = (current_user.role or "").strip()
-    if role not in ["AM", "Area Manager", "Admin", "Super Admin", "ADMIN", "Director", "Auditor"]:
+    norm_role = RBACScopeService.normalize_role_or_none(current_user.role)
+    if norm_role not in ("Area Manager", "Admin", "Director", "Auditor", "Account Manager"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access Denied: Only Area Managers or Head Office roles can access supervised submissions.")
 
     try:
@@ -1946,8 +1946,8 @@ def get_admin_signed_monthly_submissions(
     year = year or datetime.now().year
     month = month or datetime.now().month
 
-    role = (current_user.role or "").strip()
-    if role not in ["Admin", "Super Admin", "ADMIN", "Director", "Auditor"]:
+    norm_role = RBACScopeService.normalize_role_or_none(current_user.role)
+    if norm_role not in ("Admin", "Director", "Auditor", "Account Manager"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access Denied: Executive role required to inspect Head Office submissions.",

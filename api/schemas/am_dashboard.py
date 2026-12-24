@@ -28,6 +28,23 @@ class RegionalSummary(BaseModel):
     recovery_rate_pct: float = 0.0
     par_pct: float = 0.0
     par_band: Optional[Dict[str, Any]] = None
+    period: str = "today"
+    period_label: str = "Today"
+    disbursed_period: float = 0.0
+    disbursed_count_period: int = 0
+    disbursed_today: float = 0.0
+    disbursed_month: float = 0.0
+    disbursed_ytd: float = 0.0
+    expected_period: float = 0.0
+    collected_period: float = 0.0
+    collection_rate_pct: float = 0.0
+    new_clients_period: int = 0
+    closed_clients_period: int = 0
+    net_client_growth_period: int = 0
+    net_savings_movement_period: float = 0.0
+    asset_sales_value_period: float = 0.0
+    asset_sales_units_period: int = 0
+    bank_balance_total: float = 0.0
 
 
 class BranchPerformanceItem(BaseModel):
@@ -60,6 +77,16 @@ class BranchPerformanceItem(BaseModel):
     recovery_rate_pct: float = 0.0
     par_pct: float = 0.0
     par_band: Optional[Dict[str, Any]] = None
+    bank_balance: float = 0.0
+    total_liquid_cash: float = 0.0
+    disbursed_period: float = 0.0
+    new_clients_period: int = 0
+    closed_clients_period: int = 0
+    net_client_growth_period: int = 0
+    net_savings_balance: float = 0.0
+    net_savings_movement_period: float = 0.0
+    asset_sales_value_period: float = 0.0
+    asset_sales_units_period: int = 0
 
 
 class OfficerProductivityItem(BaseModel):

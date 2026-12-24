@@ -28,6 +28,7 @@ class _ProcurementDashboardScreenState
   bool _isLoading = true;
   String? _loadError;
   String _selectedBranchFilter = 'ALL';
+  String _selectedPeriod = 'all';
   bool _showAllTopSkus = false;
 
   Map<String, dynamic> _overview = {};
@@ -50,6 +51,7 @@ class _ProcurementDashboardScreenState
         api.getOverview(
           branchId:
               _selectedBranchFilter == 'ALL' ? null : _selectedBranchFilter,
+          period: _selectedPeriod,
         ),
         api.getStockMatrix(),
       ]);
@@ -89,11 +91,15 @@ class _ProcurementDashboardScreenState
   void _openAssetHub({
     required int tabIndex,
     int? stockOpMode,
+    int? hoStockSection,
     String? costFilter,
   }) {
     if (stockOpMode != null) {
       ref.read(activeProcurementStockOpModeProvider.notifier).state =
           stockOpMode;
+    }
+    if (hoStockSection != null) {
+      ref.read(activeHoStockSectionProvider.notifier).state = hoStockSection;
     }
     if (costFilter != null) {
       ref.read(activeProcurementCostFilterProvider.notifier).state = costFilter;
@@ -193,6 +199,7 @@ class _ProcurementDashboardScreenState
                 runSpacing: 10,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  _buildPeriodSelector(tokens),
                   SizedBox(
                     width: isMobile ? double.infinity : 250,
                     child: DropdownButtonFormField<String>(
@@ -215,7 +222,10 @@ class _ProcurementDashboardScreenState
                         ..._branches.map(
                           (b) => DropdownMenuItem(
                             value: b['branch_id']?.toString(),
-                            child: Text(b['name']?.toString() ?? 'Branch'),
+                            child: Text(
+                              b['name']?.toString() ?? 'Branch',
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ),
                       ],
@@ -379,6 +389,10 @@ class _ProcurementDashboardScreenState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // 0. Action Queue & Low-Stock Strip
+        _buildActionQueueStrip(tokens: tokens, isMobile: isMobile),
+        const SizedBox(height: 16),
+
         // 1. Supplier Cost Readiness Progress Card
         _buildCostReadinessCard(
           tokens: tokens,
@@ -427,6 +441,310 @@ class _ProcurementDashboardScreenState
           showBranchFilter: false,
         ),
       ],
+    );
+  }
+
+  Widget _buildPeriodSelector(IcareSurfaceTokens tokens) {
+    const periods = [
+      ('today', 'Today'),
+      ('month', 'This Month'),
+      ('ytd', 'YTD'),
+      ('all', 'All-Time'),
+    ];
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: tokens.surfaceSubtle,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: tokens.borderSubtle),
+      ),
+      child: Wrap(
+        spacing: 2,
+        runSpacing: 2,
+        children: periods.map((p) {
+          final selected = _selectedPeriod == p.$1;
+          return InkWell(
+            onTap: () {
+              if (_selectedPeriod == p.$1) return;
+              setState(() => _selectedPeriod = p.$1);
+              _loadData();
+            },
+            borderRadius: BorderRadius.circular(6),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: selected ? tokens.brandPrimaryDark : Colors.transparent,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                p.$2,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? Colors.white : tokens.textSecondary,
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  Widget _buildActionQueueStrip({
+    required IcareSurfaceTokens tokens,
+    required bool isMobile,
+  }) {
+    final pendingCounts = Map<String, dynamic>.from(
+      (_overview['pending_counts'] as Map?) ?? const {},
+    );
+    final reqCount = (_overview['pending_requisitions_count'] as num?)?.toInt() ??
+        (pendingCounts['requisitions'] as num?)?.toInt() ??
+        0;
+    final trfCount = (_overview['pending_transfers_count'] as num?)?.toInt() ??
+        (pendingCounts['transfer_requests'] as num?)?.toInt() ??
+        0;
+    final adjCount = (_overview['pending_adjustments_count'] as num?)?.toInt() ??
+        (pendingCounts['write_off_requests'] as num?)?.toInt() ??
+        0;
+    final lowStockAlerts =
+        (_overview['low_stock_alerts'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+
+    Widget queueTile({
+      required String label,
+      required int count,
+      required String actionLabel,
+      required IconData icon,
+      required Color accent,
+      required VoidCallback onTap,
+      required double width,
+    }) {
+      final hasItems = count > 0;
+      return SizedBox(
+        width: width,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: tokens.surface,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: hasItems ? accent.withValues(alpha: 0.55) : tokens.borderSubtle,
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: hasItems
+                        ? accent.withValues(alpha: 0.14)
+                        : tokens.surfaceSubtle,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(
+                    icon,
+                    size: 18,
+                    color: hasItems ? accent : tokens.textMuted,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '$count',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: hasItems ? accent : tokens.textPrimary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: tokens.textPrimary,
+                        ),
+                      ),
+                      Text(
+                        actionLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11, color: tokens.textMuted),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right, size: 18, color: tokens.textMuted),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cols = constraints.maxWidth >= 960
+            ? 4
+            : (constraints.maxWidth >= 560 ? 2 : 1);
+        final cardW = (constraints.maxWidth - (cols - 1) * 12) / cols;
+        return Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            queueTile(
+              label: 'Pending Branch Requisitions',
+              count: reqCount,
+              actionLabel: 'Review requisitions',
+              icon: Icons.assignment_outlined,
+              accent: tokens.warningDot,
+              width: cardW,
+              onTap: () => _openAssetHub(tabIndex: 3, hoStockSection: 2),
+            ),
+            queueTile(
+              label: 'Pending Stock Transfers',
+              count: trfCount,
+              actionLabel: 'Approve transfers',
+              icon: Icons.local_shipping_outlined,
+              accent: tokens.infoDot,
+              width: cardW,
+              onTap: () => _openAssetHub(tabIndex: 3, hoStockSection: 1),
+            ),
+            queueTile(
+              label: 'Pending Stock Adjustments',
+              count: adjCount,
+              actionLabel: 'Review write-offs',
+              icon: Icons.rule_outlined,
+              accent: tokens.dangerDot,
+              width: cardW,
+              onTap: () => _openAssetHub(tabIndex: 3, hoStockSection: 3),
+            ),
+            queueTile(
+              label: 'Low-Stock SKUs',
+              count: lowStockAlerts.length,
+              actionLabel: 'Inspect reorder alerts',
+              icon: Icons.inventory_outlined,
+              accent: lowStockAlerts.isNotEmpty
+                  ? tokens.dangerDot
+                  : tokens.successDot,
+              width: cardW,
+              onTap: () => _showLowStockDialog(tokens, lowStockAlerts),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _showLowStockDialog(
+    IcareSurfaceTokens tokens,
+    List<Map<String, dynamic>> alerts,
+  ) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: tokens.surfaceElevated,
+        title: Text(
+          'Low-Stock Reorder Alerts (${alerts.length})',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w800,
+            color: tokens.textPrimary,
+          ),
+        ),
+        content: SizedBox(
+          width: 480,
+          child: alerts.isEmpty
+              ? Text(
+                  'All tracked SKUs are currently above their reorder levels.',
+                  style: TextStyle(fontSize: 13, color: tokens.textMuted),
+                )
+              : ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 360),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: alerts.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemBuilder: (_, idx) {
+                      final a = alerts[idx];
+                      final avail = (a['available_qty'] as num?)?.toInt() ?? 0;
+                      final rl = (a['reorder_level'] as num?)?.toInt() ?? 0;
+                      return Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: tokens.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: avail == 0
+                                ? tokens.dangerBorder
+                                : tokens.warningBorder,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${a['item_name'] ?? 'Item'} (${a['sku_code'] ?? ''})',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: tokens.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${a['location_name'] ?? 'Location'} · Available: $avail vs Reorder Level: $rl',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: avail == 0
+                                    ? tokens.dangerText
+                                    : tokens.warningText,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+          OutlinedButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              ref.read(activeCoPageProvider.notifier).state = 'Stock Inventory';
+            },
+            child: const Text('Open Stock Inventory'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _openAssetHub(tabIndex: 3, hoStockSection: 0);
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: tokens.brandPrimaryDark,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Open HO Warehouse'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -479,25 +797,27 @@ class _ProcurementDashboardScreenState
                     ),
                   ),
                   const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Supplier Cost Readiness ($configured / $total SKUs configured • $pct%)',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                          color: tokens.textPrimary,
+                  Flexible(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Supplier Cost Readiness ($configured / $total SKUs configured • $pct%)',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: tokens.textPrimary,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        complete
-                            ? 'All active catalog items have verified wholesale supplier costs for live P&L margin reporting.'
-                            : '$pending SKUs currently awaiting wholesale supplier cost entry in Master Catalog & Pricing.',
-                        style: TextStyle(fontSize: 12, color: tokens.textMuted),
-                      ),
-                    ],
+                        const SizedBox(height: 2),
+                        Text(
+                          complete
+                              ? 'All active catalog items have verified wholesale supplier costs for live P&L margin reporting.'
+                              : '$pending SKUs currently awaiting wholesale supplier cost entry in Master Catalog & Pricing.',
+                          style: TextStyle(fontSize: 12, color: tokens.textMuted),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),

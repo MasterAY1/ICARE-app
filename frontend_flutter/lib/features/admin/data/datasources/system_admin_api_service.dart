@@ -1,12 +1,19 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/network/api_client.dart';
+import '../models/admin_dashboard_models.dart';
 
 final systemControlRefreshSignalProvider = StateProvider<int>((ref) => 0);
 
 final systemAdminApiServiceProvider = Provider<SystemAdminApiService>((ref) {
   final client = ref.watch(apiClientProvider);
   return SystemAdminApiService(client);
+});
+
+final systemTelemetryProvider =
+    FutureProvider.autoDispose<SystemTelemetryModel>((ref) async {
+  final api = ref.watch(systemAdminApiServiceProvider);
+  return api.getSystemTelemetry();
 });
 
 /// Unified API service powering the Super Admin & Admin System Control Hub.
@@ -681,5 +688,12 @@ class SystemAdminApiService {
       },
     );
     return Map<String, dynamic>.from(res.data as Map);
+  }
+
+  Future<SystemTelemetryModel> getSystemTelemetry() async {
+    final res = await _client.get('/api/v1/admin/system/telemetry');
+    return SystemTelemetryModel.fromJson(
+      Map<String, dynamic>.from(res.data as Map),
+    );
   }
 }

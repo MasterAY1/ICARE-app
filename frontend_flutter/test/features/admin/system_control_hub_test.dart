@@ -18,6 +18,7 @@ import 'package:frontend_flutter/core/offline/offline_database_service.dart';
 import 'package:frontend_flutter/core/theme/icare_theme.dart';
 import 'package:frontend_flutter/core/theme/theme_controller.dart';
 import 'package:frontend_flutter/features/admin/data/datasources/system_admin_api_service.dart';
+import 'package:frontend_flutter/features/admin/data/models/admin_dashboard_models.dart';
 import 'package:frontend_flutter/features/admin/presentation/system_control_screen.dart';
 import 'package:frontend_flutter/features/procurement/data/datasources/procurement_api_service.dart';
 
@@ -127,6 +128,20 @@ class _FakeSystemAdminApi extends SystemAdminApiService {
           : const [],
     };
   }
+
+  @override
+  Future<SystemTelemetryModel> getSystemTelemetry() async =>
+      const SystemTelemetryModel(
+        projectionEngineStatus: 'Live (12 ms)',
+        pendingEventBacklog: 0,
+        offlineDeviceSyncStatus: '2/2 Field Branches EOD Closed',
+        databaseCluster: 'Connected (12 ms)',
+        immutableAuditState: 'Verified Balanced (188 ledger rows)',
+        totalLedgerEntries: 188,
+        ledgerVariance: 0.0,
+        ledgerBalanced: true,
+        dbLatencyMs: 12.0,
+      );
 
   @override
   Future<Map<String, dynamic>> getApprovalsSummary({String? branchId}) async {
@@ -329,7 +344,13 @@ class _FakeProcurementApi extends ProcurementApiService {
   _FakeProcurementApi(super.client);
 
   @override
-  Future<Map<String, dynamic>> getOverview({String? branchId}) async {
+  Future<Map<String, dynamic>> getOverview({
+    String? branchId,
+    String period = 'all',
+    int? year,
+    int? month,
+    String? businessDate,
+  }) async {
     return {
       'catalog_items': [
         {

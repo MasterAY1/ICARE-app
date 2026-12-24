@@ -18,6 +18,8 @@ class TestRBACScopeService(unittest.TestCase):
         self.assertEqual(RBACScopeService.normalize_role("Area Manager"), "Area Manager")
         self.assertEqual(RBACScopeService.normalize_role("Account Manager"), "Account Manager")
         self.assertEqual(RBACScopeService.normalize_role("Accountant"), "Account Manager")
+        self.assertEqual(RBACScopeService.normalize_role("Finance Manager"), "Account Manager")
+        self.assertEqual(RBACScopeService.normalize_role("FINANCE_MANAGER"), "Account Manager")
         self.assertEqual(RBACScopeService.normalize_role("Admin"), "Admin")
         self.assertEqual(RBACScopeService.normalize_role("Director"), "Director")
 
@@ -79,7 +81,21 @@ class TestRBACScopeService(unittest.TestCase):
 
         admin_items = RBACScopeService.get_permitted_menu_items("Admin")
         self.assertIn("User Management", admin_items)
-        self.assertIn("Withdrawal Operations", admin_items)
+        self.assertIn("System Control", admin_items)
+        self.assertNotIn("Withdrawal Operations", admin_items)
+
+        fin_items = RBACScopeService.get_permitted_menu_items("Finance Manager")
+        self.assertEqual(
+            fin_items,
+            [
+                "Dashboard",
+                "Master Cashbook",
+                "Audit Ledger",
+                "Stock Inventory",
+                "Overdues & Recoveries",
+                "Reports & Export",
+            ],
+        )
 
     def test_apply_scope_to_query_fail_closed_unassigned_am(self):
         query = MagicMock()

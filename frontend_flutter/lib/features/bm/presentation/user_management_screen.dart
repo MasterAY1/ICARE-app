@@ -146,7 +146,15 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
       ];
     }
 
-    if (!tabs.contains(_activeTab)) {
+    final targetTab = ref.watch(umTargetTabProvider);
+    if (targetTab != null && tabs.contains(targetTab)) {
+      _activeTab = targetTab;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ref.read(umTargetTabProvider) == targetTab) {
+          ref.read(umTargetTabProvider.notifier).state = null;
+        }
+      });
+    } else if (!tabs.contains(_activeTab)) {
       _activeTab = tabs.first;
     }
 

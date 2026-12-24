@@ -20,7 +20,21 @@ import '../../../core/widgets/icare_card.dart';
 import '../../../core/widgets/icare_data_table.dart';
 import '../../../core/widgets/icare_metric_card.dart';
 import '../../../core/widgets/icare_status_badge.dart';
-import 'widgets/bm_analytics_charts.dart';
+
+TextStyle bmTabularStyle({
+  double fontSize = 13,
+  FontWeight fontWeight = FontWeight.w600,
+  Color? color,
+  double? letterSpacing,
+}) {
+  return TextStyle(
+    fontSize: fontSize,
+    fontWeight: fontWeight,
+    color: color,
+    letterSpacing: letterSpacing,
+    fontFeatures: const [FontFeature.tabularFigures()],
+  );
+}
 
 final bmDashboardDataProvider = FutureProvider.autoDispose<BmDashboardDataModel>((ref) async {
   // Retain data in memory for 60 seconds after unmount to prevent tab-switching refetches
@@ -477,8 +491,6 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
             if (_mobileSectionTab == 'Overview' || _mobileSectionTab == 'All') ...[
               _buildBranchSummary(data.branchSummary),
               const SizedBox(height: 14),
-              BmDashboardAnalyticsSection(data: data),
-              const SizedBox(height: 14),
               _buildBranchCashPosition(data.branchCashPosition),
               const SizedBox(height: 16),
             ],
@@ -494,10 +506,6 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
             // 3. Section A: Branch Summary
             _buildBranchSummary(data.branchSummary),
             const SizedBox(height: 20),
-
-            // 3.5 Live BM Comparative Analytics
-            BmDashboardAnalyticsSection(data: data),
-            const SizedBox(height: 24),
 
             // 4. Section B: Officer Collection Status Grid
             _buildOfficerCollectionStatus(data.officerCollectionStatus, isMobile),
@@ -733,6 +741,7 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
   Widget _buildHeroCard(BmDashboardDataModel data, bool isMobile) {
     final tokens = IcareSurfaceTokens.of(context);
     final closingCash = data.branchCashPosition.closingBalance;
+    final bankBalance = data.branchCashPosition.bankBalance;
     final isBalanced = data.branchCashPosition.status == 'Balanced';
     final collectionToday = data.branchSummary.collectionToday;
     final activeSavings = data.branchSummary.activeSavings;
@@ -832,18 +841,88 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
             ],
           ),
           SizedBox(height: isMobile ? 8 : 12),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              CurrencyFormatter.format(closingCash),
-              style: bmTabularStyle(
-                color: Colors.white,
-                fontSize: isMobile ? 23 : 28,
-                fontWeight: FontWeight.w900,
-                letterSpacing: -0.5,
+          Wrap(
+            spacing: isMobile ? 16 : 28,
+            runSpacing: 10,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.end,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'VAULT CASH (PHYSICAL)',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.72),
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.5,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      CurrencyFormatter.format(closingCash),
+                      style: bmTabularStyle(
+                        color: Colors.white,
+                        fontSize: isMobile ? 22 : 27,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -0.5,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'BRANCH BANK BALANCE',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.72),
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.5,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      CurrencyFormatter.format(bankBalance),
+                      style: bmTabularStyle(
+                        color: const Color(0xFFD1FAE5),
+                        fontSize: isMobile ? 19 : 23,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              OutlinedButton.icon(
+                onPressed: () {
+                  ref.read(activeCoPageProvider.notifier).state = 'Master Cashbook';
+                },
+                icon: const Icon(Icons.menu_book_outlined, size: 15, color: Colors.white),
+                label: const Text(
+                  'Master Cashbook',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  side: BorderSide(color: Colors.white.withValues(alpha: 0.4)),
+                  backgroundColor: Colors.white.withValues(alpha: 0.12),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                ),
+              ),
+            ],
           ),
           SizedBox(height: isMobile ? 10 : 14),
           Container(

@@ -39,18 +39,22 @@ class RBACScopeService:
 
     ROLE_NAVIGATION = {
         "CO": [
-            "Dashboard", "Loan Origination", "Collections", "Withdrawal Operations", "Portfolio",
-            "CO Cashbook"
+            "Dashboard", "Loan Origination", "Collections", "Withdrawal Operations",
+            "Portfolio", "Overdues & Recoveries", "CO Cashbook"
         ],
         "Branch Manager": [
-            "Dashboard", "Portfolio", "Groups & Members", "Stock Inventory", "Master Cashbook", "User Management", "Audit Ledger", "Reports & Export"
-        ],
-        "Area Manager": [
-            "Dashboard", "Portfolio", "Groups & Members", "Stock Inventory", "Master Cashbook", "CO Cashbook", "User Management",
+            "Dashboard", "Withdrawal Operations", "Portfolio", "Overdues & Recoveries",
+            "Groups & Members", "Stock Inventory", "Master Cashbook", "User Management",
             "Audit Ledger", "Reports & Export"
         ],
+        "Area Manager": [
+            "Dashboard", "Stock Inventory", "Portfolio", "Overdues & Recoveries",
+            "Groups & Members", "Master Cashbook", "Branch Onboarding",
+            "B/F Cutover Workbench", "User Management", "Audit Ledger", "Reports & Export"
+        ],
         "Account Manager": [
-            "Dashboard", "Stock Inventory", "Master Cashbook", "Reports & Export"
+            "Dashboard", "Master Cashbook", "Audit Ledger", "Stock Inventory",
+            "Overdues & Recoveries", "Reports & Export"
         ],
         "Procurement Officer": [
             "Dashboard", "Asset & Procurement", "Stock Inventory"
@@ -59,15 +63,17 @@ class RBACScopeService:
             "Dashboard", "User Management", "Workforce Logs"
         ],
         "Auditor": [
-            "Dashboard", "Asset & Procurement", "Portfolio", "Groups & Members", "Stock Inventory", "Master Cashbook", "Audit Ledger", "Reports & Export"
+            "Dashboard", "Asset & Procurement", "Stock Inventory", "Overdues & Recoveries",
+            "Groups & Members", "Master Cashbook", "Audit Ledger", "Reports & Export"
         ],
         "Admin": [
-            "Dashboard", "Asset & Procurement", "Portfolio", "Groups & Members", "Stock Inventory", "Loan Origination", "Collections", "Withdrawal Operations", "Legacy LAPS Migration", "CO Cashbook",
-            "Master Cashbook", "User Management", "Audit Ledger",
-            "Reports & Export"
+            "Dashboard", "System Control", "Asset & Procurement", "Stock Inventory",
+            "Overdues & Recoveries", "Groups & Members", "Master Cashbook",
+            "Branch Onboarding", "B/F Cutover Workbench", "User Management",
+            "Audit Ledger", "Reports & Export"
         ],
         "Director": [
-            "Dashboard", "Portfolio", "Stock Inventory", "Loan Origination", "Collections", "Withdrawal Operations",
+            "Dashboard", "Asset & Procurement", "Stock Inventory", "Overdues & Recoveries",
             "Audit Ledger", "Reports & Export"
         ]
     }
@@ -90,6 +96,9 @@ class RBACScopeService:
         "ACCOUNT MANAGER": "Account Manager",
         "ACCOUNT_MANAGER": "Account Manager",
         "ACCOUNTANT": "Account Manager",
+        "FINANCE MANAGER": "Account Manager",
+        "FINANCE_MANAGER": "Account Manager",
+        "FINANCE": "Account Manager",
         "PROCUREMENT OFFICER": "Procurement Officer",
         "PROCUREMENT_OFFICER": "Procurement Officer",
         "PROCUREMENT": "Procurement Officer",

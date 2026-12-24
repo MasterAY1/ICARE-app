@@ -661,3 +661,360 @@ class OverdueRecoveriesAuditResponseModel {
     );
   }
 }
+
+class AuditCommandBranchOption {
+  final String branchId;
+  final String name;
+  final String areaName;
+
+  const AuditCommandBranchOption({
+    required this.branchId,
+    required this.name,
+    required this.areaName,
+  });
+
+  factory AuditCommandBranchOption.fromJson(Map<String, dynamic> json) {
+    return AuditCommandBranchOption(
+      branchId: json['branch_id']?.toString() ?? '',
+      name: json['name']?.toString() ?? 'Branch',
+      areaName: json['area_name']?.toString() ?? 'Assigned Region',
+    );
+  }
+}
+
+class AuditCommandSixWayWatch {
+  final int totalBranches;
+  final int balancedBranches;
+  final int unbalancedBranches;
+  final bool institutionGlBalanced;
+  final double institutionGlVariance;
+  final double ledgerVarianceExposure;
+
+  const AuditCommandSixWayWatch({
+    required this.totalBranches,
+    required this.balancedBranches,
+    required this.unbalancedBranches,
+    required this.institutionGlBalanced,
+    required this.institutionGlVariance,
+    required this.ledgerVarianceExposure,
+  });
+
+  factory AuditCommandSixWayWatch.fromJson(Map<String, dynamic> json) {
+    return AuditCommandSixWayWatch(
+      totalBranches: (json['total_branches'] as num?)?.toInt() ?? 0,
+      balancedBranches: (json['balanced_branches'] as num?)?.toInt() ?? 0,
+      unbalancedBranches: (json['unbalanced_branches'] as num?)?.toInt() ?? 0,
+      institutionGlBalanced: json['institution_gl_balanced'] != false,
+      institutionGlVariance:
+          (json['institution_gl_variance'] as num?)?.toDouble() ?? 0.0,
+      ledgerVarianceExposure:
+          (json['ledger_variance_exposure'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+}
+
+class AuditCommandExceptionsSummary {
+  final int totalOpen;
+  final int criticalCount;
+  final int warningCount;
+  final int infoCount;
+  final double totalExposure;
+
+  const AuditCommandExceptionsSummary({
+    required this.totalOpen,
+    required this.criticalCount,
+    required this.warningCount,
+    required this.infoCount,
+    required this.totalExposure,
+  });
+
+  factory AuditCommandExceptionsSummary.fromJson(Map<String, dynamic> json) {
+    return AuditCommandExceptionsSummary(
+      totalOpen: (json['total_open'] as num?)?.toInt() ?? 0,
+      criticalCount: (json['critical_count'] as num?)?.toInt() ?? 0,
+      warningCount: (json['warning_count'] as num?)?.toInt() ?? 0,
+      infoCount: (json['info_count'] as num?)?.toInt() ?? 0,
+      totalExposure: (json['total_exposure'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+}
+
+class AuditCommandReversalsSummary {
+  final int total;
+  final int pending;
+  final int approved;
+  final int rejected;
+
+  const AuditCommandReversalsSummary({
+    required this.total,
+    required this.pending,
+    required this.approved,
+    required this.rejected,
+  });
+
+  factory AuditCommandReversalsSummary.fromJson(Map<String, dynamic> json) {
+    return AuditCommandReversalsSummary(
+      total: (json['total'] as num?)?.toInt() ?? 0,
+      pending: (json['pending'] as num?)?.toInt() ?? 0,
+      approved: (json['approved'] as num?)?.toInt() ?? 0,
+      rejected: (json['rejected'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class AuditCommandEodCompliance {
+  final int branchesWithUnclosedEod;
+  final int totalUnclosedPriorEodDays;
+  final int totalBranches;
+
+  const AuditCommandEodCompliance({
+    required this.branchesWithUnclosedEod,
+    required this.totalUnclosedPriorEodDays,
+    required this.totalBranches,
+  });
+
+  factory AuditCommandEodCompliance.fromJson(Map<String, dynamic> json) {
+    return AuditCommandEodCompliance(
+      branchesWithUnclosedEod:
+          (json['branches_with_unclosed_eod'] as num?)?.toInt() ?? 0,
+      totalUnclosedPriorEodDays:
+          (json['total_unclosed_prior_eod_days'] as num?)?.toInt() ?? 0,
+      totalBranches: (json['total_branches'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class AuditCommandBranchMatrixRow {
+  final String branchId;
+  final String branchName;
+  final String areaName;
+  final String sixWayStatus;
+  final int checksPassed;
+  final int checksTotal;
+  final double vaultVariance;
+  final double bankVariance;
+  final double loanVariance;
+  final double savingsVariance;
+  final double lapsVariance;
+  final double trialBalanceVariance;
+  final double cashBankVariance;
+  final double ledgerVarianceExposure;
+  final int openExceptions;
+  final int criticalExceptions;
+  final int warningExceptions;
+  final int pendingReversals;
+  final String eodStatus;
+  final String eodLabel;
+  final int unclosedPriorDays;
+  final String monthlyCloseStatus;
+  final String monthlyCloseLabel;
+
+  const AuditCommandBranchMatrixRow({
+    required this.branchId,
+    required this.branchName,
+    required this.areaName,
+    required this.sixWayStatus,
+    required this.checksPassed,
+    required this.checksTotal,
+    required this.vaultVariance,
+    required this.bankVariance,
+    required this.loanVariance,
+    required this.savingsVariance,
+    required this.lapsVariance,
+    required this.trialBalanceVariance,
+    required this.cashBankVariance,
+    required this.ledgerVarianceExposure,
+    required this.openExceptions,
+    required this.criticalExceptions,
+    required this.warningExceptions,
+    required this.pendingReversals,
+    required this.eodStatus,
+    required this.eodLabel,
+    required this.unclosedPriorDays,
+    required this.monthlyCloseStatus,
+    required this.monthlyCloseLabel,
+  });
+
+  bool get isBalanced => sixWayStatus == 'BALANCED';
+
+  factory AuditCommandBranchMatrixRow.fromJson(Map<String, dynamic> json) {
+    return AuditCommandBranchMatrixRow(
+      branchId: json['branch_id']?.toString() ?? '',
+      branchName: json['branch_name']?.toString() ?? 'Branch',
+      areaName: json['area_name']?.toString() ?? 'Assigned Region',
+      sixWayStatus: json['six_way_status']?.toString() ?? 'VARIANCE',
+      checksPassed: (json['checks_passed'] as num?)?.toInt() ?? 0,
+      checksTotal: (json['checks_total'] as num?)?.toInt() ?? 6,
+      vaultVariance: (json['vault_variance'] as num?)?.toDouble() ?? 0.0,
+      bankVariance: (json['bank_variance'] as num?)?.toDouble() ?? 0.0,
+      loanVariance: (json['loan_variance'] as num?)?.toDouble() ?? 0.0,
+      savingsVariance: (json['savings_variance'] as num?)?.toDouble() ?? 0.0,
+      lapsVariance: (json['laps_variance'] as num?)?.toDouble() ?? 0.0,
+      trialBalanceVariance:
+          (json['trial_balance_variance'] as num?)?.toDouble() ?? 0.0,
+      cashBankVariance: (json['cash_bank_variance'] as num?)?.toDouble() ?? 0.0,
+      ledgerVarianceExposure:
+          (json['ledger_variance_exposure'] as num?)?.toDouble() ?? 0.0,
+      openExceptions: (json['open_exceptions'] as num?)?.toInt() ?? 0,
+      criticalExceptions: (json['critical_exceptions'] as num?)?.toInt() ?? 0,
+      warningExceptions: (json['warning_exceptions'] as num?)?.toInt() ?? 0,
+      pendingReversals: (json['pending_reversals'] as num?)?.toInt() ?? 0,
+      eodStatus: json['eod_status']?.toString() ?? 'OPEN',
+      eodLabel: json['eod_label']?.toString() ?? 'Open',
+      unclosedPriorDays: (json['unclosed_prior_days'] as num?)?.toInt() ?? 0,
+      monthlyCloseStatus: json['monthly_close_status']?.toString() ?? 'DRAFT',
+      monthlyCloseLabel: json['monthly_close_label']?.toString() ?? 'Draft',
+    );
+  }
+}
+
+class AuditCommandAlertItem {
+  final String severity;
+  final String category;
+  final String branchId;
+  final String branchName;
+  final String title;
+  final String detail;
+  final double amount;
+  final int count;
+
+  const AuditCommandAlertItem({
+    required this.severity,
+    required this.category,
+    required this.branchId,
+    required this.branchName,
+    required this.title,
+    required this.detail,
+    required this.amount,
+    required this.count,
+  });
+
+  factory AuditCommandAlertItem.fromJson(Map<String, dynamic> json) {
+    return AuditCommandAlertItem(
+      severity: json['severity']?.toString() ?? 'Info',
+      category: json['category']?.toString() ?? 'Control',
+      branchId: json['branch_id']?.toString() ?? '',
+      branchName: json['branch_name']?.toString() ?? 'Branch',
+      title: json['title']?.toString() ?? '',
+      detail: json['detail']?.toString() ?? '',
+      amount: (json['amount'] as num?)?.toDouble() ?? 0.0,
+      count: (json['count'] as num?)?.toInt() ?? 1,
+    );
+  }
+}
+
+class AuditCommandReversalItem {
+  final String id;
+  final String branchId;
+  final String branchName;
+  final String recordId;
+  final String recordType;
+  final String reason;
+  final String status;
+  final String requestedBy;
+  final String? reviewedBy;
+  final String? approvalDate;
+  final String createdAt;
+
+  const AuditCommandReversalItem({
+    required this.id,
+    required this.branchId,
+    required this.branchName,
+    required this.recordId,
+    required this.recordType,
+    required this.reason,
+    required this.status,
+    required this.requestedBy,
+    this.reviewedBy,
+    this.approvalDate,
+    required this.createdAt,
+  });
+
+  factory AuditCommandReversalItem.fromJson(Map<String, dynamic> json) {
+    return AuditCommandReversalItem(
+      id: json['id']?.toString() ?? '',
+      branchId: json['branch_id']?.toString() ?? '',
+      branchName: json['branch_name']?.toString() ?? 'Branch',
+      recordId: json['record_id']?.toString() ?? '',
+      recordType: json['record_type']?.toString() ?? 'Transaction',
+      reason: json['reason']?.toString() ?? '',
+      status: json['status']?.toString() ?? 'PENDING',
+      requestedBy: json['requested_by']?.toString() ?? 'Staff',
+      reviewedBy: json['reviewed_by']?.toString(),
+      approvalDate: json['approval_date']?.toString(),
+      createdAt: json['created_at']?.toString() ?? '',
+    );
+  }
+}
+
+class AuditCommandSummaryModel {
+  final String period;
+  final String periodLabel;
+  final List<String> areaOptions;
+  final List<AuditCommandBranchOption> branchOptions;
+  final AuditCommandSixWayWatch sixWayWatch;
+  final AuditCommandExceptionsSummary exceptionsSummary;
+  final AuditCommandReversalsSummary reversalsSummary;
+  final AuditCommandEodCompliance eodCompliance;
+  final List<AuditCommandBranchMatrixRow> branchMatrix;
+  final List<AuditCommandAlertItem> exceptionAlerts;
+  final List<AuditCommandReversalItem> recentReversals;
+
+  const AuditCommandSummaryModel({
+    required this.period,
+    required this.periodLabel,
+    required this.areaOptions,
+    required this.branchOptions,
+    required this.sixWayWatch,
+    required this.exceptionsSummary,
+    required this.reversalsSummary,
+    required this.eodCompliance,
+    required this.branchMatrix,
+    required this.exceptionAlerts,
+    required this.recentReversals,
+  });
+
+  factory AuditCommandSummaryModel.fromJson(Map<String, dynamic> json) {
+    final pMeta = json['period_meta'] as Map<String, dynamic>? ?? const {};
+    final filters = json['filters'] as Map<String, dynamic>? ?? const {};
+    return AuditCommandSummaryModel(
+      period: json['period']?.toString() ?? 'today',
+      periodLabel: pMeta['label']?.toString() ?? 'Today',
+      areaOptions: (filters['areas'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      branchOptions: (filters['branches'] as List<dynamic>? ?? const [])
+          .whereType<Map>()
+          .map((e) =>
+              AuditCommandBranchOption.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+      sixWayWatch: AuditCommandSixWayWatch.fromJson(
+        json['six_way_watch'] as Map<String, dynamic>? ?? const {},
+      ),
+      exceptionsSummary: AuditCommandExceptionsSummary.fromJson(
+        json['exceptions_summary'] as Map<String, dynamic>? ?? const {},
+      ),
+      reversalsSummary: AuditCommandReversalsSummary.fromJson(
+        json['reversals_summary'] as Map<String, dynamic>? ?? const {},
+      ),
+      eodCompliance: AuditCommandEodCompliance.fromJson(
+        json['eod_compliance'] as Map<String, dynamic>? ?? const {},
+      ),
+      branchMatrix: (json['branch_matrix'] as List<dynamic>? ?? const [])
+          .whereType<Map>()
+          .map((e) => AuditCommandBranchMatrixRow.fromJson(
+              Map<String, dynamic>.from(e)))
+          .toList(),
+      exceptionAlerts: (json['exception_alerts'] as List<dynamic>? ?? const [])
+          .whereType<Map>()
+          .map((e) =>
+              AuditCommandAlertItem.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+      recentReversals: (json['recent_reversals'] as List<dynamic>? ?? const [])
+          .whereType<Map>()
+          .map((e) =>
+              AuditCommandReversalItem.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+    );
+  }
+}

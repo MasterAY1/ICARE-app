@@ -161,6 +161,163 @@ class AreaManagerService:
         return "Assigned Region"
 
     @classmethod
+    def get_area_period_rankings(
+        cls,
+        uow: UnitOfWork,
+        am_user_id: str,
+        *,
+        period: str = "today",
+        year: Optional[int] = None,
+        month: Optional[int] = None,
+        business_date: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Computes Area-scoped Branch and Credit Officer rankings using the 6-pillar
+        peer scorecard (25/25/20/15/10/5, Client Compliance lowest).
+        Salary-linked bonus target fields are strictly stripped.
+        """
+        from services.institution_performance_service import InstitutionPerformanceService
+
+        _BONUS_KEYS = (
+            "disbursement_target",
+            "monthly_target",
+            "target_achievement_pct",
+            "bonus_qualified",
+            "months_bonus_met",
+        )
+        assigned = cls.get_assigned_branches(uow, am_user_id)
+        assigned_bids = {str(b["branch_id"]) for b in assigned if b.get("branch_id")}
+        resolved_area = cls.resolve_area_name(
+            uow,
+            am_user_id=am_user_id,
+            branch_id=next(iter(assigned_bids), None),
+        )
+        p_win = InstitutionPerformanceService.resolve_period_window(
+            period=period,
+            year=year,
+            month=month,
+            business_date=business_date,
+        )
+        if not assigned_bids:
+            return {
+                "area_name": resolved_area,
+                "period": p_win["period"],
+                "period_label": p_win["label"],
+                "branch_rankings": [],
+                "officer_rankings": [],
+                "show_bonus_targets": False,
+            }
+
+        b_res = InstitutionPerformanceService.get_branch_performance_rankings(
+            uow,
+            year=p_win["year"],
+            month=p_win["month"],
+            period=p_win["period"],
+            business_date=business_date,
+        )
+        o_res = InstitutionPerformanceService.get_officer_performance_rankings(
+            uow,
+            year=p_win["year"],
+            month=p_win["month"],
+            period=p_win["period"],
+            business_date=business_date,
+        )
+
+        # Scope strictly to AM's assigned branches and re-rank #1..N within the Area
+        raw_branches = [
+            {k: v for k, v in b.items() if k not in _BONUS_KEYS}
+            for b in (b_res.get("rankings") or [])
+            if isinstance(b, dict) and str(b.get("branch_id") or "") in assigned_bids
+        ]
+        max_b_disb = max([float(b.get("disb_principal") or 0.0) for b in raw_branches] or [0.0])
+        max_b_col = max([float(b.get("collected_amount") or 0.0) for b in raw_branches] or [0.0])
+        max_b_growth = max([max(0, int(b.get("net_member_growth") or 0)) for b in raw_branches] or [0])
+        max_b_sav = max([max(0.0, float(b.get("period_net_savings") or 0.0)) for b in raw_branches] or [0.0])
+        max_b_assets = max([float(b.get("assets_sold_value") or 0.0) for b in raw_branches] or [0.0])
+        for b in raw_branches:
+            prev_sc = b.get("scorecard") or {}
+            sc = InstitutionPerformanceService._compute_six_pillar_scorecard(
+                disb_principal=float(b.get("disb_principal") or 0.0),
+                max_disb=max_b_disb,
+                overdue_recovery_score=float(prev_sc.get("overdue_recovery_score") or prev_sc.get("par_recovery_score") or 0.0),
+                par_sub_score=float(prev_sc.get("par_score") or 0.0),
+                collected_amount=float(b.get("collected_amount") or 0.0),
+                expected_repayment=float(b.get("expected_repayment") or 0.0),
+                max_collected=max_b_col,
+                net_member_growth=int(b.get("net_member_growth") or 0),
+                max_pos_growth=max_b_growth,
+                period_net_savings=float(b.get("period_net_savings") or 0.0),
+                max_pos_savings=max_b_sav,
+                assets_sold_value=float(b.get("assets_sold_value") or 0.0),
+                max_assets_val=max_b_assets,
+                compliance_pct=float(b.get("compliance_pct") or 0.0),
+            )
+            b["scorecard"] = sc
+            b["composite_score"] = sc["composite_score"]
+        raw_branches.sort(
+            key=lambda x: (
+                float(x.get("composite_score") or 0.0),
+                1 if x.get("zero_overdue_champion") else 0,
+                1 if x.get("prevention_tier") == "FULLY_RECOVERED" else 0,
+                float(x.get("disb_principal") or 0.0),
+            ),
+            reverse=True,
+        )
+        for i, b in enumerate(raw_branches, start=1):
+            b["rank"] = i
+
+        raw_officers = [
+            {k: v for k, v in o.items() if k not in _BONUS_KEYS}
+            for o in (o_res.get("rankings") or [])
+            if isinstance(o, dict) and str(o.get("branch_id") or "") in assigned_bids
+        ]
+        max_o_disb = max([float(o.get("disb_principal") or 0.0) for o in raw_officers] or [0.0])
+        max_o_col = max([float(o.get("collected_amount") or 0.0) for o in raw_officers] or [0.0])
+        max_o_growth = max([max(0, int(o.get("net_member_growth") or 0)) for o in raw_officers] or [0])
+        max_o_sav = max([max(0.0, float(o.get("period_net_savings") or 0.0)) for o in raw_officers] or [0.0])
+        max_o_assets = max([float(o.get("assets_sold_value") or 0.0) for o in raw_officers] or [0.0])
+        for o in raw_officers:
+            prev_sc = o.get("scorecard") or {}
+            sc = InstitutionPerformanceService._compute_six_pillar_scorecard(
+                disb_principal=float(o.get("disb_principal") or 0.0),
+                max_disb=max_o_disb,
+                overdue_recovery_score=float(prev_sc.get("overdue_recovery_score") or prev_sc.get("par_recovery_score") or 0.0),
+                par_sub_score=float(prev_sc.get("par_score") or 0.0),
+                collected_amount=float(o.get("collected_amount") or 0.0),
+                expected_repayment=float(o.get("expected_repayment") or 0.0),
+                max_collected=max_o_col,
+                net_member_growth=int(o.get("net_member_growth") or 0),
+                max_pos_growth=max_o_growth,
+                period_net_savings=float(o.get("period_net_savings") or 0.0),
+                max_pos_savings=max_o_sav,
+                assets_sold_value=float(o.get("assets_sold_value") or 0.0),
+                max_assets_val=max_o_assets,
+                compliance_pct=float(o.get("compliance_pct") or 0.0),
+            )
+            o["scorecard"] = sc
+            o["composite_score"] = sc["composite_score"]
+        raw_officers.sort(
+            key=lambda x: (
+                float(x.get("composite_score") or 0.0),
+                1 if x.get("zero_overdue_champion") else 0,
+                1 if x.get("prevention_tier") == "FULLY_RECOVERED" else 0,
+                float(x.get("disb_principal") or 0.0),
+            ),
+            reverse=True,
+        )
+        for i, o in enumerate(raw_officers, start=1):
+            o["rank"] = i
+
+        return {
+            "area_name": resolved_area,
+            "period": p_win["period"],
+            "period_label": p_win["label"],
+            "branch_rankings": raw_branches,
+            "officer_rankings": raw_officers,
+            "show_bonus_targets": False,
+        }
+
+    @classmethod
     def get_regional_summary(
         cls,
         uow: UnitOfWork,

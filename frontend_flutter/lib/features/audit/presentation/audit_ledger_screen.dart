@@ -78,10 +78,18 @@ class _AuditLedgerScreenState extends ConsumerState<AuditLedgerScreen> {
     final isCo = IcareRoleUtils.isCo(user.role);
     final isBm = IcareRoleUtils.isBm(user.role);
     final isAm = IcareRoleUtils.isAm(user.role);
+    final isAccountManager = IcareRoleUtils.isAccountManager(user.role);
     final isDirector = IcareRoleUtils.isDirector(user.role);
+    final isAuditor = IcareRoleUtils.isAuditor(user.role);
     final isAdmin = IcareRoleUtils.isAdmin(user.role);
 
-    if (!isCo && !isBm && !isAm && !isDirector && !isAdmin) {
+    if (!isCo &&
+        !isBm &&
+        !isAm &&
+        !isAccountManager &&
+        !isDirector &&
+        !isAuditor &&
+        !isAdmin) {
       return IcareCard(
         topAccentColor: tokens.dangerDot,
         child: Row(
@@ -147,6 +155,35 @@ class _AuditLedgerScreenState extends ConsumerState<AuditLedgerScreen> {
         'Overdue Recoveries',
         '360° Explorer & Timeline',
       ];
+    } else if (isAccountManager) {
+      pageTitle = 'Finance Audit Ledger';
+      pageCaption =
+          'Read-only institutional verification of integrity, fees, treasury, savings, withdrawals, and collections.';
+      availableTabs = const [
+        '6-Way Integrity Match',
+        'Fees Audit',
+        'Treasury Audit',
+        'Savings Ledger',
+        'Withdrawals Audit',
+        'Collection Performance',
+      ];
+    } else if (isAuditor) {
+      pageTitle = 'Internal Audit Ledger & Verification Center';
+      pageCaption =
+          'Read-only institutional ledgers, 6-way integrity checks, exception controls, 360-degree explorer, and risk insights.';
+      availableTabs = const [
+        '6-Way Integrity Match',
+        'Fees Audit',
+        'Treasury Audit',
+        'Savings Ledger',
+        'Withdrawals Audit',
+        'Loan Portfolio',
+        'Collection Performance',
+        'Overdue Recoveries',
+        'Exception Reports',
+        '360° Explorer & Timeline',
+        'Performance Insights',
+      ];
     } else if (isDirector) {
       pageTitle = 'Executive Audit Oversight Center';
       pageCaption =
@@ -184,11 +221,22 @@ class _AuditLedgerScreenState extends ConsumerState<AuditLedgerScreen> {
       ];
     }
 
-    if (!availableTabs.contains(_activeTab)) {
+    final targetTab = ref.watch(auditTargetTabProvider);
+    if (targetTab != null && availableTabs.contains(targetTab)) {
+      _activeTab = targetTab;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ref.read(auditTargetTabProvider) == targetTab) {
+          ref.read(auditTargetTabProvider.notifier).state = null;
+        }
+      });
+    } else if (!availableTabs.contains(_activeTab)) {
       _activeTab = availableTabs.first;
     }
 
-    final metaScopeBranch = (isAdmin || isDirector || isAm) ? null : user.branchId;
+    final metaScopeBranch =
+        (isAdmin || isDirector || isAuditor || isAm || isAccountManager)
+            ? null
+            : user.branchId;
     final asyncMeta = ref.watch(auditMetaProvider(metaScopeBranch));
     final width = MediaQuery.sizeOf(context).width;
     final isMobile = width < 740;
@@ -210,7 +258,7 @@ class _AuditLedgerScreenState extends ConsumerState<AuditLedgerScreen> {
           pageCaption,
           style: TextStyle(fontSize: 13, color: tokens.textMuted),
         ),
-        if (isDirector) ...[
+        if (isDirector || isAuditor || isAccountManager) ...[
           const SizedBox(height: 12),
           IcareCard(
             topAccentColor: tokens.infoDot,
@@ -221,7 +269,11 @@ class _AuditLedgerScreenState extends ConsumerState<AuditLedgerScreen> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    'Read-Only Executive Oversight Mode: Projection repair and mutating utilities are locked for Director accounts.',
+                    isAccountManager
+                        ? 'Read-Only Finance Audit Mode: Financial verification ledgers are open across all branches. Repair utilities are restricted to Admin.'
+                        : (isAuditor
+                            ? 'Read-Only Internal Audit Mode: Institution-wide verification ledgers and controls are open. Repair utilities are restricted to Admin.'
+                            : 'Read-Only Executive Oversight Mode: Projection repair and mutating utilities are locked for Director accounts.'),
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
@@ -294,8 +346,10 @@ class _AuditLedgerScreenState extends ConsumerState<AuditLedgerScreen> {
             user: user,
             isCo: isCo,
             isAm: isAm,
+            isAccountManager: isAccountManager,
             isAdmin: isAdmin,
             isDirector: isDirector,
+            isAuditor: isAuditor,
           ),
           error: (err, _) => buildAuditErrorCard(
             context,
@@ -307,8 +361,10 @@ class _AuditLedgerScreenState extends ConsumerState<AuditLedgerScreen> {
             user: user,
             isCo: isCo,
             isAm: isAm,
+            isAccountManager: isAccountManager,
             isAdmin: isAdmin,
             isDirector: isDirector,
+            isAuditor: isAuditor,
           ),
         ),
       ],
@@ -320,10 +376,13 @@ class _AuditLedgerScreenState extends ConsumerState<AuditLedgerScreen> {
     required AuthUser user,
     required bool isCo,
     required bool isAm,
+    required bool isAccountManager,
     required bool isAdmin,
     required bool isDirector,
+    required bool isAuditor,
   }) {
-    final canSwitchBranch = isAdmin || isDirector || isAm;
+    final canSwitchBranch =
+        isAdmin || isDirector || isAuditor || isAm || isAccountManager;
     final metaBranches = meta?.branches ?? const <BranchOptionModel>[];
 
     List<String> buildBranchOptions({required bool includeAll}) {
@@ -338,7 +397,7 @@ class _AuditLedgerScreenState extends ConsumerState<AuditLedgerScreen> {
                 ? names
                 : (user.branch.isNotEmpty ? [user.branch] : <String>[]));
       }
-      if (!isAdmin && !isDirector) {
+      if (!isAdmin && !isDirector && !isAuditor && !isAccountManager) {
         if (user.branch.isNotEmpty) return [user.branch];
         return names.isNotEmpty ? [names.first] : <String>[];
       }

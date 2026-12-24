@@ -366,44 +366,29 @@ void main() {
             find.text('Regional Supervision & EOD Governance Flow'),
             findsNothing,
           );
+          expect(find.text('Area Pulse & Branches'), findsOneWidget);
+          expect(find.text('Supervisory Approvals'), findsOneWidget);
+          expect(find.text('Area Rankings'), findsOneWidget);
           expect(
             find.text('Branch Comparative Performance Analytics'),
+            findsNothing,
+          );
+          expect(
+            find.text('Supervised Branches Live Performance'),
             findsOneWidget,
           );
-          expect(find.text('Collection & Risk Mix'), findsOneWidget);
-          expect(find.text('85.0% Compliance'), findsOneWidget);
+          expect(find.text('Ikeja Branch'), findsWidgets);
 
-          // Toggle Bar Chart modes
-          await tester.ensureVisible(find.text('Disbursed vs Payoffs'));
-          await tester.tap(find.text('Disbursed vs Payoffs'));
+          // Switch to Supervisory Approvals tab and select High-Value Loans tab
+          await tester.ensureVisible(find.text('Supervisory Approvals').first);
+          await tester.tap(find.text('Supervisory Approvals').first);
           await tester.pumpAndSettle();
-          expect(find.text('Principal Disbursed'), findsOneWidget);
-
-          await tester.ensureVisible(find.text('Vault Reserve'));
-          await tester.tap(find.text('Vault Reserve'));
-          await tester.pumpAndSettle();
-          expect(find.text('Physical Vault Cash'), findsOneWidget);
-
-          // Switch to Approvals hub (via mobile switcher if compact) and select High-Value Loans tab
-          if (width < 600) {
-            await tester.ensureVisible(find.text('Approvals').first);
-            await tester.tap(find.text('Approvals').first);
-            await tester.pumpAndSettle();
-          }
           await tester.ensureVisible(find.textContaining('High-Value Loans').first);
           await tester.tap(find.textContaining('High-Value Loans').first);
           await tester.pumpAndSettle();
           expect(find.text('Chinedu Okafor'), findsWidgets);
 
           expect(tester.takeException(), isNull);
-
-          if (width < 600) {
-            await tester.ensureVisible(find.text('Branches'));
-            await tester.tap(find.text('Branches'));
-            await tester.pumpAndSettle();
-            expect(find.text('Ikeja Branch'), findsWidgets);
-            expect(tester.takeException(), isNull);
-          }
 
           _expectNoEmojis(tester);
           _expectNoInternalCodes(tester);
@@ -448,11 +433,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(tester.takeException(), isNull);
-        expect(find.text('0.0% Compliance'), findsOneWidget);
-        expect(
-          find.text('No recorded activity for this metric on the selected date'),
-          findsOneWidget,
-        );
+        expect(find.textContaining('0.0% achieved'), findsOneWidget);
         expect(find.textContaining('96.5%'), findsNothing);
         expect(find.textContaining('100.0%'), findsNothing);
         _expectNoEmojis(tester);
@@ -526,7 +507,11 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(find.text('Dashboard'), findsOneWidget);
-          expect(find.text('Portfolio'), findsOneWidget);
+          // Phase 28 removed duplicate 'Portfolio' sidebar item for Admin/Director/Auditor while keeping it for AM.
+          expect(
+            find.text('Portfolio'),
+            roleName == 'Admin' ? findsNothing : findsOneWidget,
+          );
           expect(find.text('Groups & Members'), findsOneWidget);
           expect(
             find.text('Withdrawal Operations'),

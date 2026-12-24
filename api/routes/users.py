@@ -206,6 +206,21 @@ def get_users(
     except Exception:
         extra_map = {}
 
+    dossier_ids = set()
+    if _is_admin(current_user) or _is_hr(current_user):
+        try:
+            res_prof = (
+                uow.client.table("hr_staff_profiles")
+                .select("user_id, job_title, guarantor_name, next_of_kin_name")
+                .execute()
+            )
+            for row in (getattr(res_prof, "data", None) or []):
+                uid_p = str(row.get("user_id") or "")
+                if uid_p and (row.get("job_title") or row.get("guarantor_name") or row.get("next_of_kin_name")):
+                    dossier_ids.add(uid_p)
+        except Exception:
+            dossier_ids = set()
+
     items: List[UserListItem] = []
     for u in user_dicts:
         uid = str(u.get("id") or "")
@@ -224,6 +239,7 @@ def get_users(
             is_active=bool(u.get("is_active", True)),
             created_at=str(u.get("created_at") or ""),
             last_login=str(u.get("last_login") or "Never"),
+            has_hr_dossier=(uid in dossier_ids),
             extra_fields=extra_map.get(uid),
         ))
 

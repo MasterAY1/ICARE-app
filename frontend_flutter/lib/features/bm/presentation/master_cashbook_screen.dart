@@ -5492,6 +5492,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
     final totalOfficeExp = rows.fold(0.0, (s, r) => s + r.officeExpenses);
     final totalLapsRet = rows.fold(0.0, (s, r) => s + r.lapsReturns);
     final totalBankDep = rows.fold(0.0, (s, r) => s + r.bankDeposit);
+    final totalContingencyOut = rows.fold(0.0, (s, r) => s + r.contingencyOut);
     final totalAdjOut = rows.fold(0.0, (s, r) => s + r.adjustmentOut);
     final totalOutflows = rows.fold(0.0, (s, r) => s + r.totalOutflows);
 
@@ -5517,7 +5518,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
             ),
           ),
         IcareDataTable(
-          minWidth: 3200,
+          minWidth: 3300,
           columns: [
                 DataColumn(label: Text('Date', style: headerStyle)),
                 DataColumn(label: Text('Opening Balance', style: headerStyle)),
@@ -5564,6 +5565,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                 DataColumn(label: Text('Office Expenses', style: headerStyle)),
                 DataColumn(label: Text('Laps Return', style: headerStyle)),
                 DataColumn(label: Text('Bank Deposit', style: headerStyle)),
+                DataColumn(label: Text('Contingency Out', style: headerStyle)),
                 DataColumn(label: Text('Adjustment Out', style: headerStyle)),
                 DataColumn(label: Text('Total Outflows', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5, color: tokens.dangerText))),
                 DataColumn(label: Text('Closing Balance', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5, color: tokens.textPrimary))),
@@ -5621,6 +5623,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                       DataCell(Text(_formatLedgerCell(r.officeExpenses), style: cellStyle)),
                       DataCell(Text(_formatLedgerCell(r.lapsReturns), style: cellStyle)),
                       DataCell(Text(_formatLedgerCell(r.bankDeposit), style: cellStyle)),
+                      DataCell(Text(_formatLedgerCell(r.contingencyOut), style: cellStyle)),
                       DataCell(Text(_formatLedgerCell(r.adjustmentOut), style: cellStyle)),
                       DataCell(Text(_formatLedgerCell(r.totalOutflows), style: bmTabularStyle(fontSize: 11, fontWeight: FontWeight.w700, color: tokens.dangerText))),
                       DataCell(Text(_formatLedgerCell(r.closingBalance), style: bmTabularStyle(fontSize: 11, fontWeight: FontWeight.w800, color: tokens.textPrimary))),
@@ -5675,6 +5678,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                     DataCell(Text(_formatLedgerCell(totalOfficeExp), style: totalStyle)),
                     DataCell(Text(_formatLedgerCell(totalLapsRet), style: totalStyle)),
                     DataCell(Text(_formatLedgerCell(totalBankDep), style: totalStyle)),
+                    DataCell(Text(_formatLedgerCell(totalContingencyOut), style: totalStyle)),
                     DataCell(Text(_formatLedgerCell(totalAdjOut), style: totalStyle)),
                     DataCell(Text(_formatLedgerCell(totalOutflows), style: bmTabularStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: tokens.dangerText))),
                     DataCell(Text(_formatLedgerCell(monthClosing), style: bmTabularStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: tokens.textPrimary))),

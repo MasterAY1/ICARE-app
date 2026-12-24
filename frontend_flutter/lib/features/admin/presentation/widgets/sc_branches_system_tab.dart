@@ -7,6 +7,7 @@ import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../../core/widgets/icare_status_badge.dart';
 import '../../data/datasources/system_admin_api_service.dart';
+import 'sc_live_telemetry_card.dart';
 import 'system_control_common.dart';
 
 class ScBranchesSystemTab extends ConsumerStatefulWidget {
@@ -560,6 +561,7 @@ class _ScBranchesSystemTabState extends ConsumerState<ScBranchesSystemTab> {
     final tokens = IcareSurfaceTokens.of(context);
     ref.listen<int>(systemControlRefreshSignalProvider, (p, n) {
       if (n != p) {
+        ref.invalidate(systemTelemetryProvider);
         _loadBranches();
         if (widget.isSuperAdmin) {
           _loadSettings();
@@ -571,6 +573,8 @@ class _ScBranchesSystemTabState extends ConsumerState<ScBranchesSystemTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        const ScLiveTelemetryCard(),
+        const SizedBox(height: 14),
         // SECTION 1: BRANCHES & DESIGNATED MISC MANAGER (ADMIN + SUPER ADMIN)
         Text('Branch Operations & Misc Savings Managers', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: tokens.textPrimary)),
         const SizedBox(height: 8),

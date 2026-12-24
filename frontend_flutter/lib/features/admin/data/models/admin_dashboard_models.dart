@@ -159,20 +159,116 @@ class AdminBonusTargetsModel {
 @immutable
 class AdminAgingBucketsModel {
   final double days1To7;
+  final int days1To7Count;
   final double days8To30;
+  final int days8To30Count;
   final double over30Days;
+  final int over30DaysCount;
 
   const AdminAgingBucketsModel({
     this.days1To7 = 0.0,
+    this.days1To7Count = 0,
     this.days8To30 = 0.0,
+    this.days8To30Count = 0,
     this.over30Days = 0.0,
+    this.over30DaysCount = 0,
   });
 
   factory AdminAgingBucketsModel.fromJson(Map<String, dynamic> j) => AdminAgingBucketsModel(
         days1To7: (j['1_7_days'] as num?)?.toDouble() ?? 0.0,
+        days1To7Count: (j['1_7_days_count'] as num?)?.toInt() ?? 0,
         days8To30: (j['8_30_days'] as num?)?.toDouble() ?? 0.0,
+        days8To30Count: (j['8_30_days_count'] as num?)?.toInt() ?? 0,
         over30Days: (j['over_30_days'] as num?)?.toDouble() ?? 0.0,
+        over30DaysCount: (j['over_30_days_count'] as num?)?.toInt() ?? 0,
       );
+}
+
+@immutable
+class HeadOfficePulseModel {
+  final double fundsSentToBranches;
+  final double remittancesReceivedFromBranches;
+  final int stockDispatchesCount;
+  final int stockUnitsDispatched;
+  final double stockDispatchValue;
+  final int branchesEodClosed;
+  final int branchesEodPending;
+  final int totalOperationalBranches;
+  final int pendingReversalsCount;
+
+  const HeadOfficePulseModel({
+    this.fundsSentToBranches = 0.0,
+    this.remittancesReceivedFromBranches = 0.0,
+    this.stockDispatchesCount = 0,
+    this.stockUnitsDispatched = 0,
+    this.stockDispatchValue = 0.0,
+    this.branchesEodClosed = 0,
+    this.branchesEodPending = 0,
+    this.totalOperationalBranches = 0,
+    this.pendingReversalsCount = 0,
+  });
+
+  factory HeadOfficePulseModel.fromJson(Map<String, dynamic> j) => HeadOfficePulseModel(
+        fundsSentToBranches: (j['funds_sent_to_branches'] as num?)?.toDouble() ?? 0.0,
+        remittancesReceivedFromBranches: (j['remittances_received_from_branches'] as num?)?.toDouble() ?? 0.0,
+        stockDispatchesCount: (j['stock_dispatches_count'] as num?)?.toInt() ?? 0,
+        stockUnitsDispatched: (j['stock_units_dispatched'] as num?)?.toInt() ?? 0,
+        stockDispatchValue: (j['stock_dispatch_value'] as num?)?.toDouble() ?? 0.0,
+        branchesEodClosed: (j['branches_eod_closed'] as num?)?.toInt() ?? 0,
+        branchesEodPending: (j['branches_eod_pending'] as num?)?.toInt() ?? 0,
+        totalOperationalBranches: (j['total_operational_branches'] as num?)?.toInt() ?? 0,
+        pendingReversalsCount: (j['pending_reversals_count'] as num?)?.toInt() ?? 0,
+      );
+}
+
+@immutable
+class SystemTelemetryModel {
+  final String projectionEngineStatus;
+  final int pendingEventBacklog;
+  final String offlineDeviceSyncStatus;
+  final String databaseCluster;
+  final String immutableAuditState;
+  final int totalLedgerEntries;
+  final double ledgerVariance;
+  final bool ledgerBalanced;
+  final double dbLatencyMs;
+  final int pendingReversals;
+  final int pendingLoans;
+  final int pendingEod;
+
+  const SystemTelemetryModel({
+    this.projectionEngineStatus = 'Unavailable',
+    this.pendingEventBacklog = 0,
+    this.offlineDeviceSyncStatus = 'Unavailable',
+    this.databaseCluster = 'Unavailable',
+    this.immutableAuditState = 'Unavailable',
+    this.totalLedgerEntries = 0,
+    this.ledgerVariance = 0.0,
+    this.ledgerBalanced = false,
+    this.dbLatencyMs = 0.0,
+    this.pendingReversals = 0,
+    this.pendingLoans = 0,
+    this.pendingEod = 0,
+  });
+
+  factory SystemTelemetryModel.fromJson(Map<String, dynamic> json) {
+    final eng = json['engine_health'] as Map<String, dynamic>? ?? {};
+    final q = json['queues'] as Map<String, dynamic>? ?? {};
+    return SystemTelemetryModel(
+      projectionEngineStatus: eng['projection_engine_status']?.toString() ?? 'Unavailable',
+      pendingEventBacklog: (eng['pending_event_backlog'] as num?)?.toInt() ?? 0,
+      offlineDeviceSyncStatus: eng['offline_device_sync_status']?.toString() ?? 'Unavailable',
+      databaseCluster: eng['database_cluster']?.toString() ?? 'Unavailable',
+      immutableAuditState: eng['immutable_audit_state']?.toString() ?? 'Unavailable',
+      totalLedgerEntries: (eng['total_ledger_entries'] as num?)?.toInt() ?? 0,
+      ledgerVariance: (eng['ledger_variance'] as num?)?.toDouble() ?? 0.0,
+      ledgerBalanced: eng['ledger_balanced'] == true,
+      dbLatencyMs: (eng['db_latency_ms'] as num?)?.toDouble() ?? 0.0,
+      pendingReversals: (q['pending_reversals'] as num?)?.toInt() ?? 0,
+      pendingLoans: (q['pending_loans'] as num?)?.toInt() ?? 0,
+      pendingEod: (q['pending_eod'] as num?)?.toInt() ?? 0,
+    );
+  }
 }
 
 @immutable
@@ -180,7 +276,11 @@ class AdminOperationsSnapshotModel {
   final String businessDate;
   final String period;
   final AdminPeriodMetaModel periodMeta;
-  final AdminBonusTargetsModel bonusTargets;
+  final bool showBonusTargets;
+  final bool canApproveReversals;
+  final bool canManageBf;
+  final AdminBonusTargetsModel? bonusTargets;
+  final HeadOfficePulseModel headOfficePulse;
   final BusinessDateStatusModel businessDateStatus;
   final InstitutionalOverviewModel overview;
   final double vaultCashInCustody;
@@ -205,7 +305,11 @@ class AdminOperationsSnapshotModel {
     required this.businessDate,
     this.period = 'today',
     this.periodMeta = const AdminPeriodMetaModel(),
-    this.bonusTargets = const AdminBonusTargetsModel(),
+    this.showBonusTargets = false,
+    this.canApproveReversals = false,
+    this.canManageBf = false,
+    this.bonusTargets,
+    this.headOfficePulse = const HeadOfficePulseModel(),
     required this.businessDateStatus,
     required this.overview,
     required this.vaultCashInCustody,
@@ -233,7 +337,8 @@ class AdminOperationsSnapshotModel {
     final bds = json['business_date_status'] as Map<String, dynamic>? ?? {};
     final ov = json['overview'] as Map<String, dynamic>? ?? {};
     final pm = json['period_meta'] as Map<String, dynamic>? ?? {};
-    final bt = json['bonus_targets'] as Map<String, dynamic>? ?? {};
+    final bt = json['bonus_targets'] as Map<String, dynamic>?;
+    final hop = json['head_office_pulse'] as Map<String, dynamic>? ?? {};
 
     final bList = (json['branch_matrix'] as List<dynamic>? ?? [])
         .map((e) => BranchOperationalStatusModel.fromJson(e as Map<String, dynamic>))
@@ -255,7 +360,11 @@ class AdminOperationsSnapshotModel {
       businessDate: json['business_date']?.toString() ?? '',
       period: json['period']?.toString() ?? 'today',
       periodMeta: AdminPeriodMetaModel.fromJson(pm),
-      bonusTargets: AdminBonusTargetsModel.fromJson(bt),
+      showBonusTargets: json['show_bonus_targets'] == true,
+      canApproveReversals: json['can_approve_reversals'] == true,
+      canManageBf: json['can_manage_bf'] == true,
+      bonusTargets: (json['show_bonus_targets'] == true && bt != null) ? AdminBonusTargetsModel.fromJson(bt) : null,
+      headOfficePulse: HeadOfficePulseModel.fromJson(hop),
       businessDateStatus: BusinessDateStatusModel.fromJson(bds),
       overview: InstitutionalOverviewModel.fromJson(ov),
       vaultCashInCustody: (liq['vault_cash_in_custody'] as num?)?.toDouble() ?? 0.0,
@@ -355,12 +464,117 @@ class PendingReversalItemModel {
 }
 
 @immutable
+class AreaPerformanceItemModel {
+  final int rank;
+  final String areaName;
+  final String areaManagerName;
+  final int branchCount;
+  final int zeroOverdueBranchesCount;
+  final double disbPrincipal;
+  final int disbCount;
+  final double expectedRepayment;
+  final double collectedAmount;
+  final double collectionRatePct;
+  final double compliancePct;
+  final double activeCreditBook;
+  final int activeLoansCount;
+  final double overdueAmount;
+  final double parPct;
+  final int defaultersCount;
+  final double overdueRecovered;
+  final double recoveryRatePct;
+  final String preventionTier;
+  final bool zeroOverdueChampion;
+  final int newMembersRegistered;
+  final int closedMembers;
+  final int netMemberGrowth;
+  final double netSavingsBalance;
+  final double periodNetSavings;
+  final int assetsSoldUnits;
+  final double assetsSoldValue;
+  final double vaultCash;
+  final double bankCash;
+  final double compositeScore;
+  final ScorecardBreakdownModel scorecard;
+
+  const AreaPerformanceItemModel({
+    required this.rank,
+    required this.areaName,
+    this.areaManagerName = 'Unassigned',
+    this.branchCount = 0,
+    this.zeroOverdueBranchesCount = 0,
+    this.disbPrincipal = 0.0,
+    this.disbCount = 0,
+    this.expectedRepayment = 0.0,
+    this.collectedAmount = 0.0,
+    this.collectionRatePct = 0.0,
+    this.compliancePct = 0.0,
+    this.activeCreditBook = 0.0,
+    this.activeLoansCount = 0,
+    this.overdueAmount = 0.0,
+    this.parPct = 0.0,
+    this.defaultersCount = 0,
+    this.overdueRecovered = 0.0,
+    this.recoveryRatePct = 0.0,
+    this.preventionTier = '',
+    this.zeroOverdueChampion = false,
+    this.newMembersRegistered = 0,
+    this.closedMembers = 0,
+    this.netMemberGrowth = 0,
+    this.netSavingsBalance = 0.0,
+    this.periodNetSavings = 0.0,
+    this.assetsSoldUnits = 0,
+    this.assetsSoldValue = 0.0,
+    this.vaultCash = 0.0,
+    this.bankCash = 0.0,
+    this.compositeScore = 0.0,
+    this.scorecard = const ScorecardBreakdownModel(),
+  });
+
+  factory AreaPerformanceItemModel.fromJson(Map<String, dynamic> j) => AreaPerformanceItemModel(
+        rank: (j['rank'] as num?)?.toInt() ?? 0,
+        areaName: j['area_name']?.toString() ?? 'Assigned Region',
+        areaManagerName: j['area_manager_name']?.toString() ?? 'Unassigned',
+        branchCount: (j['branch_count'] as num?)?.toInt() ?? 0,
+        zeroOverdueBranchesCount: (j['zero_overdue_branches_count'] as num?)?.toInt() ?? 0,
+        disbPrincipal: (j['disb_principal'] as num?)?.toDouble() ?? 0.0,
+        disbCount: (j['disb_count'] as num?)?.toInt() ?? 0,
+        expectedRepayment: (j['expected_repayment'] as num?)?.toDouble() ?? 0.0,
+        collectedAmount: (j['collected_amount'] as num?)?.toDouble() ?? 0.0,
+        collectionRatePct: (j['collection_rate_pct'] as num?)?.toDouble() ?? 0.0,
+        compliancePct: (j['compliance_pct'] as num?)?.toDouble() ?? 0.0,
+        activeCreditBook: (j['active_credit_book'] as num?)?.toDouble() ?? 0.0,
+        activeLoansCount: (j['active_loans_count'] as num?)?.toInt() ?? 0,
+        overdueAmount: (j['overdue_amount'] as num?)?.toDouble() ?? 0.0,
+        parPct: (j['par_pct'] as num?)?.toDouble() ?? 0.0,
+        defaultersCount: (j['defaulters_count'] as num?)?.toInt() ?? 0,
+        overdueRecovered: (j['overdue_recovered'] as num?)?.toDouble() ?? 0.0,
+        recoveryRatePct: (j['recovery_rate_pct'] as num?)?.toDouble() ?? 0.0,
+        preventionTier: j['prevention_tier']?.toString() ?? '',
+        zeroOverdueChampion: j['zero_overdue_champion'] == true,
+        newMembersRegistered: (j['new_members_registered'] as num?)?.toInt() ?? 0,
+        closedMembers: (j['closed_members'] as num?)?.toInt() ?? 0,
+        netMemberGrowth: (j['net_member_growth'] as num?)?.toInt() ?? 0,
+        netSavingsBalance: (j['net_savings_balance'] as num?)?.toDouble() ?? 0.0,
+        periodNetSavings: (j['period_net_savings'] as num?)?.toDouble() ?? 0.0,
+        assetsSoldUnits: (j['assets_sold_units'] as num?)?.toInt() ?? 0,
+        assetsSoldValue: (j['assets_sold_value'] as num?)?.toDouble() ?? 0.0,
+        vaultCash: (j['vault_cash'] as num?)?.toDouble() ?? 0.0,
+        bankCash: (j['bank_cash'] as num?)?.toDouble() ?? 0.0,
+        compositeScore: (j['composite_score'] as num?)?.toDouble() ?? 0.0,
+        scorecard: ScorecardBreakdownModel.fromJson(j['scorecard'] as Map<String, dynamic>? ?? const {}),
+      );
+}
+
+@immutable
 class InstitutionPerformanceModel {
   final int year;
   final int month;
   final String period;
   final AdminPeriodMetaModel periodMeta;
-  final AdminBonusTargetsModel targets;
+  final bool showBonusTargets;
+  final AdminBonusTargetsModel? targets;
+  final List<AreaPerformanceItemModel> areaRankings;
   final List<BranchPerformanceItemModel> branchRankings;
   final List<OfficerPerformanceItemModel> officerRankings;
   final PerformanceSummaryModel summary;
@@ -370,15 +584,24 @@ class InstitutionPerformanceModel {
     this.month = 1,
     this.period = 'ytd',
     this.periodMeta = const AdminPeriodMetaModel(),
-    this.targets = const AdminBonusTargetsModel(),
+    this.showBonusTargets = false,
+    this.targets,
+    this.areaRankings = const [],
     required this.branchRankings,
     required this.officerRankings,
     required this.summary,
   });
 
   factory InstitutionPerformanceModel.fromJson(Map<String, dynamic> json) {
+    final ap = json['area_performance'] as Map<String, dynamic>? ?? {};
     final bp = json['branch_performance'] as Map<String, dynamic>? ?? {};
     final op = json['officer_performance'] as Map<String, dynamic>? ?? {};
+    final showBonus = json['show_bonus_targets'] == true;
+    final rawTargets = json['targets'] as Map<String, dynamic>?;
+
+    final aList = (ap['rankings'] as List<dynamic>? ?? json['area_rankings'] as List<dynamic>? ?? [])
+        .map((e) => AreaPerformanceItemModel.fromJson(e as Map<String, dynamic>))
+        .toList();
 
     final bList = (bp['rankings'] as List<dynamic>? ?? json['branch_rankings'] as List<dynamic>? ?? [])
         .map((e) => BranchPerformanceItemModel.fromJson(e as Map<String, dynamic>))
@@ -395,7 +618,9 @@ class InstitutionPerformanceModel {
       month: (json['month'] as num?)?.toInt() ?? DateTime.now().month,
       period: json['period']?.toString() ?? 'ytd',
       periodMeta: AdminPeriodMetaModel.fromJson(json['period_meta'] as Map<String, dynamic>? ?? const {}),
-      targets: AdminBonusTargetsModel.fromJson(json['targets'] as Map<String, dynamic>? ?? const {}),
+      showBonusTargets: showBonus,
+      targets: (showBonus && rawTargets != null) ? AdminBonusTargetsModel.fromJson(rawTargets) : null,
+      areaRankings: aList,
       branchRankings: bList,
       officerRankings: oList,
       summary: PerformanceSummaryModel.fromJson(sumMap),
@@ -642,34 +867,57 @@ class BranchPerformanceItemModel {
 
 @immutable
 class ScorecardBreakdownModel {
-  final double overdueRecoveryScore; // Max 35 pts (Zero-Overdue Champion = 35/35)
+  final double disbursementScore; // Max 25 pts (peer-based)
+  final double overdueRecoveryScore; // Max 25 pts (clean period-end = 25/25; unrecovered capped 18/25)
+  final double collectionsScore; // Max 20 pts (Actual vs Expected)
+  final double portfolioGrowthScore; // Max 15 pts (Net Member Growth)
+  final double netSavingsScore; // Max 5 pts
+  final double assetSalesScore; // Max 5 pts
+  final double savingsAssetsScore; // Max 10 pts
+  final double clientComplianceScore; // Max 5 pts (lowest weight)
   final double delinquencyControlScore;
-  final double capitalDeploymentScore; // Max 20 pts
-  final double repaymentComplianceScore; // Max 20 pts
-  final double borrowerOutreachScore; // Max 15 pts (Net Member Growth)
-  final double assetSalesScore; // Max 10 pts
+  final double capitalDeploymentScore;
+  final double repaymentComplianceScore;
+  final double borrowerOutreachScore;
   final double vaultDisciplineScore;
   final double compositeScore;
 
   const ScorecardBreakdownModel({
+    this.disbursementScore = 0.0,
     this.overdueRecoveryScore = 0.0,
+    this.collectionsScore = 0.0,
+    this.portfolioGrowthScore = 0.0,
+    this.netSavingsScore = 0.0,
+    this.assetSalesScore = 0.0,
+    this.savingsAssetsScore = 0.0,
+    this.clientComplianceScore = 0.0,
     this.delinquencyControlScore = 0.0,
     this.capitalDeploymentScore = 0.0,
     this.repaymentComplianceScore = 0.0,
     this.borrowerOutreachScore = 0.0,
-    this.assetSalesScore = 0.0,
     this.vaultDisciplineScore = 0.0,
     this.compositeScore = 0.0,
   });
 
   factory ScorecardBreakdownModel.fromJson(Map<String, dynamic> json) {
+    final disb = (json['disbursement_score'] ?? json['capital_deployment_score'] as num?)?.toDouble() ?? 0.0;
+    final growth = (json['portfolio_growth_score'] ?? json['borrower_outreach_score'] as num?)?.toDouble() ?? 0.0;
+    final comply = (json['client_compliance_score'] ?? json['repayment_compliance_score'] as num?)?.toDouble() ?? 0.0;
+    final netSav = (json['net_savings_score'] as num?)?.toDouble() ?? 0.0;
+    final assets = (json['asset_sales_score'] as num?)?.toDouble() ?? 0.0;
     return ScorecardBreakdownModel(
+      disbursementScore: disb,
       overdueRecoveryScore: (json['overdue_recovery_score'] as num?)?.toDouble() ?? 0.0,
+      collectionsScore: (json['collections_score'] as num?)?.toDouble() ?? 0.0,
+      portfolioGrowthScore: growth,
+      netSavingsScore: netSav,
+      assetSalesScore: assets,
+      savingsAssetsScore: (json['savings_assets_score'] as num?)?.toDouble() ?? (netSav + assets),
+      clientComplianceScore: comply,
       delinquencyControlScore: (json['delinquency_control_score'] as num?)?.toDouble() ?? 0.0,
-      capitalDeploymentScore: (json['capital_deployment_score'] as num?)?.toDouble() ?? 0.0,
-      repaymentComplianceScore: (json['repayment_compliance_score'] as num?)?.toDouble() ?? 0.0,
-      borrowerOutreachScore: (json['borrower_outreach_score'] as num?)?.toDouble() ?? 0.0,
-      assetSalesScore: (json['asset_sales_score'] as num?)?.toDouble() ?? 0.0,
+      capitalDeploymentScore: (json['capital_deployment_score'] as num?)?.toDouble() ?? disb,
+      repaymentComplianceScore: (json['repayment_compliance_score'] as num?)?.toDouble() ?? comply,
+      borrowerOutreachScore: (json['borrower_outreach_score'] as num?)?.toDouble() ?? growth,
       vaultDisciplineScore: (json['vault_discipline_score'] as num?)?.toDouble() ?? 0.0,
       compositeScore: (json['composite_score'] as num?)?.toDouble() ?? 0.0,
     );
@@ -805,6 +1053,7 @@ class AdminRiskHealthModel {
   final AdminPeriodMetaModel periodMeta;
   final double parPct;
   final double totalActiveCredit;
+  final int activeLoansCount;
   final double totalOverdueAmount;
   final int overdueLoansCount;
   final int defaultersCount;
@@ -819,17 +1068,13 @@ class AdminRiskHealthModel {
   final int fullCompletionsCount;
   final double excessCashCollected;
   final int excessEventsCount;
-  final String projectionEngineStatus;
-  final int pendingEventBacklog;
-  final String offlineDeviceSyncStatus;
-  final String databaseCluster;
-  final String immutableAuditState;
 
   const AdminRiskHealthModel({
     this.period = 'ytd',
     this.periodMeta = const AdminPeriodMetaModel(),
     required this.parPct,
     required this.totalActiveCredit,
+    this.activeLoansCount = 0,
     this.totalOverdueAmount = 0.0,
     this.overdueLoansCount = 0,
     this.defaultersCount = 0,
@@ -844,18 +1089,12 @@ class AdminRiskHealthModel {
     required this.fullCompletionsCount,
     required this.excessCashCollected,
     this.excessEventsCount = 0,
-    required this.projectionEngineStatus,
-    required this.pendingEventBacklog,
-    required this.offlineDeviceSyncStatus,
-    required this.databaseCluster,
-    required this.immutableAuditState,
   });
 
   factory AdminRiskHealthModel.fromJson(Map<String, dynamic> json) {
     final ri = json['risk_indicators'] as Map<String, dynamic>? ?? {};
     final rec = ri['recovery_overview'] as Map<String, dynamic>? ?? {};
     final set = ri['settlement_overview'] as Map<String, dynamic>? ?? {};
-    final eng = json['engine_health'] as Map<String, dynamic>? ?? {};
     final pm = json['period_meta'] as Map<String, dynamic>? ?? {};
 
     return AdminRiskHealthModel(
@@ -863,6 +1102,7 @@ class AdminRiskHealthModel {
       periodMeta: AdminPeriodMetaModel.fromJson(pm),
       parPct: (ri['par_pct'] as num?)?.toDouble() ?? 0.0,
       totalActiveCredit: (ri['total_active_credit'] as num?)?.toDouble() ?? 0.0,
+      activeLoansCount: (ri['active_loans_count'] as num?)?.toInt() ?? 0,
       totalOverdueAmount: (ri['total_overdue_amount'] as num?)?.toDouble() ?? 0.0,
       overdueLoansCount: (ri['overdue_loans_count'] as num?)?.toInt() ?? 0,
       defaultersCount: (ri['defaulters_count'] as num?)?.toInt() ?? 0,
@@ -877,11 +1117,6 @@ class AdminRiskHealthModel {
       fullCompletionsCount: (set['full_completions_count'] ?? set['full_payoff_count'] as num?)?.toInt() ?? 0,
       excessCashCollected: (set['excess_cash_collected'] as num?)?.toDouble() ?? 0.0,
       excessEventsCount: (set['excess_events_count'] as num?)?.toInt() ?? 0,
-      projectionEngineStatus: eng['projection_engine_status']?.toString() ?? 'Unavailable',
-      pendingEventBacklog: (eng['pending_event_backlog'] as num?)?.toInt() ?? 0,
-      offlineDeviceSyncStatus: eng['offline_device_sync_status']?.toString() ?? 'Unavailable',
-      databaseCluster: eng['database_cluster']?.toString() ?? 'Unavailable',
-      immutableAuditState: eng['immutable_audit_state']?.toString() ?? 'Unavailable',
     );
   }
 }
@@ -922,11 +1157,25 @@ class InstitutionalOverviewModel {
   final double actualCollection;
   final double periodOverdue;
   final double overdueExposure;
+  final double parPct;
   final double overdueRecovered;
+  final double recoveryRatePct;
   final double netSavings;
   final double totalActiveSavingsBook;
   final double disbursementsAmount;
   final int disbursementsCount;
+  final double disbursedToday;
+  final int disbursedTodayCount;
+  final double disbursedMonth;
+  final int disbursedMonthCount;
+  final double disbursedYtd;
+  final int disbursedYtdCount;
+  final int assetSalesUnits;
+  final double assetSalesValue;
+  final int assetLoansUnits;
+  final double assetLoansValue;
+  final int cashAndCarryUnits;
+  final double cashAndCarryValue;
   final int newMembersRegistered;
   final int closedMembers;
   final int netMemberGrowth;
@@ -947,11 +1196,25 @@ class InstitutionalOverviewModel {
     this.actualCollection = 0.0,
     this.periodOverdue = 0.0,
     this.overdueExposure = 0.0,
+    this.parPct = 0.0,
     this.overdueRecovered = 0.0,
+    this.recoveryRatePct = 0.0,
     this.netSavings = 0.0,
     this.totalActiveSavingsBook = 0.0,
     this.disbursementsAmount = 0.0,
     this.disbursementsCount = 0,
+    this.disbursedToday = 0.0,
+    this.disbursedTodayCount = 0,
+    this.disbursedMonth = 0.0,
+    this.disbursedMonthCount = 0,
+    this.disbursedYtd = 0.0,
+    this.disbursedYtdCount = 0,
+    this.assetSalesUnits = 0,
+    this.assetSalesValue = 0.0,
+    this.assetLoansUnits = 0,
+    this.assetLoansValue = 0.0,
+    this.cashAndCarryUnits = 0,
+    this.cashAndCarryValue = 0.0,
     this.newMembersRegistered = 0,
     this.closedMembers = 0,
     this.netMemberGrowth = 0,
@@ -975,11 +1238,25 @@ class InstitutionalOverviewModel {
       actualCollection: (json['actual_collection'] ?? json['today_collections'] as num?)?.toDouble() ?? 0.0,
       periodOverdue: (json['period_overdue'] as num?)?.toDouble() ?? 0.0,
       overdueExposure: (json['overdue_exposure'] as num?)?.toDouble() ?? 0.0,
+      parPct: (json['par_pct'] as num?)?.toDouble() ?? 0.0,
       overdueRecovered: (json['overdue_recovered'] as num?)?.toDouble() ?? 0.0,
+      recoveryRatePct: (json['recovery_rate_pct'] as num?)?.toDouble() ?? 0.0,
       netSavings: (json['net_savings'] as num?)?.toDouble() ?? 0.0,
       totalActiveSavingsBook: (json['total_active_savings_book'] as num?)?.toDouble() ?? 0.0,
       disbursementsAmount: (json['disbursements_amount'] as num?)?.toDouble() ?? 0.0,
       disbursementsCount: (json['disbursements_count'] as num?)?.toInt() ?? 0,
+      disbursedToday: (json['disbursed_today'] as num?)?.toDouble() ?? 0.0,
+      disbursedTodayCount: (json['disbursed_today_count'] as num?)?.toInt() ?? 0,
+      disbursedMonth: (json['disbursed_month'] as num?)?.toDouble() ?? 0.0,
+      disbursedMonthCount: (json['disbursed_month_count'] as num?)?.toInt() ?? 0,
+      disbursedYtd: (json['disbursed_ytd'] as num?)?.toDouble() ?? 0.0,
+      disbursedYtdCount: (json['disbursed_ytd_count'] as num?)?.toInt() ?? 0,
+      assetSalesUnits: (json['asset_sales_units'] as num?)?.toInt() ?? 0,
+      assetSalesValue: (json['asset_sales_value'] as num?)?.toDouble() ?? 0.0,
+      assetLoansUnits: (json['asset_loans_units'] as num?)?.toInt() ?? 0,
+      assetLoansValue: (json['asset_loans_value'] as num?)?.toDouble() ?? 0.0,
+      cashAndCarryUnits: (json['cash_and_carry_units'] as num?)?.toInt() ?? 0,
+      cashAndCarryValue: (json['cash_and_carry_value'] as num?)?.toDouble() ?? 0.0,
       newMembersRegistered: (json['new_members_registered'] as num?)?.toInt() ?? 0,
       closedMembers: (json['closed_members'] as num?)?.toInt() ?? 0,
       netMemberGrowth: (json['net_member_growth'] as num?)?.toInt() ?? 0,
@@ -1031,12 +1308,17 @@ class BranchPerformanceRowModel {
   final double expectedRepayment;
   final double periodOverdue;
   final double overdueAmount;
+  final double parPct;
   final double overdueRecovered;
+  final double recoveryRatePct;
   final double disbPrincipal;
   final double disbursementTarget;
   final double targetAchievementPct;
   final bool bonusQualified;
   final double periodNetSavings;
+  final double netSavingsBalance;
+  final int assetsSoldUnits;
+  final double assetsSoldValue;
   final int newMembersRegistered;
   final int closedMembers;
   final int netMemberGrowth;
@@ -1056,12 +1338,17 @@ class BranchPerformanceRowModel {
     this.expectedRepayment = 0.0,
     this.periodOverdue = 0.0,
     this.overdueAmount = 0.0,
+    this.parPct = 0.0,
     this.overdueRecovered = 0.0,
+    this.recoveryRatePct = 0.0,
     this.disbPrincipal = 0.0,
-    this.disbursementTarget = 20000000.0,
+    this.disbursementTarget = 0.0,
     this.targetAchievementPct = 0.0,
     this.bonusQualified = false,
     this.periodNetSavings = 0.0,
+    this.netSavingsBalance = 0.0,
+    this.assetsSoldUnits = 0,
+    this.assetsSoldValue = 0.0,
     this.newMembersRegistered = 0,
     this.closedMembers = 0,
     this.netMemberGrowth = 0,
@@ -1086,12 +1373,17 @@ class BranchPerformanceRowModel {
       expectedRepayment: (json['expected_repayment'] as num?)?.toDouble() ?? 0.0,
       periodOverdue: (json['period_overdue'] as num?)?.toDouble() ?? 0.0,
       overdueAmount: (json['overdue_amount'] as num?)?.toDouble() ?? 0.0,
+      parPct: (json['par_pct'] as num?)?.toDouble() ?? 0.0,
       overdueRecovered: (json['overdue_recovered'] as num?)?.toDouble() ?? 0.0,
+      recoveryRatePct: (json['recovery_rate_pct'] as num?)?.toDouble() ?? 0.0,
       disbPrincipal: (json['disb_principal'] as num?)?.toDouble() ?? 0.0,
-      disbursementTarget: (json['disbursement_target'] as num?)?.toDouble() ?? 20000000.0,
+      disbursementTarget: (json['disbursement_target'] as num?)?.toDouble() ?? 0.0,
       targetAchievementPct: (json['target_achievement_pct'] as num?)?.toDouble() ?? 0.0,
       bonusQualified: json['bonus_qualified'] == true,
       periodNetSavings: (json['period_net_savings'] as num?)?.toDouble() ?? 0.0,
+      netSavingsBalance: (json['net_savings_balance'] as num?)?.toDouble() ?? 0.0,
+      assetsSoldUnits: (json['assets_sold_units'] as num?)?.toInt() ?? 0,
+      assetsSoldValue: (json['assets_sold_value'] as num?)?.toDouble() ?? 0.0,
       newMembersRegistered: (json['new_members_registered'] as num?)?.toInt() ?? 0,
       closedMembers: (json['closed_members'] as num?)?.toInt() ?? 0,
       netMemberGrowth: (json['net_member_growth'] as num?)?.toInt() ?? 0,
@@ -1128,12 +1420,15 @@ class BranchOfficerSummaryModel {
 class AdminBranchDetailModel {
   final String branchId;
   final String branchName;
+  final String areaName;
   final String managerName;
   final String operationalStatus;
   final double vaultCashInCustody;
+  final double bankCashBalance;
   final double activeCreditBook;
   final int activeBorrowersCount;
   final double todayCollections;
+  final double expectedRepaymentToday;
   final double overdueAmount;
   final double parPct;
   final int defaultersCount;
@@ -1141,20 +1436,27 @@ class AdminBranchDetailModel {
   final int fullRecoveriesCount;
   final double recoveryRatePct;
   final String preventionTier;
+  final double disbursedToday;
+  final double disbursedMonth;
   final double totalDisbursedYtd;
   final int totalDisbursedCount;
+  final double netSavingsBalance;
+  final double assetsSoldValue;
   final int officersCount;
   final List<BranchOfficerSummaryModel> officers;
 
   const AdminBranchDetailModel({
     required this.branchId,
     required this.branchName,
+    this.areaName = 'Assigned Region',
     required this.managerName,
     required this.operationalStatus,
     required this.vaultCashInCustody,
+    this.bankCashBalance = 0.0,
     required this.activeCreditBook,
     required this.activeBorrowersCount,
     required this.todayCollections,
+    this.expectedRepaymentToday = 0.0,
     required this.overdueAmount,
     required this.parPct,
     required this.defaultersCount,
@@ -1162,8 +1464,12 @@ class AdminBranchDetailModel {
     required this.fullRecoveriesCount,
     this.recoveryRatePct = 0.0,
     this.preventionTier = '',
+    this.disbursedToday = 0.0,
+    this.disbursedMonth = 0.0,
     required this.totalDisbursedYtd,
     required this.totalDisbursedCount,
+    this.netSavingsBalance = 0.0,
+    this.assetsSoldValue = 0.0,
     required this.officersCount,
     required this.officers,
   });
@@ -1176,12 +1482,15 @@ class AdminBranchDetailModel {
     return AdminBranchDetailModel(
       branchId: json['branch_id']?.toString() ?? '',
       branchName: json['branch_name']?.toString() ?? 'Unnamed Branch',
+      areaName: json['area_name']?.toString() ?? 'Assigned Region',
       managerName: json['manager_name']?.toString() ?? 'Unassigned',
       operationalStatus: json['operational_status']?.toString() ?? 'UNVERIFIED',
       vaultCashInCustody: (json['vault_cash_in_custody'] as num?)?.toDouble() ?? 0.0,
+      bankCashBalance: (json['bank_cash_balance'] as num?)?.toDouble() ?? 0.0,
       activeCreditBook: (json['active_credit_book'] as num?)?.toDouble() ?? 0.0,
       activeBorrowersCount: (json['active_borrowers_count'] as num?)?.toInt() ?? 0,
       todayCollections: (json['today_collections'] as num?)?.toDouble() ?? 0.0,
+      expectedRepaymentToday: (json['expected_repayment_today'] as num?)?.toDouble() ?? 0.0,
       overdueAmount: (json['overdue_amount'] as num?)?.toDouble() ?? 0.0,
       parPct: (json['par_pct'] as num?)?.toDouble() ?? 0.0,
       defaultersCount: (json['defaulters_count'] as num?)?.toInt() ?? 0,
@@ -1189,8 +1498,12 @@ class AdminBranchDetailModel {
       fullRecoveriesCount: (json['full_recoveries_count'] as num?)?.toInt() ?? 0,
       recoveryRatePct: (json['recovery_rate_pct'] as num?)?.toDouble() ?? 0.0,
       preventionTier: json['prevention_tier']?.toString() ?? '',
+      disbursedToday: (json['disbursed_today'] as num?)?.toDouble() ?? 0.0,
+      disbursedMonth: (json['disbursed_month'] as num?)?.toDouble() ?? 0.0,
       totalDisbursedYtd: (json['total_disbursed_ytd'] as num?)?.toDouble() ?? 0.0,
       totalDisbursedCount: (json['total_disbursed_count'] as num?)?.toInt() ?? 0,
+      netSavingsBalance: (json['net_savings_balance'] as num?)?.toDouble() ?? 0.0,
+      assetsSoldValue: (json['assets_sold_value'] as num?)?.toDouble() ?? 0.0,
       officersCount: (json['officers_count'] as num?)?.toInt() ?? offList.length,
       officers: offList,
     );

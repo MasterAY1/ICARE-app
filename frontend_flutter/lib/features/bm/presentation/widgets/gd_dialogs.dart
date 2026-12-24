@@ -822,13 +822,13 @@ Future<void> showMemberDossierDialog({
                         _DossierMetricPill(
                           label: 'Remaining Balance',
                           value: CurrencyFormatter.formatNaira(
-                            (banner['remaining_balance'] as num?)?.toDouble() ?? 0.0,
+                            ((banner['outstanding_balance'] ?? banner['remaining_balance']) as num?)?.toDouble() ?? 0.0,
                           ),
                         ),
                         _DossierMetricPill(
                           label: 'Active Credit',
                           value: CurrencyFormatter.formatNaira(
-                            (banner['active_credit'] as num?)?.toDouble() ?? 0.0,
+                            ((banner['total_active_credit'] ?? banner['active_credit']) as num?)?.toDouble() ?? 0.0,
                           ),
                         ),
                         _DossierMetricPill(

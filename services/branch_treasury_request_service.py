@@ -26,7 +26,7 @@ CATEGORY_LABELS: Dict[str, str] = {
     "INTER_AREA_OUT": "Transfer to Other Area",
     "INTERNAL_FUND_OUT": "Transfer to Internal Fund",
     "ASSET_PROGRAM": "Remittance to Head Office (Asset)",
-    "CONTINGENCY_REMITTANCE": "Remittance of Contingency Reserve",
+    "CONTINGENCY_REMITTANCE": "Monthly Contingency Remittance to Head Office",
     "OTHER_BANK_WITHDRAWAL": "Other Approved Bank Outflow",
     "BANK_DEPOSIT": "Vault Cash Deposit to Bank",
     "BANK_WITHDRAWAL": "Bank Withdrawal",

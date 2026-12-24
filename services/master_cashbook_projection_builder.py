@@ -213,11 +213,15 @@ class MasterCashbookProjectionBuilder:
         branch_treasury_asset = 0.0
         co_non_loan_asset_credit = 0.0
         gl_vault_adj_in = 0.0
+        gl_vault_adj_out = 0.0
+        has_gl_adj_in = False
+        has_gl_adj_out = False
         has_opening_vault_bf_gl = False
         bf_tx_ids: set[str] = set()
         rev_origin_cache: dict[str, str] = {}
 
         def _apply_fund_in(ev_type: str, tx_type_val: Optional[str], delta: float, is_bank: bool = False) -> None:
+            nonlocal gl_vault_adj_in, has_gl_adj_in
             if ev_type in ("AssetFundReceived", "AssetFundReceived_Reversed"):
                 totals["loan_received_asset"] += delta
             elif ev_type in ("BranchFundReceived", "BranchFundReceived_Reversed"):
@@ -225,11 +229,8 @@ class MasterCashbookProjectionBuilder:
             elif ev_type in ("AreaFundReceived", "AreaFundReceived_Reversed"):
                 totals["funds_received_other_area"] += delta
             elif ev_type in ("InternalFundReceived", "InternalFundReceived_Reversed"):
-                nonlocal gl_vault_adj_in
-                if not is_bank:
-                    gl_vault_adj_in += delta
-                else:
-                    gl_vault_adj_in += delta
+                gl_vault_adj_in += delta
+                has_gl_adj_in = True
             elif tx_type_val == "INTER_BRANCH_IN":
                 totals["funds_received_other_branch"] += delta
             elif tx_type_val == "INTER_AREA_IN":
@@ -238,12 +239,14 @@ class MasterCashbookProjectionBuilder:
                 totals["loan_received_asset"] += delta
             elif tx_type_val == "INTERNAL_FUND_IN":
                 gl_vault_adj_in += delta
+                has_gl_adj_in = True
             else:
                 totals["funds_received_ho"] += delta
             if is_bank:
                 totals["bank_deposit"] += delta
 
         def _apply_fund_out(ev_type: str, tx_type_val: Optional[str], delta: float, is_bank: bool = False) -> None:
+            nonlocal gl_vault_adj_out, has_gl_adj_out
             if ev_type in ("AssetFundRemitted", "AssetFundRemitted_Reversed"):
                 totals["fund_to_asset_program"] += delta
             elif ev_type in ("BranchFundTransferred", "BranchFundTransferred_Reversed"):
@@ -251,8 +254,8 @@ class MasterCashbookProjectionBuilder:
             elif ev_type in ("AreaFundTransferred", "AreaFundTransferred_Reversed"):
                 totals["fund_to_other_area"] += delta
             elif ev_type in ("InternalFundTransferred", "InternalFundTransferred_Reversed"):
-                nonlocal gl_vault_adj_in
-                gl_vault_adj_in -= delta
+                gl_vault_adj_out += delta
+                has_gl_adj_out = True
             elif tx_type_val == "INTER_BRANCH_OUT":
                 totals["fund_transferred_other_branch"] += delta
             elif tx_type_val == "INTER_AREA_OUT":
@@ -260,7 +263,8 @@ class MasterCashbookProjectionBuilder:
             elif tx_type_val == "ASSET_PROGRAM":
                 totals["fund_to_asset_program"] += delta
             elif tx_type_val == "INTERNAL_FUND_OUT":
-                gl_vault_adj_in -= delta
+                gl_vault_adj_out += delta
+                has_gl_adj_out = True
             else:
                 totals["fund_transferred_ho"] += delta
             if is_bank:
@@ -339,14 +343,17 @@ class MasterCashbookProjectionBuilder:
                         _apply_fund_in(event_type, payload.get("transaction_type"), amt, is_bank=False)
                     elif event_type in ("VaultAdjusted_In", "OpeningVaultCashBF"):
                         gl_vault_adj_in += amt
+                        has_gl_adj_in = True
                         if event_type == "OpeningVaultCashBF":
                             has_opening_vault_bf_gl = True
                     elif event_type == "OpeningVaultCashBF_Reversed":
                         # Symmetric reversal (either reversal of positive B/F or initial negative excess-banked B/F)
                         gl_vault_adj_in += amt
+                        has_gl_adj_in = True
                         has_opening_vault_bf_gl = True
                     elif event_type == "JournalEntryReversed" and _is_bf_reversal(tx.get("reversal_of")):
                         gl_vault_adj_in += amt
+                        has_gl_adj_in = True
                         has_opening_vault_bf_gl = True
                     elif event_type in ("CashTransferred_HO_Out_Reversed", "AssetFundRemitted_Reversed", "BranchFundTransferred_Reversed", "AreaFundTransferred_Reversed", "InternalFundTransferred_Reversed"):
                         _apply_fund_out(event_type, payload.get("transaction_type"), -amt, is_bank=False)
@@ -383,6 +390,7 @@ class MasterCashbookProjectionBuilder:
                             totals["bonus"] += amt
                         else:
                             gl_vault_adj_in += amt
+                            has_gl_adj_in = True
                     elif event_type in ["SavingsDeposited", "INDIVIDUAL_SAVINGS", "GROUP_SAVINGS", "SavingsDeposit", "SAVINGS_DEPOSIT"]:
                         if tx_officer_id not in co_officer_ids:
                             agg_type = entry.get("aggregate_type") or ev_store.get("aggregate_type")
@@ -430,13 +438,16 @@ class MasterCashbookProjectionBuilder:
                         _apply_fund_out(event_type, payload.get("transaction_type"), amt, is_bank=False)
                     elif event_type in ("VaultAdjusted_In_Reversed", "OpeningVaultCashBF_Reversed"):
                         gl_vault_adj_in -= amt
+                        has_gl_adj_in = True
                         if event_type == "OpeningVaultCashBF_Reversed":
                             has_opening_vault_bf_gl = True
                     elif event_type == "OpeningVaultCashBF":
                         gl_vault_adj_in -= amt
+                        has_gl_adj_in = True
                         has_opening_vault_bf_gl = True
                     elif event_type == "JournalEntryReversed" and _is_bf_reversal(tx.get("reversal_of")):
                         gl_vault_adj_in -= amt
+                        has_gl_adj_in = True
                         has_opening_vault_bf_gl = True
                     elif event_type in ("CashTransferred_HO_In_Reversed", "AssetFundReceived_Reversed", "BranchFundReceived_Reversed", "AreaFundReceived_Reversed", "InternalFundReceived_Reversed"):
                         _apply_fund_in(event_type, payload.get("transaction_type"), -amt, is_bank=False)
@@ -449,7 +460,7 @@ class MasterCashbookProjectionBuilder:
                                 totals["office_expenses"] += amt
                     elif event_type == "SalaryPaid":
                         totals["staff_salaries"] += amt
-                    elif event_type == "ContingencyCollectedCash_Reversed":
+                    elif event_type in ("ContingencyCollectedCash_Reversed", "ContingencyCollectedReversed"):
                         if tx_officer_id not in co_officer_ids:
                             totals["contingency"] -= amt
                     elif event_type == "ContingencyRemitted":
@@ -467,6 +478,7 @@ class MasterCashbookProjectionBuilder:
                             totals["bonus"] -= amt
                         else:
                             gl_vault_adj_in -= amt
+                            has_gl_adj_in = True
                     elif event_type in ["LoanDisbursed", "LOAN_DISBURSED"]:
                         if tx_officer_id not in co_officer_ids:
                             cat = str(payload.get("product_category") or "")
@@ -731,13 +743,16 @@ class MasterCashbookProjectionBuilder:
         except Exception:
             pass
 
-        if has_opening_vault_bf_gl or gl_vault_adj_in != 0.0:
+        if has_opening_vault_bf_gl or has_gl_adj_in or gl_vault_adj_in != 0.0:
             effective_adj_in = round(gl_vault_adj_in, 2)
-            total_inflows += effective_adj_in
         else:
             effective_adj_in = round(adj_in, 2)
-            total_inflows += effective_adj_in
-        total_outflows += adj_out
+        if has_gl_adj_out or gl_vault_adj_out != 0.0:
+            effective_adj_out = round(gl_vault_adj_out, 2)
+        else:
+            effective_adj_out = round(adj_out, 2)
+        total_inflows += effective_adj_in
+        total_outflows += effective_adj_out
         closing_balance = total_inflows - total_outflows
 
         mb_data = {
@@ -748,7 +763,7 @@ class MasterCashbookProjectionBuilder:
             "total_outflows": total_outflows,
             "closing_balance": closing_balance,
             "adjustment_in": effective_adj_in,
-            "adjustment_out": adj_out,
+            "adjustment_out": effective_adj_out,
             "adjustment_reason": adj_reason,
             "verified_by": verified_by,
             "verified_at": verified_at,
@@ -759,6 +774,7 @@ class MasterCashbookProjectionBuilder:
 
         db_payload = {k: v for k, v in mb_data.items() if not k.startswith("_")}
         db_payload["adjustment_in"] = effective_adj_in
+        db_payload["adjustment_out"] = effective_adj_out
         for _ in range(10):
             try:
                 uow.client.table("master_cashbook").upsert(db_payload, on_conflict="date,branch_id").execute()

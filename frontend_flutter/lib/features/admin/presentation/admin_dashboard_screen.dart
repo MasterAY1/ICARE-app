@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/auth_state.dart';
+import '../../../core/auth/role_utils.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
 import '../../../core/widgets/icare_card.dart';
 import '../../../core/widgets/icare_status_badge.dart';
 import '../../shared/data/overdue_monitor_api_service.dart';
-import '../../shared/presentation/widgets/overdue_monitor_view.dart';
 import '../data/datasources/admin_api_service.dart';
 import '../data/models/admin_dashboard_models.dart';
 import 'widgets/admin_overview_tab.dart';
@@ -14,10 +16,9 @@ import 'widgets/admin_rankings_tab.dart';
 import 'widgets/admin_responsive.dart';
 import 'widgets/admin_risk_tab.dart';
 
-// State Providers for Admin Dashboard
-final adminActiveTabProvider = StateProvider.autoDispose<int>(
-  (ref) => 0,
-); // 0=Overview, 1=Rankings, 2=Overdues & Recoveries, 3=Loan Health & Risk
+// State Providers for Executive Admin / Director Dashboard
+// 0 = Executive Pulse, 1 = Rankings, 2 = Loan Health & Overdues
+final adminActiveTabProvider = StateProvider.autoDispose<int>((ref) => 0);
 final adminDashboardPeriodProvider = StateProvider.autoDispose<AdminPeriod>(
   (ref) => AdminPeriod.today,
 );
@@ -33,9 +34,6 @@ final adminSelectedBranchFilterProvider = StateProvider.autoDispose<String?>(
 final adminDateProvider = StateProvider.autoDispose<DateTime>(
   (ref) => DateTime.now(),
 );
-final adminCalendarMode7dProvider = StateProvider.autoDispose<bool>(
-  (ref) => false,
-); // false = 5-day Mon-Fri, true = 7-day
 
 const List<String> _monthLabels = [
   'January',
@@ -65,9 +63,8 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
   String? _statusBannerText;
   bool _isSuccessBanner = true;
 
-  final Map<int, double> _tabScrollOffsets = {0: 0.0, 1: 0.0, 2: 0.0, 3: 0.0};
+  final Map<int, double> _tabScrollOffsets = {0: 0.0, 1: 0.0, 2: 0.0};
   final List<ScrollController> _tabScrollControllers = [
-    ScrollController(),
     ScrollController(),
     ScrollController(),
     ScrollController(),
@@ -163,24 +160,27 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
     } else if (activeTab == 1) {
       ref.invalidate(institutionPerformanceProvider(perfQuery));
       await ref.read(institutionPerformanceProvider(perfQuery).future);
-    } else if (activeTab == 2) {
-      ref.invalidate(overdueMonitorProvider(overdueQuery));
-      await ref.read(overdueMonitorProvider(overdueQuery).future);
     } else {
       ref.invalidate(adminRiskHealthProvider(riskQuery));
-      ref.invalidate(institutionPerformanceProvider(perfQuery));
+      ref.invalidate(overdueMonitorProvider(overdueQuery));
       await ref.read(adminRiskHealthProvider(riskQuery).future);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final activeTab = ref.watch(adminActiveTabProvider);
+    final activeTab = ref.watch(adminActiveTabProvider).clamp(0, 2);
     final selectedPeriod = ref.watch(adminDashboardPeriodProvider);
     final selectedDate = ref.watch(adminDateProvider);
     final dateStr = DateFormat('yyyy-MM-dd').format(selectedDate);
     final year = ref.watch(adminPerformanceYearProvider);
     final month = ref.watch(adminDashboardMonthProvider);
+
+    final authState = ref.watch(authControllerProvider);
+    final userRole =
+        authState is AuthStateAuthenticated ? authState.user.role : '';
+    final isAdminActor = IcareRoleUtils.isAdmin(userRole);
+    final isFinanceManager = IcareRoleUtils.isFinanceManager(userRole);
 
     final opsQuery = AdminOpsQuery(
       period: selectedPeriod.apiValue,
@@ -259,7 +259,8 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                           index: activeTab,
                           children: [
                             RefreshIndicator(
-                              color: IcareSurfaceTokens.of(context).brandPrimary,
+                              color:
+                                  IcareSurfaceTokens.of(context).brandPrimary,
                               onRefresh: () => _refreshActiveTab(
                                 0,
                                 opsQuery,
@@ -274,11 +275,15 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                                   query: opsQuery,
                                   size: size,
                                   onReversalDecision: _handleReversalApproval,
+                                  canApproveReversals: isAdminActor,
+                                  canManageBf: isAdminActor,
+                                  isFinanceManager: isFinanceManager,
                                 ),
                               ),
                             ),
                             RefreshIndicator(
-                              color: IcareSurfaceTokens.of(context).brandPrimary,
+                              color:
+                                  IcareSurfaceTokens.of(context).brandPrimary,
                               onRefresh: () => _refreshActiveTab(
                                 1,
                                 opsQuery,
@@ -292,11 +297,14 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                                 child: AdminRankingsTab(
                                   size: size,
                                   query: perfQuery,
+                                  isFinanceManager: isFinanceManager,
+                                  canManageBf: isAdminActor,
                                 ),
                               ),
                             ),
                             RefreshIndicator(
-                              color: IcareSurfaceTokens.of(context).brandPrimary,
+                              color:
+                                  IcareSurfaceTokens.of(context).brandPrimary,
                               onRefresh: () => _refreshActiveTab(
                                 2,
                                 opsQuery,
@@ -307,31 +315,13 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                               child: SingleChildScrollView(
                                 controller: _tabScrollControllers[2],
                                 physics: const AlwaysScrollableScrollPhysics(),
-                                child: OverdueMonitorView(
-                                  embedded: true,
+                                child: AdminRiskTab(
+                                  size: size,
+                                  riskQuery: riskQuery,
                                   externalPeriod: selectedPeriod.apiValue,
                                   externalYear: year,
                                   externalMonth: month,
                                   externalBusinessDate: dateStr,
-                                ),
-                              ),
-                            ),
-                            RefreshIndicator(
-                              color: IcareSurfaceTokens.of(context).brandPrimary,
-                              onRefresh: () => _refreshActiveTab(
-                                3,
-                                opsQuery,
-                                perfQuery,
-                                riskQuery,
-                                overdueQuery,
-                              ),
-                              child: SingleChildScrollView(
-                                controller: _tabScrollControllers[3],
-                                physics: const AlwaysScrollableScrollPhysics(),
-                                child: AdminRiskTab(
-                                  size: size,
-                                  riskQuery: riskQuery,
-                                  perfQuery: perfQuery,
                                 ),
                               ),
                             ),
@@ -389,6 +379,9 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                             query: opsQuery,
                             size: size,
                             onReversalDecision: _handleReversalApproval,
+                            canApproveReversals: isAdminActor,
+                            canManageBf: isAdminActor,
+                            isFinanceManager: isFinanceManager,
                           ),
                         ),
                         Visibility(
@@ -397,26 +390,20 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                           child: AdminRankingsTab(
                             size: size,
                             query: perfQuery,
+                            isFinanceManager: isFinanceManager,
+                            canManageBf: isAdminActor,
                           ),
                         ),
                         Visibility(
                           visible: activeTab == 2,
                           maintainState: true,
-                          child: OverdueMonitorView(
-                            embedded: true,
+                          child: AdminRiskTab(
+                            size: size,
+                            riskQuery: riskQuery,
                             externalPeriod: selectedPeriod.apiValue,
                             externalYear: year,
                             externalMonth: month,
                             externalBusinessDate: dateStr,
-                          ),
-                        ),
-                        Visibility(
-                          visible: activeTab == 3,
-                          maintainState: true,
-                          child: AdminRiskTab(
-                            size: size,
-                            riskQuery: riskQuery,
-                            perfQuery: perfQuery,
                           ),
                         ),
                       ],
@@ -489,7 +476,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
         ? DateFormat('EEEE, MMMM d, yyyy').format(selectedDate).toUpperCase()
         : selectedPeriod == AdminPeriod.month
             ? '${_monthLabels[month - 1]} $year'.toUpperCase()
-            : 'YTD $year (JAN 1 – DEC 31)';
+            : 'YTD $year (JAN 1 - DEC 31)';
 
     final bool showClosedBadge = businessDateStatus != null
         ? !businessDateStatus.isWorkingDay
@@ -500,19 +487,15 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
         : 'Weekend (Closed)';
 
     final tabTitle = activeTab == 0
-        ? 'Institutional Overview'
+        ? 'Executive Pulse'
         : activeTab == 1
-            ? 'Branch & Officer Rankings'
-            : activeTab == 2
-                ? 'Overdues & Recoveries'
-                : 'Loan Health & Risk';
+            ? 'Performance Rankings'
+            : 'Loan Health & Overdues';
     final tabSubtitle = activeTab == 0
-        ? 'Live institution-wide expected vs collections, savings, disbursements, targets, member growth, and active loans.'
+        ? 'Live institution-wide disbursements, collections, overdues, growth, savings, asset sales, and Head Office activity.'
         : activeTab == 1
-            ? 'Rankings by zero-overdue priority, bonus targets, schedule compliance, net member growth, and assets sold.'
-            : activeTab == 2
-                ? 'Branch and officer overdue exposure and recoveries across all operational branches.'
-                : 'Monitor overdue exposure, recoveries, full loan completions, and excess collections.';
+            ? 'Peer-ranked league tables across Areas, Branches, and Credit Officers.'
+            : 'Credit quality, aging exposure, recoveries, completions, and branch-to-officer drilldown.';
 
     return IcareCard(
       padding: EdgeInsets.all(isCompact ? 14 : 18),
@@ -792,8 +775,8 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
     final tokens = IcareSurfaceTokens.of(context);
     final tabs = [
       (
-        label: 'Overview',
-        shortLabel: 'Overview',
+        label: 'Executive Pulse',
+        shortLabel: 'Pulse',
         icon: Icons.dashboard_outlined,
         badgeCount: pendingApprovalsCount,
       ),
@@ -804,15 +787,9 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
         badgeCount: 0,
       ),
       (
-        label: 'Overdues & Recoveries',
-        shortLabel: 'Overdues',
-        icon: Icons.assignment_late_outlined,
-        badgeCount: 0,
-      ),
-      (
-        label: 'Loan Health & Risk',
-        shortLabel: 'Risk',
-        icon: Icons.shield_outlined,
+        label: 'Loan Health & Overdues',
+        shortLabel: 'Health',
+        icon: Icons.health_and_safety_outlined,
         badgeCount: 0,
       ),
     ];
@@ -848,7 +825,8 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                   boxShadow: isSelected
                       ? [
                           BoxShadow(
-                            color: Colors.black.withValues(alpha: tokens.isDark ? 0.24 : 0.05),
+                            color: Colors.black
+                                .withValues(alpha: tokens.isDark ? 0.24 : 0.05),
                             blurRadius: 4,
                             offset: const Offset(0, 1),
                           ),
@@ -868,9 +846,12 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                       child: Text(
                         displayLabel,
                         style: TextStyle(
-                          fontSize: isCompact ? 11 : 12.5,
-                          fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
-                          color: isSelected ? tokens.brandPrimary : tokens.textMuted,
+                          fontSize: isCompact ? 11.5 : 12.5,
+                          fontWeight:
+                              isSelected ? FontWeight.w700 : FontWeight.w600,
+                          color: isSelected
+                              ? tokens.brandPrimary
+                              : tokens.textMuted,
                         ),
                         overflow: TextOverflow.ellipsis,
                         maxLines: 1,

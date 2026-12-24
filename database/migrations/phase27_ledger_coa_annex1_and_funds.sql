@@ -126,6 +126,7 @@ VALUES
     ('ContingencyCollectedReversed', '2040', '1000', 1, '2026-01-01', TRUE),
     ('ContingencyRemitted', '2040', '1050', 1, '2026-01-01', TRUE),
     ('ContingencyRemittedReversed', '1050', '2040', 1, '2026-01-01', TRUE),
+    ('ContingencyRemitted_Reversed', '1050', '2040', 1, '2026-01-01', TRUE),
     ('StaffWarrantyDeposited', '1000', '2051', 1, '2026-01-01', TRUE),
     ('StaffWarrantyReversed', '2051', '1000', 1, '2026-01-01', TRUE),
 

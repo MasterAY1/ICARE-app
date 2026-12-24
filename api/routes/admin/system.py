@@ -557,5 +557,135 @@ def flush_system_caches(
     return SystemAdminService.flush_system_caches(uow, current_user)
 
 
+@router.get("/telemetry")
+def get_system_telemetry(
+    current_user: CurrentUser = Depends(require_role(_ADMIN_ROLES)),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+) -> Dict[str, Any]:
+    """
+    Live infrastructure & ledger integrity telemetry strictly for Admin / Super Admin
+    inside System Control. Uses the read-only SQL aggregate RPC (zero full-table scan).
+    """
+    import time
+    from config.roles import is_operational_branch_row
+    from services.business_date_service import BusinessDateService
+    from services.circuit_breaker import get_circuit_breaker
+    from services.metrics_service import get_metrics_service
+
+    today_iso = BusinessDateService.get_nigeria_today().isoformat()
+    db_t0 = time.monotonic()
+    db_connected = False
+    db_latency_ms = 0.0
+    db_error_name = ""
+    field_branch_ids: List[str] = []
+    try:
+        res_branches = uow.client.table("branches").select("branch_id, name, code, is_operational").execute()
+        db_connected = True
+        db_latency_ms = round((time.monotonic() - db_t0) * 1000.0, 1)
+        for br in (res_branches.data or []):
+            if not is_operational_branch_row(br):
+                continue
+            bid = str(br.get("branch_id") or "").strip()
+            if bid:
+                field_branch_ids.append(bid)
+    except Exception as db_exc:
+        db_connected = False
+        db_error_name = type(db_exc).__name__
+
+    pending_reversals_cnt = 0
+    try:
+        res_rev_p = uow.client.table("correction_requests").select("id", count="exact").eq("status", "Pending").execute()
+        cnt = getattr(res_rev_p, "count", None)
+        pending_reversals_cnt = cnt if isinstance(cnt, int) else len(res_rev_p.data or [])
+    except Exception:
+        pass
+
+    pending_loans_cnt = 0
+    try:
+        res_loan_p = uow.client.table("loans").select("loan_id", count="exact").in_("status", ["PENDING", "Pending", "AWAITING_APPROVAL"]).execute()
+        cnt = getattr(res_loan_p, "count", None)
+        pending_loans_cnt = cnt if isinstance(cnt, int) else len(res_loan_p.data or [])
+    except Exception:
+        pass
+
+    pending_eod_cnt = 0
+    confirmed_eod_branch_ids = set()
+    try:
+        res_eod = uow.client.table("area_eod_confirmations").select("branch_id, status").eq("closure_date", today_iso).execute()
+        for row in (res_eod.data or []):
+            bid = str(row.get("branch_id") or "").strip()
+            e_st = str(row.get("status") or "").upper()
+            if e_st in ("CONFIRMED", "CLOSED", "BRANCH_CONFIRMED", "AREA_LOCKED") and bid:
+                confirmed_eod_branch_ids.add(bid)
+            elif e_st in ("PENDING", "READY_FOR_REVIEW") and bid:
+                pending_eod_cnt += 1
+    except Exception:
+        pass
+
+    ledger_entries_cnt = 0
+    ledger_variance = 0.0
+    ledger_verified = False
+    ledger_balanced = False
+    try:
+        rpc_res = uow.client.rpc("get_ledger_integrity_summary", {}).execute()
+        raw = getattr(rpc_res, "data", None)
+        if isinstance(raw, list):
+            raw = raw[0] if raw else None
+        if isinstance(raw, dict) and "get_ledger_integrity_summary" in raw:
+            raw = raw["get_ledger_integrity_summary"]
+        if isinstance(raw, dict) and "total_entries" in raw:
+            ledger_verified = True
+            ledger_entries_cnt = int(raw.get("total_entries") or 0)
+            ledger_variance = round(float(raw.get("variance") or 0.0), 2)
+            ledger_balanced = bool(raw.get("is_balanced"))
+    except Exception:
+        ledger_verified = False
+
+    pending_backlog = pending_reversals_cnt + pending_loans_cnt + pending_eod_cnt
+    cb_status = get_circuit_breaker("database").get_status()
+    cb_state = str(cb_status.get("state") or "UNKNOWN")
+    active_alerts = get_metrics_service().get_active_alerts()
+
+    if not db_connected or cb_state != "CLOSED":
+        projection_status = f"Degraded ({db_error_name or cb_state})"
+    elif active_alerts:
+        projection_status = f"Attention ({len(active_alerts)} active alerts)"
+    elif pending_backlog > 0:
+        projection_status = f"Live ({pending_backlog} queued approvals)"
+    else:
+        projection_status = f"Live ({db_latency_ms:.0f} ms)"
+
+    if field_branch_ids:
+        closed_cnt = len([b for b in field_branch_ids if b in confirmed_eod_branch_ids])
+        eod_sync_status = f"{closed_cnt}/{len(field_branch_ids)} Field Branches EOD Closed"
+    else:
+        eod_sync_status = "0 Field Branches Found"
+
+    audit_state_str = (
+        f"Verified Balanced ({ledger_entries_cnt:,} ledger rows)"
+        if (ledger_verified and ledger_balanced)
+        else (f"Variance Detected (NGN {ledger_variance:,.2f}, {ledger_entries_cnt:,} rows)" if ledger_verified else "Ledger Check Unavailable")
+    )
+
+    return {
+        "engine_health": {
+            "projection_engine_status": projection_status,
+            "pending_event_backlog": pending_backlog,
+            "offline_device_sync_status": eod_sync_status,
+            "database_cluster": f"Connected ({db_latency_ms:.0f} ms)" if db_connected else f"Unavailable ({db_error_name or cb_state})",
+            "immutable_audit_state": audit_state_str,
+            "total_ledger_entries": ledger_entries_cnt,
+            "ledger_variance": ledger_variance,
+            "ledger_balanced": ledger_balanced,
+            "db_latency_ms": db_latency_ms,
+        },
+        "queues": {
+            "pending_reversals": pending_reversals_cnt,
+            "pending_loans": pending_loans_cnt,
+            "pending_eod": pending_eod_cnt,
+        },
+    }
+
+
 from api.routes.admin.system_ext import ext_router as _system_ext_router
 router.include_router(_system_ext_router)

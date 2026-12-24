@@ -265,4 +265,26 @@ class AuditApiService {
       response.data as Map<String, dynamic>,
     );
   }
+
+  /// Read-only Internal Audit & Controls Command Summary
+  Future<AuditCommandSummaryModel> getCommandSummary({
+    String period = 'today',
+    String? branchId,
+    String? areaName,
+  }) async {
+    final params = <String, dynamic>{'period': period};
+    if (branchId != null && branchId.isNotEmpty && branchId != 'ALL') {
+      params['branch_id'] = branchId;
+    }
+    if (areaName != null && areaName.isNotEmpty && areaName != 'ALL') {
+      params['area_name'] = areaName;
+    }
+    final response = await _apiClient.get(
+      '/api/v1/audit/command-summary',
+      queryParameters: params,
+    );
+    return AuditCommandSummaryModel.fromJson(
+      Map<String, dynamic>.from(response.data as Map),
+    );
+  }
 }

@@ -463,8 +463,11 @@ void main() {
             }
 
             expect(find.byType(IcareMetricCard), findsAtLeastNWidgets(1));
-            expect(find.byType(BarChart), findsAtLeastNWidgets(1));
-            expect(find.byType(PieChart), findsAtLeastNWidgets(1));
+            expect(find.text('VAULT CASH (PHYSICAL)'), findsOneWidget);
+            expect(find.text('BRANCH BANK BALANCE'), findsOneWidget);
+            expect(find.text('Master Cashbook'), findsOneWidget);
+            expect(find.byType(BarChart), findsNothing);
+            expect(find.byType(PieChart), findsNothing);
 
             if (width < 768) {
               await tester.tap(find.text('Officers'));

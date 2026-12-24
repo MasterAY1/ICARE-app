@@ -1046,7 +1046,7 @@ class DashboardService:
                         res_bk = uow.client.table("financial_ledger_entries") \
                             .select("amount, side, financial_transactions!inner(posting_date)") \
                             .eq("branch_id", branch_id) \
-                            .eq("account_code", "1050") \
+                            .in_("account_code", ["1050", "1051", "1052"]) \
                             .lte("financial_transactions.posting_date", p_date_str) \
                             .execute()
                         for r_b in (res_bk.data or []):

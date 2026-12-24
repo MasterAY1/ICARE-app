@@ -21,6 +21,7 @@ import '../co_app_scaffold.dart';
 ///   All 25+ Branches -> Officers carrying overdues/recoveries ONLY (no client PII).
 class OverdueMonitorView extends ConsumerStatefulWidget {
   final bool embedded;
+  final bool hideSummaryStrip;
   final String? externalPeriod;
   final int? externalYear;
   final int? externalMonth;
@@ -29,6 +30,7 @@ class OverdueMonitorView extends ConsumerStatefulWidget {
   const OverdueMonitorView({
     super.key,
     this.embedded = false,
+    this.hideSummaryStrip = false,
     this.externalPeriod,
     this.externalYear,
     this.externalMonth,
@@ -112,8 +114,10 @@ class _OverdueMonitorViewState extends ConsumerState<OverdueMonitorView> {
           data: (data) => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildSummaryStrip(tokens, data, width),
-              const SizedBox(height: 14),
+              if (!widget.hideSummaryStrip) ...[
+                _buildSummaryStrip(tokens, data, width),
+                const SizedBox(height: 14),
+              ],
               if (data.granularity == 'CLIENT')
                 _buildClientListSection(context, tokens, data.clients, isCoRole: true)
               else if (data.granularity == 'BRANCH_OFFICER_CLIENT')
@@ -566,7 +570,9 @@ class _OverdueMonitorViewState extends ConsumerState<OverdueMonitorView> {
           padding: const EdgeInsets.only(bottom: 10),
           child: IcareCard(
             padding: EdgeInsets.zero,
-            child: ExpansionTile(
+            child: Material(
+              type: MaterialType.transparency,
+              child: ExpansionTile(
               initiallyExpanded: o.overdueAmount > 0 || officers.length == 1,
               tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
               childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
@@ -621,6 +627,7 @@ class _OverdueMonitorViewState extends ConsumerState<OverdueMonitorView> {
                 else
                   _buildClientListSection(context, tokens, o.clients, isCoRole: false),
               ],
+            ),
             ),
           ),
         );
@@ -708,7 +715,9 @@ class _OverdueMonitorViewState extends ConsumerState<OverdueMonitorView> {
                 topAccentColor: b.zeroOverdue
                     ? tokens.successDot
                     : (parBand.isCritical ? tokens.dangerDot : tokens.warningDot),
-                child: ExpansionTile(
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: ExpansionTile(
                   initiallyExpanded: b.overdueAmount > 0 && filteredBranches.length <= 4,
                   tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                   childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
@@ -825,6 +834,7 @@ class _OverdueMonitorViewState extends ConsumerState<OverdueMonitorView> {
                         );
                       }),
                   ],
+                ),
                 ),
               ),
             );

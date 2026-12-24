@@ -1883,7 +1883,11 @@ class ReportService:
         """Pure helper computing Annex-1 from pre-fetched financial_ledger_entries rows."""
         import calendar
         from services.co_cashbook_projection_builder import CoCashbookProjectionBuilder
-        from services.coa_catalog import ANNEX1_PAYMENT_ITEMS, ANNEX1_RECEIPT_ITEMS
+        from services.coa_catalog import (
+            ANNEX1_PAYMENT_ITEMS,
+            ANNEX1_RECEIPT_ITEMS,
+            CONTINGENCY_RESERVE_CODE,
+        )
 
         pay_net_dr: Dict[str, float] = {i["account_code"]: 0.0 for i in ANNEX1_PAYMENT_ITEMS}
         pay_net_dr["4000"] = 0.0
@@ -1924,6 +1928,11 @@ class ReportService:
                 pay_net_dr[code] += net_dr
             elif code in rec_net_cr:
                 rec_net_cr[code] += net_cr
+            elif code == CONTINGENCY_RESERVE_CODE:
+                if event_type in ("ContingencyRemitted", "ContingencyRemittedReversed", "ContingencyRemitted_Reversed"):
+                    pay_net_dr["4404"] += net_dr
+                else:
+                    rec_net_cr["3054"] += net_cr
             elif code == "3000":
                 ev_p = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
                 narr_t = str(ev_p.get("narration") or tx.get("narration") or "")
@@ -1965,7 +1974,7 @@ class ReportService:
                 {"code": "RD1", "name": "Damages and Fine", "amount": round(rec_net_cr["3051"], 2)},
                 {"code": "RD2", "name": "Round-Up Bonus", "amount": round(rec_net_cr["3052"], 2)},
                 {"code": "RD3", "name": "Premium", "amount": round(rec_net_cr["3053"], 2)},
-                {"code": "RD4", "name": "Contingency Income", "amount": round(rec_net_cr["3054"], 2)},
+                {"code": "RD4", "name": "Contingency", "amount": round(rec_net_cr["3054"], 2)},
             ]),
         ]
         if abs(legacy_3000_uncat) >= 0.01:
@@ -3541,7 +3550,7 @@ class ReportService:
                     page.draw_rect(fitz.Rect(20, y - 9, 822, y + 5), color=None, fill=c_bg)
                 sav = float(r.get("savings_deposit") or 0.0)
                 rep = sum(float(r.get(k) or 0.0) for k in ("rep_daily", "rep_120_days", "rep_12_weeks", "rep_24_weeks", "rep_monthly"))
-                fees = sum(float(r.get(k) or 0.0) for k in ("daily_11_pct", "daily_20_pct", "weekly_11_pct", "weekly_20_pct", "risk_premium_returns", "app_fee", "passbook", "bonus", "credit_form_damage"))
+                fees = sum(float(r.get(k) or 0.0) for k in ("daily_11_pct", "daily_20_pct", "weekly_11_pct", "weekly_20_pct", "risk_premium_returns", "app_fee", "passbook", "bonus", "credit_form_damage", "contingency"))
                 fin = sum(float(r.get(k) or 0.0) for k in ("funds_received_ho", "funds_received_other_branch", "funds_received_other_area", "loan_received_asset"))
                 bwd = float(r.get("bank_withdrawal") or 0.0)
                 tin = float(r.get("total_inflows") or 0.0)
@@ -3549,7 +3558,7 @@ class ReportService:
                 swd = max(float(r.get("product_withdrawal") or 0.0), float(r.get("savings_withdrawal") or 0.0))
                 sal = float(r.get("staff_salaries") or 0.0)
                 exp = float(r.get("office_expenses") or 0.0)
-                fout = sum(float(r.get(k) or 0.0) for k in ("fund_transferred_ho", "fund_transferred_other_branch", "fund_to_other_area", "fund_to_asset_program"))
+                fout = sum(float(r.get(k) or 0.0) for k in ("fund_transferred_ho", "fund_transferred_other_branch", "fund_to_other_area", "fund_to_asset_program", "contingency_out"))
                 bdep = float(r.get("bank_deposit") or 0.0)
                 cls_b = float(r.get("closing_balance") or 0.0)
                 op_b = float(r.get("opening_balance") or 0.0)

@@ -55,6 +55,9 @@ MULTI_FK_PAIRS = {
     ("monthly_report_submissions", "app_users"): "monthly_report_submissions_bm_user_id_fkey",
     ("branch_onboarding_sessions", "app_users"): "branch_onboarding_sessions_created_by_fkey",
     ("posting_rules", "chart_of_accounts"): "posting_rules_debit_account_fkey",
+    ("branch_bf_cutovers", "financial_transactions"): "branch_bf_cutovers_vault_transaction_id_fkey",
+    ("branch_treasury_requests", "chart_of_accounts"): "branch_treasury_requests_sub_account_code_fkey",
+    ("treasury_transactions", "chart_of_accounts"): "treasury_transactions_sub_account_code_fkey",
 }
 
 
@@ -194,6 +197,10 @@ class _StrictPostgrestQuery:
     def limit(self, *args, **kwargs):
         return self
 
+    def range(self, start: int, end: int):
+        self._range = (start, end)
+        return self
+
     def execute(self):
         self.recorded_queries.append((self.table_name, self.select_expr, list(self.filters)))
         ambiguous = _find_ambiguous_embeds(self.select_expr, self.table_name)
@@ -210,7 +217,12 @@ class _StrictPostgrestQuery:
                     except ValueError:
                         raise RuntimeError(f'22P02: invalid input syntax for type uuid: "{val}"')
         res = MagicMock()
-        res.data = self.resolver(self.table_name, self.select_expr, self.filters)
+        data = self.resolver(self.table_name, self.select_expr, self.filters)
+        rng = getattr(self, "_range", None)
+        if rng is not None and isinstance(data, list):
+            start, end = rng
+            data = data[start : end + 1]
+        res.data = data
         return res
 
 
@@ -403,3 +415,86 @@ def test_co_collections_sheet_single_and_history_use_qualified_group_fk():
         assert history.total_savings == 1000.0
         assert len(history.groups) == 1
         assert history.groups[0].group_name == "Irepodun"
+
+
+def test_client_dossier_populates_occupation_business_type_and_active_banner():
+    client_row = {
+        "client_id": CLIENT_UUID,
+        "client_code": "OGI-04-005",
+        "name": "Afusat Saheed",
+        "nickname": "Afusat",
+        "status": "On Loan",
+        "status_id": "11111111-1111-1111-1111-111111110002",
+        "branch_id": BRANCH_UUID,
+        "officer_id": OFFICER_UUID,
+        "group_id": GROUP_UUID,
+        "phone": "08012345678",
+        "address": "Ogijo",
+        "occupation": "Trader",
+        "business_type": "Provision Store",
+        "groups": {"name": "Anuoluwapo"},
+        "client_statuses": {"name": "On Loan", "color_code": "#2563EB", "icon": "briefcase"},
+    }
+    loan_row = {
+        "loan_id": "loan-active-1111",
+        "client_id": CLIENT_UUID,
+        "branch_id": BRANCH_UUID,
+        "loan_amount": 100000.0,
+        "active_credit": 120000.0,
+        "total_due": 120000.0,
+        "loan_repay": 6000.0,
+        "status": "Active",
+        "product_category": "Finance",
+        "date": "2026-11-01",
+        "loan_products": {"name": "Weekly Micro Loan"},
+    }
+    rep_row = {
+        "id": "rep-active-1111",
+        "loan_id": "loan-active-1111",
+        "client_id": CLIENT_UUID,
+        "amount_paid": 30000.0,
+        "expected_amount": 30000.0,
+        "payment_status": "PAID",
+        "transaction_type": "Repayment",
+        "date": "2026-11-15",
+        "note": "Scheduled",
+    }
+
+    def resolver(table_name, select_expr, filters):
+        if any(op == "lt" for op, _, _ in filters):
+            return []
+        if table_name == "clients":
+            return [client_row]
+        if table_name == "loans":
+            return [loan_row]
+        if table_name == "repayments":
+            return [rep_row]
+        if table_name == "branches":
+            return [{"branch_id": BRANCH_UUID, "name": "Ogijo"}]
+        if table_name == "app_users":
+            return [{"id": OFFICER_UUID, "username": "OGI_CO1", "full_name": "Mrs. Dorcas"}]
+        return []
+
+    strict_client = _StrictPostgrestClient(resolver)
+    mock_uow = MagicMock()
+    mock_uow.client = strict_client
+    mock_uow.collection_performance = None
+    mock_uow.audit_view = None
+
+    scope = RBACScope(
+        user_id=OFFICER_UUID,
+        username="OGI_CO1",
+        role="Credit Officer",
+        branch_id=BRANCH_UUID,
+        branch_name="Ogijo",
+        scope_level="OFFICER",
+    )
+
+    with patch("services.portfolio_service.BusinessDateService.get_business_date", return_value=date(2026, 12, 7)), \
+         patch("api.routes.co.portfolio.ClientStatusService.get_client_history", return_value=[]):
+        resp = get_client_dossier(client_code="OGI-04-005", scope=scope, uow=mock_uow)
+
+    assert resp.customer_info["occupation"] == "Trader"
+    assert resp.customer_info["business_type"] == "Provision Store"
+    assert resp.executive_banner["total_active_credit"] == 120000.0
+    assert resp.executive_banner["outstanding_balance"] == 90000.0

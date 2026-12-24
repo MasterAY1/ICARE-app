@@ -78,6 +78,37 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
           currentUserId: currentUid,
         );
 
+        final targetBranch = ref.watch(umTargetBranchFilterProvider);
+        if (targetBranch != null) {
+          _selectedBranchFilter = targetBranch;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted &&
+                ref.read(umTargetBranchFilterProvider) == targetBranch) {
+              ref.read(umTargetBranchFilterProvider.notifier).state = null;
+            }
+          });
+        }
+        final targetStatus = ref.watch(umTargetStatusFilterProvider);
+        if (targetStatus != null) {
+          _statusRoleFilter = targetStatus;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted &&
+                ref.read(umTargetStatusFilterProvider) == targetStatus) {
+              ref.read(umTargetStatusFilterProvider.notifier).state = null;
+            }
+          });
+        }
+        final shouldOpenTransfer = ref.watch(umOpenTransferDialogProvider);
+        if (shouldOpenTransfer && (widget.isAdmin || widget.isHr)) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            if (ref.read(umOpenTransferDialogProvider)) {
+              ref.read(umOpenTransferDialogProvider.notifier).state = false;
+              _openTransferPickerDialog(scopedUsers);
+            }
+          });
+        }
+
         final hasHeadOfficeUsers = scopedUsers.any(
           (u) => u.isHeadOfficeOrArea || (u.branchName ?? '').trim().isEmpty,
         );
@@ -120,6 +151,14 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
           }
           if (_statusRoleFilter == 'ACTIVE' && !u.isActive) return false;
           if (_statusRoleFilter == 'INACTIVE' && u.isActive) return false;
+          if (_statusRoleFilter == 'INCOMPLETE_DOSSIER' &&
+              (!u.isActive || u.hasHrDossier)) {
+            return false;
+          }
+          if (_statusRoleFilter == 'UNVERIFIED_EMAIL' &&
+              (!u.isActive || u.emailVerified)) {
+            return false;
+          }
           if (_statusRoleFilter == 'CO' && !IcareRoleUtils.isCo(u.role)) {
             return false;
           }
@@ -261,6 +300,10 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
                             if (widget.isAdmin || widget.isHr) ...[
                               const SizedBox(width: 8),
                               _filterChip('AM', 'Area Managers'),
+                              const SizedBox(width: 8),
+                              _filterChip('INCOMPLETE_DOSSIER', 'Incomplete Dossiers'),
+                              const SizedBox(width: 8),
+                              _filterChip('UNVERIFIED_EMAIL', 'Unverified Emails'),
                             ],
                           ],
                         ),
@@ -1199,6 +1242,107 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
       );
     } finally {
       if (mounted) setState(() => _isMutating = false);
+    }
+  }
+
+  Future<void> _openTransferPickerDialog(List<UserListItemModel> users) async {
+    final eligible = users.where((u) {
+      if (widget.isHr) {
+        if (IcareRoleUtils.isAdmin(u.role) ||
+            IcareRoleUtils.isDirector(u.role) ||
+            IcareRoleUtils.isAuditor(u.role)) {
+          return false;
+        }
+      }
+      return true;
+    }).toList()
+      ..sort((a, b) => a.fullName.toLowerCase().compareTo(b.fullName.toLowerCase()));
+
+    if (eligible.isEmpty) {
+      widget.onFlash('No eligible staff accounts available for posting or transfer.', isError: true);
+      return;
+    }
+
+    UserListItemModel selected = eligible.first;
+    final picked = await showDialog<UserListItemModel>(
+      context: context,
+      builder: (ctx) {
+        final tokens = IcareSurfaceTokens.of(ctx);
+        return StatefulBuilder(
+          builder: (ctx, setDlg) => AlertDialog(
+            backgroundColor: tokens.surfaceElevated,
+            title: Text(
+              'Post / Transfer Staff Member',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: tokens.textPrimary,
+              ),
+            ),
+            content: SizedBox(
+              width: 420,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Select an eligible staff member to update their branch posting, unit, or role.',
+                    style: TextStyle(fontSize: 12.5, color: tokens.textMuted),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: selected.id,
+                    isExpanded: true,
+                    dropdownColor: tokens.surfaceElevated,
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      labelText: 'Staff Member',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: eligible
+                        .map(
+                          (u) => DropdownMenuItem(
+                            value: u.id,
+                            child: Text(
+                              '${u.fullName} (@${u.username}) · ${u.role} · ${u.displayLocationLabel}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (id) {
+                      if (id == null) return;
+                      final match = eligible.firstWhere(
+                        (x) => x.id == id,
+                        orElse: () => selected,
+                      );
+                      setDlg(() => selected = match);
+                    },
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx, selected),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: tokens.brandPrimaryDark,
+                  foregroundColor: Colors.white,
+                ),
+                child: const Text('Continue'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+
+    if (picked != null && mounted) {
+      await _openEditStaffDialog(picked);
     }
   }
 

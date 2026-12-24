@@ -606,8 +606,8 @@ def test_admin_operations_period_windows_br_sav_and_targets(override_ctx):
         assert d_today["overview"]["bank_cash_balance"] == pytest.approx(600000.0, abs=0.01)
         assert d_today["overview"]["new_members_registered"] == 1  # c1 registered Dec 7
         assert d_today["overview"]["closed_members"] == 1  # c_closed transitioned Dec 7
-        assert d_today["bonus_targets"]["co_monthly_target"] == pytest.approx(5000000.0, abs=0.01)
-        assert d_today["bonus_targets"]["branch_monthly_target"] == pytest.approx(20000000.0, abs=0.01)
+        assert d_today["show_bonus_targets"] is False
+        assert d_today["bonus_targets"] is None
 
         # Month (Dec 2026): includes c2 registered Dec 2 -> 2 new members
         res_month = client.get("/api/v1/admin/dashboard/operations", params={"period": "month", "year": 2026, "month": 12, "business_date": "2026-12-07"})
@@ -628,6 +628,16 @@ def test_admin_operations_period_windows_br_sav_and_targets(override_ctx):
         assert d_ytd["overview"]["net_savings"] == pytest.approx(105000.0, abs=0.01)
         assert d_ytd["overview"]["new_members_registered"] == 4
 
+        # Finance Manager / Account Manager (HO-FIN) sees salary-linked bonus targets
+        acct_mgr = _make_user(uid="90000000-0000-0000-0000-000000000002", username="finance_ho", role="Account Manager", branch="Head Office")
+        override_ctx(acct_mgr, uow)
+        res_fin = client.get("/api/v1/admin/dashboard/operations", params={"period": "today", "business_date": "2026-12-07"})
+        assert res_fin.status_code == 200
+        d_fin = res_fin.json()
+        assert d_fin["show_bonus_targets"] is True
+        assert d_fin["bonus_targets"]["co_monthly_target"] == pytest.approx(5000000.0, abs=0.01)
+        assert d_fin["bonus_targets"]["branch_monthly_target"] == pytest.approx(20000000.0, abs=0.01)
+
 
 # =============================================================================
 # 2. 5-Pillar Ranking Rubric & Zero-Overdue Champion Priority
@@ -645,9 +655,9 @@ def test_five_pillar_ranking_zero_overdue_champion_and_zero_fallback():
     )
     assert is_champ is True
     assert tier_c == "ZERO_OVERDUE_CHAMPION"
-    assert p1_champ == 35.0
+    assert p1_champ == 25.0
 
-    # Branch/officer with ANY overdue event is capped at <= 25.0 even at 100% recovery & 0 remaining overdue
+    # Branch/officer that had overdues and recovered 100% down to ₦0 earns full 25.0 (FULLY_RECOVERED)
     p1_rec, _, tier_r, rec_rate, is_champ_r = InstitutionPerformanceService._score_overdue_and_recovery(
         has_portfolio=True,
         overdue_amount=0.0,
@@ -658,10 +668,24 @@ def test_five_pillar_ranking_zero_overdue_champion_and_zero_fallback():
         par_pct=0.0,
     )
     assert is_champ_r is False
-    assert tier_r == "RECOVERING"
+    assert tier_r == "FULLY_RECOVERED"
     assert rec_rate == 100.0
     assert p1_rec == 25.0
-    assert p1_champ > p1_rec
+    assert p1_champ == p1_rec
+
+    # Branch/officer with ANY unpaid overdue remaining is capped at <= 18.0
+    p1_open, _, tier_o, _, is_champ_o = InstitutionPerformanceService._score_overdue_and_recovery(
+        has_portfolio=True,
+        overdue_amount=100000.0,
+        overdue_recovered=300000.0,
+        defaulters_count=0,
+        period_new_overdues=0.0,
+        active_credit_book=5000000.0,
+        par_pct=2.0,
+    )
+    assert is_champ_o is False
+    assert tier_o == "RECOVERING"
+    assert p1_open <= 18.0
 
     # Zero-activity entity receives exact 0.0 (zero fabricated baseline score)
     p1_idle, _, tier_idle, _, _ = InstitutionPerformanceService._score_overdue_and_recovery(
@@ -686,9 +710,9 @@ def test_five_pillar_ranking_zero_overdue_champion_and_zero_fallback():
     by_bid = {r["branch_id"]: r for r in b_res["rankings"]}
     assert by_bid[ids["b1"]]["zero_overdue_champion"] is True
     assert by_bid[ids["b1"]]["rank"] == 1
-    assert by_bid[ids["b1"]]["scorecard"]["overdue_recovery_score"] == 35.0
+    assert by_bid[ids["b1"]]["scorecard"]["overdue_recovery_score"] == 25.0
     assert by_bid[ids["b2"]]["zero_overdue_champion"] is False
-    assert by_bid[ids["b2"]]["scorecard"]["overdue_recovery_score"] <= 25.0
+    assert by_bid[ids["b2"]]["scorecard"]["overdue_recovery_score"] <= 18.0
     assert by_bid[ids["b1"]]["composite_score"] > by_bid[ids["b2"]]["composite_score"]
     assert by_bid[ids["b3"]]["composite_score"] == 0.0
 

@@ -20,8 +20,9 @@ class AmApiService {
     String? businessDate,
     String? startDate,
     String? endDate,
+    String period = 'today',
   }) async {
-    final queryParams = <String, dynamic>{};
+    final queryParams = <String, dynamic>{'period': period};
     if (businessDate != null && businessDate.isNotEmpty) {
       queryParams['business_date'] = businessDate;
     }
@@ -34,10 +35,26 @@ class AmApiService {
 
     final response = await _apiClient.get(
       '/api/v1/am/dashboard',
-      queryParameters: queryParams.isNotEmpty ? queryParams : null,
+      queryParameters: queryParams,
     );
 
     return response.data as Map<String, dynamic>;
+  }
+
+  /// Fetch Area-scoped Branch & Credit Officer peer rankings (zero salary bonus targets)
+  Future<Map<String, dynamic>> getAreaRankings({
+    String period = 'today',
+    String? businessDate,
+  }) async {
+    final queryParams = <String, dynamic>{'period': period};
+    if (businessDate != null && businessDate.isNotEmpty) {
+      queryParams['business_date'] = businessDate;
+    }
+    final response = await _apiClient.get(
+      '/api/v1/am/rankings',
+      queryParameters: queryParams,
+    );
+    return Map<String, dynamic>.from(response.data as Map);
   }
 
   /// Fetch presentation-ready AM dashboard data

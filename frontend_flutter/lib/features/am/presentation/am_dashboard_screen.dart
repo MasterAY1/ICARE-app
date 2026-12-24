@@ -1,4 +1,4 @@
-// lib/features/am/presentation/am_dashboard_screen.dart
+﻿// lib/features/am/presentation/am_dashboard_screen.dart
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -13,7 +13,8 @@ import '../../../core/widgets/icare_data_table.dart';
 import '../../../core/widgets/icare_metric_card.dart';
 import '../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../core/widgets/icare_status_badge.dart';
-import 'widgets/am_dashboard_charts.dart';
+import 'widgets/am_pulse_tab.dart';
+import 'widgets/am_rankings_tab.dart';
 import '../../../core/offline/connectivity_service.dart';
 import '../../../core/offline/offline_database_service.dart';
 import '../data/datasources/am_api_service.dart';
@@ -35,6 +36,19 @@ import 'officer_productivity_sheet.dart';
 /// Provider for selected business date in AM dashboard
 final amSelectedDateProvider = StateProvider<DateTime>((ref) => DateTime.now());
 
+/// Provider for selected KPI / ranking period ('today' | 'month' | 'ytd')
+final amSelectedPeriodProvider = StateProvider<String>((ref) => 'today');
+
+/// Provider for Area-scoped Branch & Credit Officer peer rankings
+final amRankingsProvider =
+    FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
+  final api = ref.watch(amApiServiceProvider);
+  final selectedDate = ref.watch(amSelectedDateProvider);
+  final period = ref.watch(amSelectedPeriodProvider);
+  final dateStr = DateFormat('yyyy-MM-dd').format(selectedDate);
+  return api.getAreaRankings(period: period, businessDate: dateStr);
+});
+
 /// Provider for supervised branches monthly workflow submissions in AM Approvals Hub
 final amMonthlyWorkflowSubmissionsProvider = FutureProvider.autoDispose<List<MonthlyWorkflowPendingBranchModel>>((ref) async {
   final api = ref.watch(reportsApiServiceProvider);
@@ -48,6 +62,7 @@ final amDashboardDataProvider = FutureProvider.autoDispose<AmDashboardDataModel>
   final isOnline = ref.watch(isOnlineProvider);
   final dbService = ref.watch(offlineDatabaseServiceProvider);
   final selectedDate = ref.watch(amSelectedDateProvider);
+  final selectedPeriod = ref.watch(amSelectedPeriodProvider);
   final dateStr = DateFormat('yyyy-MM-dd').format(selectedDate);
 
   if (!isOnline) {
@@ -58,7 +73,10 @@ final amDashboardDataProvider = FutureProvider.autoDispose<AmDashboardDataModel>
   }
 
   try {
-    final raw = await api.getAmDashboardDataRaw(businessDate: dateStr);
+    final raw = await api.getAmDashboardDataRaw(
+      businessDate: dateStr,
+      period: selectedPeriod,
+    );
     dbService.cacheDashboardData(raw, role: 'am').ignore();
     return AmDashboardDataModel.fromJson(raw);
   } catch (err) {
@@ -85,8 +103,8 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
   // Approvals Hub Active Tab
   String _activeApprovalTab = 'Branch EOD Sign-Off';
 
-  // Mobile Section Navigation: 'Overview', 'Branches', 'Approvals'
-  String _mobileSectionTab = 'Overview';
+  // 3-Tab Executive Shell: 0 = Area Pulse & Branches, 1 = Supervisory Approvals, 2 = Area Rankings
+  int _activeMainTab = 0;
 
   void _showFlash(String msg) {
     if (!mounted) return;
@@ -106,7 +124,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
         final tokens = IcareSurfaceTokens.of(ctx);
         return AlertDialog(
           backgroundColor: tokens.surfaceElevated,
-          title: Text('Confirm EOD — $branchName', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: tokens.textPrimary)),
+          title: Text('Confirm EOD â€” $branchName', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: tokens.textPrimary)),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -168,7 +186,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
           final tokens = IcareSurfaceTokens.of(ctx);
           return AlertDialog(
             backgroundColor: tokens.surfaceElevated,
-            title: Text('Return EOD — $branchName', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: tokens.textPrimary)),
+            title: Text('Return EOD â€” $branchName', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: tokens.textPrimary)),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -239,7 +257,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
         final tokens = IcareSurfaceTokens.of(ctx);
         return AlertDialog(
           backgroundColor: tokens.surfaceElevated,
-          title: Text('Endorse Monthly Report — ${b.branchName}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: tokens.textPrimary)),
+          title: Text('Endorse Monthly Report â€” ${b.branchName}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: tokens.textPrimary)),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -299,7 +317,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
         final tokens = IcareSurfaceTokens.of(ctx);
         return AlertDialog(
           backgroundColor: tokens.surfaceElevated,
-          title: Text('Return Report for Correction — ${b.branchName}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: tokens.textPrimary)),
+          title: Text('Return Report for Correction â€” ${b.branchName}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: tokens.textPrimary)),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -422,7 +440,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
         final tokens = IcareSurfaceTokens.of(ctx);
         return AlertDialog(
           backgroundColor: tokens.surfaceElevated,
-          title: Text('Lock & Seal Daily Closure — $areaName', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: tokens.textPrimary)),
+          title: Text('Lock & Seal Daily Closure â€” $areaName', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: tokens.textPrimary)),
           content: Text(
             'All operational branches in $areaName have been confirmed with zero variance.\n\nDo you want to finalize and lock the daily regional operations for $closureDate?',
             style: TextStyle(fontSize: 13, color: tokens.textSecondary),
@@ -530,7 +548,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
         final tokens = IcareSurfaceTokens.of(ctx);
         return AlertDialog(
           backgroundColor: tokens.surfaceElevated,
-          title: Text('Reject Loan — $clientName', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: tokens.textPrimary)),
+          title: Text('Reject Loan â€” $clientName', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: tokens.textPrimary)),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1179,42 +1197,181 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
 
                 // Header Row
                 _buildHeaderRow(data.regionalSummary, selectedDate, isMobile),
+                const SizedBox(height: 14),
+
+                // Period Switcher + 3-Tab Executive Shell
+                () {
+                  final selectedPeriod = ref.watch(amSelectedPeriodProvider);
+                  final pendingTotal = data.approvalsHub.pendingBranchEods.length +
+                      data.approvalsHub.pendingBranchWithdrawals.length +
+                      data.approvalsHub.pendingBranchReversals.length +
+                      data.approvalsHub.pendingHighValueLoans.length +
+                      data.approvalsHub.pendingBranchTransfers.length;
+                  return Wrap(
+                    spacing: 12,
+                    runSpacing: 10,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            _buildMainTabChip(tokens, 0, 'Area Pulse & Branches', Icons.dashboard_outlined, null),
+                            const SizedBox(width: 8),
+                            _buildMainTabChip(tokens, 1, 'Supervisory Approvals', Icons.fact_check_outlined, pendingTotal > 0 ? pendingTotal : null),
+                            const SizedBox(width: 8),
+                            _buildMainTabChip(tokens, 2, 'Area Rankings', Icons.leaderboard_outlined, null),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          color: tokens.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: tokens.borderSubtle),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final p in const [
+                              ('today', 'Today'),
+                              ('month', 'This Month'),
+                              ('ytd', 'YTD'),
+                            ])
+                              InkWell(
+                                onTap: () {
+                                  if (selectedPeriod != p.$1) {
+                                    ref.read(amSelectedPeriodProvider.notifier).state = p.$1;
+                                  }
+                                },
+                                borderRadius: BorderRadius.circular(6),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                                  decoration: BoxDecoration(
+                                    color: selectedPeriod == p.$1
+                                        ? tokens.brandPrimaryDark
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    p.$2,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: selectedPeriod == p.$1
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      color: selectedPeriod == p.$1
+                                          ? Colors.white
+                                          : tokens.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  );
+                }(),
                 const SizedBox(height: 16),
 
-                // Mobile Segmented Switcher
-                if (isMobile) ...[
-                  _buildMobileSectionSwitcher(data.approvalsHub, data.branchPerformance.length),
-                  const SizedBox(height: 16),
-                ],
-
-                // Content based on platform and mobile tab
-                if (!isMobile || _mobileSectionTab == 'Overview') ...[
-                  _buildRegionalExecutiveKpiRow(data.regionalSummary),
-                  const SizedBox(height: 20),
-                  AmBranchPerformanceCharts(
+                if (_activeMainTab == 0)
+                  AmPulseTab(
                     regionalSummary: data.regionalSummary,
                     branches: data.branchPerformance,
+                    selectedPeriod: ref.watch(amSelectedPeriodProvider),
+                    onPeriodChanged: (p) =>
+                        ref.read(amSelectedPeriodProvider.notifier).state = p,
+                    onboardingCard: _buildOnboardingQuickActionCard(context, ref, isMobile),
                     onInspectBranch: (b) => _navigateToBranchInspection(b.branchId, b.branchName),
+                    onOpenHandover: (b) => _showBranchHandoverModal(b.branchId, b.branchName),
+                    onOpenMasterCashbook: (b) {
+                      ref.read(masterCashbookTargetBranchProvider.notifier).state = b.branchName;
+                      ref.read(activeCoPageProvider.notifier).state = 'Master Cashbook';
+                    },
+                    isMobile: isMobile,
+                  )
+                else if (_activeMainTab == 1)
+                  _buildAreaApprovalsHub(
+                    data.approvalsHub,
+                    isMobile,
+                    areaName: data.regionalSummary.areaName,
+                  )
+                else
+                  AmRankingsTab(
+                    rankingsAsync: ref.watch(amRankingsProvider),
+                    onRetry: () => ref.invalidate(amRankingsProvider),
+                    isMobile: isMobile,
                   ),
-                  const SizedBox(height: 20),
-                  _buildOnboardingQuickActionCard(context, ref, isMobile),
-                  const SizedBox(height: 24),
-                ],
-
-                if (!isMobile || _mobileSectionTab == 'Approvals') ...[
-                  _buildAreaApprovalsHub(data.approvalsHub, isMobile, areaName: data.regionalSummary.areaName),
-                  const SizedBox(height: 24),
-                ],
-
-                if (!isMobile || _mobileSectionTab == 'Branches') ...[
-                  _buildBranchPerformanceMatrix(data.branchPerformance, isMobile),
-                  const SizedBox(height: 24),
-                ],
+                const SizedBox(height: 24),
               ],
             );
           },
         );
       },
+    );
+  }
+
+  Widget _buildMainTabChip(
+    IcareSurfaceTokens tokens,
+    int index,
+    String label,
+    IconData icon,
+    int? badgeCount,
+  ) {
+    final selected = _activeMainTab == index;
+    return InkWell(
+      onTap: () => setState(() => _activeMainTab = index),
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        decoration: BoxDecoration(
+          color: selected ? tokens.brandPrimaryDark : tokens.surface,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: selected ? tokens.brandPrimaryDark : tokens.borderSubtle,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 15,
+              color: selected ? Colors.white : tokens.textSecondary,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? Colors.white : tokens.textSecondary,
+              ),
+            ),
+            if (badgeCount != null) ...[
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: selected ? Colors.white.withValues(alpha: 0.22) : tokens.dangerBg,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '$badgeCount',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    color: selected ? Colors.white : tokens.dangerText,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 
@@ -1321,7 +1478,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Supervising: ${reg.assignedBranches.join(' • ')}',
+              'Supervising: ${reg.assignedBranches.join(' â€¢ ')}',
               style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: tokens.textMuted),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -1431,244 +1588,6 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
   }
 
   // =========================================================================
-  // MOBILE SECTION SWITCHER
-  // =========================================================================
-  Widget _buildMobileSectionSwitcher(AreaApprovalsHubModel approvals, int branchCount) {
-    final tokens = IcareSurfaceTokens.of(context);
-    final pendingCount = approvals.pendingBranchEods.length +
-        approvals.pendingBranchWithdrawals.length +
-        approvals.pendingBranchReversals.length +
-        approvals.pendingHighValueLoans.length +
-        approvals.pendingBranchTransfers.length;
-    final sections = [
-      (label: 'Overview', badge: null),
-      (label: 'Branches', badge: '$branchCount'),
-      (label: 'Approvals', badge: pendingCount > 0 ? '$pendingCount' : null),
-    ];
-    return Container(
-      decoration: BoxDecoration(
-        color: tokens.surfaceHover,
-        borderRadius: BorderRadius.circular(10),
-      ),
-      padding: const EdgeInsets.all(3),
-      child: Row(
-        children: sections.map((s) {
-          final isSel = _mobileSectionTab == s.label;
-          return Expanded(
-            child: InkWell(
-              onTap: () => setState(() => _mobileSectionTab = s.label),
-              borderRadius: BorderRadius.circular(8),
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-                decoration: BoxDecoration(
-                  color: isSel ? tokens.surface : Colors.transparent,
-                  borderRadius: BorderRadius.circular(8),
-                  boxShadow: (isSel && !tokens.isDark) ? const [BoxShadow(color: Color(0x10000000), blurRadius: 4, offset: Offset(0, 1))] : null,
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        s.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: isSel ? FontWeight.w800 : FontWeight.w600,
-                          color: isSel ? tokens.textPrimary : tokens.textMuted,
-                        ),
-                      ),
-                    ),
-                    if (s.badge != null) ...[
-                      const SizedBox(width: 4),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                        decoration: BoxDecoration(
-                          color: isSel ? tokens.brandPrimaryDark : tokens.surfaceElevated,
-                          borderRadius: BorderRadius.circular(10),
-                          border: isSel ? null : Border.all(color: tokens.borderSubtle),
-                        ),
-                        child: Text(
-                          s.badge!,
-                          style: TextStyle(
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.bold,
-                            color: isSel ? Colors.white : tokens.textSecondary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          );
-        }).toList(),
-      ),
-    );
-  }
-
-  // =========================================================================
-  // SECTION 1: REGIONAL EXECUTIVE KPI ROW
-  // =========================================================================
-  Widget _buildRegionalExecutiveKpiRow(RegionalSummaryModel reg) {
-    final tokens = IcareSurfaceTokens.of(context);
-    final borrowerColor = tokens.isDark ? const Color(0xFFA78BFA) : const Color(0xFF7C3AED);
-    final borrowerBg = borrowerColor.withValues(alpha: tokens.isDark ? 0.18 : 0.09);
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final w = constraints.maxWidth;
-        if (w < 600) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildHeroCollectionsCard(reg),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: _buildModernMetricCard(
-                      title: 'Active Portfolio',
-                      value: CurrencyFormatter.format(reg.activeCredit),
-                      subtitle: 'Total Gross Credit',
-                      icon: Icons.pie_chart_outline,
-                      iconColor: tokens.brandPrimary,
-                      iconBg: tokens.brandSoftBg,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _buildModernMetricCard(
-                      title: 'Vault Cash Reserve',
-                      value: CurrencyFormatter.format(reg.vaultCashAcct1000),
-                      subtitle: 'Ledger Cash Position',
-                      icon: Icons.account_balance_wallet_outlined,
-                      iconColor: tokens.infoDot,
-                      iconBg: tokens.infoBg,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: _buildModernMetricCard(
-                      title: 'Active Borrowers',
-                      value: '${reg.activeClients} Clients',
-                      subtitle: 'People on Loan',
-                      icon: Icons.people_outline,
-                      iconColor: borrowerColor,
-                      iconBg: borrowerBg,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Builder(builder: (_) {
-                      final parBand = classifyParHealth(reg.parPct > 0 ? reg.parPct : parseParPct(reg.par));
-                      return _buildModernMetricCard(
-                        title: 'Regional PAR',
-                        value: reg.par,
-                        subtitle: reg.overdueRecovered > 0
-                            ? '${parBand.label} • Rec ${CurrencyFormatter.format(reg.overdueRecovered)}'
-                            : '${reg.defaultersCount} Defaulters • ${parBand.label}',
-                        icon: Icons.warning_amber_rounded,
-                        iconColor: parBand.textColor(tokens),
-                        iconBg: parBand.backgroundColor(tokens),
-                        isAlert: !parBand.isHealthy,
-                      );
-                    }),
-                  ),
-                ],
-              ),
-            ],
-          );
-        }
-
-        // Tablet & Desktop layout
-        final c1 = _buildModernMetricCard(
-          title: 'Active Branches',
-          value: '${reg.openBranchesCount} / ${reg.branchesCount}',
-          subtitle: 'Operational Status',
-          icon: Icons.storefront_outlined,
-          iconColor: tokens.infoDot,
-          iconBg: tokens.infoBg,
-        );
-        final c2 = _buildModernMetricCard(
-          title: 'Regional Borrowers',
-          value: '${reg.activeClients} Clients',
-          subtitle: 'Active Loan Borrowers',
-          icon: Icons.people_alt_outlined,
-          iconColor: borrowerColor,
-          iconBg: borrowerBg,
-        );
-        final c3 = _buildModernMetricCard(
-          title: 'Active Portfolio',
-          value: CurrencyFormatter.format(reg.activeCredit),
-          subtitle: 'Gross Active Credit',
-          icon: Icons.account_balance_outlined,
-          iconColor: tokens.brandPrimary,
-          iconBg: tokens.brandSoftBg,
-        );
-        final c4 = _buildModernMetricCard(
-          title: 'Today\'s Collections',
-          value: CurrencyFormatter.format(reg.todayCollected),
-          subtitle: '${reg.compliancePct.toStringAsFixed(1)}% Compliance',
-          icon: Icons.payments_outlined,
-          iconColor: tokens.successDot,
-          iconBg: tokens.successBg,
-        );
-        final c5 = _buildModernMetricCard(
-          title: 'Vault Cash Reserve',
-          value: CurrencyFormatter.format(reg.vaultCashAcct1000),
-          subtitle: '${reg.areaName} Cash Position',
-          icon: Icons.account_balance_wallet_outlined,
-          iconColor: tokens.warningDot,
-          iconBg: tokens.warningBg,
-        );
-        final regParBand = classifyParHealth(reg.parPct > 0 ? reg.parPct : parseParPct(reg.par));
-        final c6 = _buildModernMetricCard(
-          title: 'Regional PAR',
-          value: reg.par,
-          subtitle: reg.overdueRecovered > 0
-              ? '${regParBand.label} • Rec ${CurrencyFormatter.format(reg.overdueRecovered)} (${reg.recoveryRatePct.toStringAsFixed(0)}%)'
-              : '${reg.defaultersCount} Defaulters • ${regParBand.label}',
-          icon: Icons.warning_amber_rounded,
-          iconColor: regParBand.textColor(tokens),
-          iconBg: regParBand.backgroundColor(tokens),
-          isAlert: !regParBand.isHealthy,
-        );
-
-        if (w < 1500) {
-          return Column(
-            children: [
-              Row(children: [Expanded(child: c1), const SizedBox(width: 10), Expanded(child: c2), const SizedBox(width: 10), Expanded(child: c3)]),
-              const SizedBox(height: 10),
-              Row(children: [Expanded(child: c4), const SizedBox(width: 10), Expanded(child: c5), const SizedBox(width: 10), Expanded(child: c6)]),
-            ],
-          );
-        }
-        return Row(
-          children: [
-            Expanded(child: c1),
-            const SizedBox(width: 12),
-            Expanded(child: c2),
-            const SizedBox(width: 12),
-            Expanded(child: c3),
-            const SizedBox(width: 12),
-            Expanded(child: c4),
-            const SizedBox(width: 12),
-            Expanded(child: c5),
-            const SizedBox(width: 12),
-            Expanded(child: c6),
-          ],
-        );
-      },
-    );
-  }
-
   Future<void> _handleDeleteOnboardingSession(Map<String, dynamic> session) async {
     final branchName = session['branch_name'] ?? 'Branch';
     final branchCode = session['branch_code'] ?? '';
@@ -1804,15 +1723,63 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
 
     if (confirmed != true) return;
 
+    if (!ref.read(isOnlineProvider)) {
+      _showFlash('No internet connection. Branch activation requires a live server connection.');
+      return;
+    }
+
     setState(() => _isProcessing = true);
+    final notesText = notesCtrl.text.trim();
+    final idempotencyKey = OnboardingApiService.generateApprovalIdempotencyKey(sessionId);
     try {
       final api = ref.read(onboardingApiServiceProvider);
-      final res = await api.approveAdminSession(
-        sessionId,
-        notes: notesCtrl.text.trim().isEmpty ? null : notesCtrl.text.trim(),
+      final outcome = await api.executeIdempotentApproval(
+        idempotencyKey: idempotencyKey,
+        approveCall: (key) => api.approveAdminSession(
+          sessionId,
+          notes: notesText.isEmpty ? null : notesText,
+          idempotencyKey: key,
+        ),
       );
-      _showFlash(res['message']?.toString() ?? 'Branch successfully approved and activated cleanly!');
-      ref.invalidate(adminOnboardingSessionsProvider);
+      if (outcome.isConfirmed) {
+        final res = outcome.result ?? <String, dynamic>{};
+        _showFlash(res['message']?.toString() ?? 'Branch successfully approved and activated cleanly!');
+        ref.invalidate(adminOnboardingSessionsProvider);
+      } else {
+        _showFlash(
+          outcome.message ?? 'Activation interrupted by a network issue. Verify status before retrying.',
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                outcome.message ?? 'Verify branch activation status before retrying.',
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+              duration: const Duration(seconds: 8),
+              action: SnackBarAction(
+                label: 'Verify Status',
+                onPressed: () async {
+                  try {
+                    final check = await api.checkApprovalStatus(idempotencyKey);
+                    final st = check?['status']?.toString() ?? 'NotFound';
+                    if (st == 'Confirmed') {
+                      _showFlash('Branch activation confirmed by server.');
+                      ref.invalidate(adminOnboardingSessionsProvider);
+                    } else if (st == 'Processing') {
+                      _showFlash('Branch activation is still processing. Please check again shortly.');
+                    } else {
+                      _showFlash('No active activation recorded on the server. It is safe to retry.');
+                    }
+                  } catch (err) {
+                    _showFlash('Unable to verify activation status: ${AppErrorDetails.from(err).message}');
+                  }
+                },
+              ),
+            ),
+          );
+        }
+      }
     } catch (e) {
       _showFlash('Failed to approve onboarding package: ${AppErrorDetails.from(e).message}');
     } finally {
@@ -2070,7 +2037,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Groups: $groupsCount • Members: $membersCount • Savings: ${CurrencyFormatter.formatNaira(savings)} • Balance: ${CurrencyFormatter.formatNaira(balance)}',
+                  'Groups: $groupsCount â€¢ Members: $membersCount â€¢ Savings: ${CurrencyFormatter.formatNaira(savings)} â€¢ Balance: ${CurrencyFormatter.formatNaira(balance)}',
                   style: TextStyle(fontSize: 11, color: tokens.textMuted),
                 ),
                 const SizedBox(height: 10),
@@ -2139,7 +2106,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                       Text(branchName, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: tokens.textPrimary)),
                       const SizedBox(height: 2),
                       Text(
-                        'Groups: $groupsCount • Members: $membersCount • Savings: ${CurrencyFormatter.formatNaira(savings)}',
+                        'Groups: $groupsCount â€¢ Members: $membersCount â€¢ Savings: ${CurrencyFormatter.formatNaira(savings)}',
                         style: TextStyle(fontSize: 11, color: tokens.textMuted),
                       ),
                     ],
@@ -2233,166 +2200,6 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
     );
   }
 
-  Widget _buildHeroCollectionsCard(RegionalSummaryModel reg) {
-    final progress = reg.todayExpected > 0
-        ? (reg.compliancePct / 100.0).clamp(0.0, 1.0)
-        : 0.0;
-
-    return IcareTactileScale(
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [Color(0xFF044E3B), Color(0xFF0F766E)],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0x33A7F3D0), width: 1.0),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x18064E3B),
-              blurRadius: 12,
-              offset: Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: const BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Color(0xFF34D399),
-                      ),
-                    ),
-                    const SizedBox(width: 7),
-                    const Flexible(
-                      child: Text(
-                        'TODAY\'S REGIONAL COLLECTIONS',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFFA7F3D0),
-                          letterSpacing: 0.8,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: const Color(0x2EFFFFFF),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0x40FFFFFF)),
-                  ),
-                  child: Text(
-                    '${reg.compliancePct.toStringAsFixed(1)}% Compliance',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(
-                CurrencyFormatter.format(reg.todayCollected),
-                style: const TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.w900,
-                  color: Colors.white,
-                  fontFeatures: [FontFeature.tabularFigures()],
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: progress,
-                minHeight: 7,
-                backgroundColor: const Color(0x30FFFFFF),
-                valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF34D399)),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Target: ${CurrencyFormatter.format(reg.todayExpected)}',
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Color(0xFFE2E8F0),
-                      fontWeight: FontWeight.w600,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    'Open: ${reg.openBranchesCount} of ${reg.branchesCount} Branches',
-                    textAlign: TextAlign.end,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12, color: Color(0xFFA7F3D0), fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildModernMetricCard({
-    required String title,
-    required String value,
-    required String subtitle,
-    required IconData icon,
-    required Color iconColor,
-    required Color iconBg,
-    bool isAlert = false,
-  }) {
-    final tokens = IcareSurfaceTokens.of(context);
-    return IcareMetricCard(
-      label: title,
-      value: value,
-      delta: subtitle,
-      isInverseDelta: isAlert,
-      topBorderColor: isAlert ? tokens.dangerDot : iconColor,
-      statusTextColor: isAlert ? tokens.dangerText : tokens.textMuted,
-      icon: icon,
-    );
-  }
-
-  // =========================================================================
-  // SECTION 2: AREA APPROVALS HUB
-  // =========================================================================
   String _formatEodStatusLabel(String rawStatus, bool isConfirmed) {
     if (isConfirmed) return 'Confirmed';
     switch (rawStatus.trim().toUpperCase()) {
@@ -2426,7 +2233,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
       'Branch EOD Sign-Off ($eodCount)',
       'Bank Withdrawals ($withdrawalCount)',
       'Branch Reversals ($reversalCount)',
-      'High-Value Loans > ₦300k ($loanCount)',
+      'High-Value Loans > â‚¦300k ($loanCount)',
       'Inter-Branch Transfers ($transferCount)',
       'Monthly Reports ($monthlyPendingCount)',
     ];
@@ -2886,7 +2693,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
       return _buildEmptyQueueCard(
         icon: Icons.verified_outlined,
         title: 'Zero High-Value Loans Awaiting Confirmation',
-        subtitle: 'All disbursements over ₦300k have been reviewed or none are pending.',
+        subtitle: 'All disbursements over â‚¦300k have been reviewed or none are pending.',
       );
     }
 
@@ -2941,7 +2748,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Officer: ${l.officer} • Product: ${l.loanProduct}',
+                  'Officer: ${l.officer} â€¢ Product: ${l.loanProduct}',
                   style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
                 ),
                 const SizedBox(height: 4),
@@ -3023,7 +2830,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(l.clientName, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: tokens.textPrimary)),
-                        Text('(${l.branchName} — ${l.officer})', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
+                        Text('(${l.branchName} â€” ${l.officer})', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
                       ],
                     ),
                     const SizedBox(height: 4),
@@ -3073,10 +2880,10 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
       runSpacing: 4,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        IcareStatusBadge(label: '$actionLabel • Grade $grade', variant: variant, showDot: false),
+        IcareStatusBadge(label: '$actionLabel â€¢ Grade $grade', variant: variant, showDot: false),
         if (l.historicalMissedCount > 0)
           Text(
-            '${l.historicalMissedCount} past missed${l.pastDefaulterFlags > 0 ? ' • Past Default Flag' : ''}',
+            '${l.historicalMissedCount} past missed${l.pastDefaulterFlags > 0 ? ' â€¢ Past Default Flag' : ''}',
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w600,
@@ -3117,7 +2924,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                       children: [
                         Expanded(
                           child: Text(
-                            '${w.branchName} • $catLabel',
+                            '${w.branchName} â€¢ $catLabel',
                             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: tokens.textPrimary),
                           ),
                         ),
@@ -3134,7 +2941,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                       ],
                     ),
                     const SizedBox(height: 6),
-                    Text('Date: ${w.postingDate} • Requested by: ${w.requestedByName}', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
+                    Text('Date: ${w.postingDate} â€¢ Requested by: ${w.requestedByName}', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
                     if ((w.subAccountLabel != null && w.subAccountLabel!.isNotEmpty) || (w.bankAccountLabel != null && w.bankAccountLabel!.isNotEmpty)) ...[
                       const SizedBox(height: 5),
                       Wrap(
@@ -3209,7 +3016,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                         children: [
                           Row(
                             children: [
-                              Text('${w.branchName} • $catLabel', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: tokens.textPrimary)),
+                              Text('${w.branchName} â€¢ $catLabel', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: tokens.textPrimary)),
                               const SizedBox(width: 10),
                               Text(
                                 CurrencyFormatter.format(w.amount),
@@ -3224,7 +3031,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Date: ${w.postingDate} • By: ${w.requestedByName}${w.beneficiary != null && w.beneficiary!.isNotEmpty ? " • Beneficiary: ${w.beneficiary}" : ""}${w.reference != null && w.reference!.isNotEmpty ? " • Ref: ${w.reference}" : ""}',
+                            'Date: ${w.postingDate} â€¢ By: ${w.requestedByName}${w.beneficiary != null && w.beneficiary!.isNotEmpty ? " â€¢ Beneficiary: ${w.beneficiary}" : ""}${w.reference != null && w.reference!.isNotEmpty ? " â€¢ Ref: ${w.reference}" : ""}',
                             style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
                           ),
                           const SizedBox(height: 2),
@@ -3280,7 +3087,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                       children: [
                         Expanded(
                           child: Text(
-                            '${r.branchName} • ${r.recordType}',
+                            '${r.branchName} â€¢ ${r.recordType}',
                             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: tokens.textPrimary),
                           ),
                         ),
@@ -3337,7 +3144,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                         children: [
                           Row(
                             children: [
-                              Text('${r.branchName} • ${r.recordType}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: tokens.textPrimary)),
+                              Text('${r.branchName} â€¢ ${r.recordType}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: tokens.textPrimary)),
                               const SizedBox(width: 10),
                               Text(
                                 CurrencyFormatter.format(r.amount),
@@ -3351,7 +3158,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                             ],
                           ),
                           const SizedBox(height: 4),
-                          Text('${r.description} • By: ${r.requestedBy}', style: TextStyle(fontSize: 12, color: tokens.textMuted)),
+                          Text('${r.description} â€¢ By: ${r.requestedBy}', style: TextStyle(fontSize: 12, color: tokens.textMuted)),
                           Text('Reason: ${r.reason}', style: TextStyle(fontSize: 12.5, color: tokens.textSecondary)),
                         ],
                       ),
@@ -3722,7 +3529,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
             ),
             const SizedBox(height: 6),
             Text(
-              'BM: ${b.bmName ?? "Unassigned"}${b.submittedAt != null ? " • Submitted: ${(b.submittedAt!.length > 10 ? b.submittedAt!.substring(0, 10) : b.submittedAt!)}" : ""}',
+              'BM: ${b.bmName ?? "Unassigned"}${b.submittedAt != null ? " â€¢ Submitted: ${(b.submittedAt!.length > 10 ? b.submittedAt!.substring(0, 10) : b.submittedAt!)}" : ""}',
               style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
             ),
             const SizedBox(height: 10),
@@ -3828,7 +3635,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'BM: ${b.bmName ?? "Unassigned"}${b.submittedAt != null ? " • Submitted: ${(b.submittedAt!.length > 16 ? b.submittedAt!.substring(0, 16) : b.submittedAt!)}" : ""} | Collections: ${CurrencyFormatter.format(b.collections)} | Vault: ${CurrencyFormatter.format(b.vaultCash)} | Credit: ${CurrencyFormatter.format(b.closingCredit)}',
+                  'BM: ${b.bmName ?? "Unassigned"}${b.submittedAt != null ? " â€¢ Submitted: ${(b.submittedAt!.length > 16 ? b.submittedAt!.substring(0, 16) : b.submittedAt!)}" : ""} | Collections: ${CurrencyFormatter.format(b.collections)} | Vault: ${CurrencyFormatter.format(b.vaultCash)} | Credit: ${CurrencyFormatter.format(b.closingCredit)}',
                   style: TextStyle(fontSize: 12, color: tokens.textMuted),
                 ),
                 if (b.amQueryNotes != null && b.amQueryNotes!.isNotEmpty && b.status == 'RETURNED_FOR_CORRECTION')
@@ -3871,358 +3678,6 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
   }
 
   // =========================================================================
-  // SECTION 3: BRANCH COMPARATIVE PERFORMANCE MATRIX
-  // =========================================================================
-  Widget _buildBranchPerformanceMatrix(List<BranchPerformanceItemModel> branches, bool isMobile) {
-    final tokens = IcareSurfaceTokens.of(context);
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: tokens.surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: tokens.borderSubtle),
-        boxShadow: tokens.isDark ? null : const [BoxShadow(color: Color(0x040F172A), blurRadius: 4, offset: Offset(0, 1))],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(color: tokens.brandSoftBg, borderRadius: BorderRadius.circular(6)),
-                  child: Icon(Icons.table_chart_outlined, size: 16, color: tokens.brandPrimary),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Branch Comparative Performance Matrix',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: tokens.textPrimary),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  '${branches.length} Supervised',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textMuted),
-                ),
-              ],
-            ),
-          ),
-          Divider(height: 1, color: tokens.borderSubtle),
-
-          if (isMobile)
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                children: branches.map((b) => _buildMobileBranchCard(b)).toList(),
-              ),
-            )
-          else
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: IcareDataTable(
-                minWidth: 880,
-                columns: [
-                  DataColumn(label: Text('Branch Name', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: tokens.textPrimary))),
-                  DataColumn(label: Text('Branch Manager', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: tokens.textPrimary))),
-                  DataColumn(label: Text('Expected (₦)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: tokens.textPrimary))),
-                  DataColumn(label: Text('Collected (₦)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: tokens.textPrimary))),
-                  DataColumn(label: Text('Compliance %', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: tokens.textPrimary))),
-                  DataColumn(label: Text('Vault Cash (₦)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: tokens.textPrimary))),
-                  DataColumn(label: Text('PAR %', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: tokens.textPrimary))),
-                  DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: tokens.textPrimary))),
-                  DataColumn(label: Text('Actions', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: tokens.textPrimary))),
-                ],
-                rows: branches.map((b) {
-                  final isHealthy = b.compliancePct >= 85.0 && b.cashVariance == 0.0;
-                  return DataRow(
-                    cells: [
-                      DataCell(Text(b.branchName, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: tokens.textPrimary))),
-                      DataCell(Text(b.bmName, style: TextStyle(fontSize: 12, color: tokens.textSecondary))),
-                      DataCell(Text(CurrencyFormatter.format(b.expectedCollection), style: TextStyle(fontSize: 12, color: tokens.textPrimary, fontFeatures: const [FontFeature.tabularFigures()]))),
-                      DataCell(Text(CurrencyFormatter.format(b.collected), style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: tokens.successText, fontFeatures: const [FontFeature.tabularFigures()]))),
-                      DataCell(
-                        IcareStatusBadge(
-                          label: '${b.compliancePct.toStringAsFixed(1)}%',
-                          variant: isHealthy ? IcareBadgeVariant.success : IcareBadgeVariant.danger,
-                          showDot: false,
-                        ),
-                      ),
-                      DataCell(Text(CurrencyFormatter.format(b.vaultCashAcct1000), style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: tokens.infoText, fontFeatures: const [FontFeature.tabularFigures()]))),
-                      DataCell(Text(
-                        b.par,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                          color: classifyParHealth(b.parPct > 0 ? b.parPct : parseParPct(b.par)).textColor(tokens),
-                        ),
-                      )),
-                      DataCell(IcareStatusBadge.fromStatus(b.operationalStatus)),
-                      DataCell(
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            OutlinedButton.icon(
-                              onPressed: () => _navigateToBranchInspection(b.branchId, b.branchName),
-                              icon: const Icon(Icons.search, size: 12),
-                              label: const Text('Inspect', style: TextStyle(fontSize: 11)),
-                              style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4)),
-                            ),
-                            const SizedBox(width: 6),
-                            ElevatedButton.icon(
-                              onPressed: () => _showBranchHandoverModal(b.branchId, b.branchName),
-                              icon: const Icon(Icons.folder_open, size: 12),
-                              label: const Text('Reports', style: TextStyle(fontSize: 11)),
-                              style: ElevatedButton.styleFrom(backgroundColor: tokens.brandPrimaryDark, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4)),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  );
-                }).toList(),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMobileBranchCard(BranchPerformanceItemModel b) {
-    final tokens = IcareSurfaceTokens.of(context);
-    final isHealthy = !b.isClosed && b.compliancePct >= 85.0 && b.cashVariance == 0.0;
-    final progress = (b.expectedCollection > 0)
-        ? (b.collected / b.expectedCollection).clamp(0.0, 1.0)
-        : 0.0;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: IcareCard(
-        padding: const EdgeInsets.all(14),
-        topAccentColor: b.isClosed
-            ? tokens.dangerDot
-            : (isHealthy ? tokens.successDot : tokens.warningDot),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: tokens.surfaceHover,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Icon(Icons.location_city, color: tokens.textPrimary, size: 16),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              b.branchName,
-                              style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: tokens.textPrimary),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            Text(
-                              'BM: ${b.bmName}',
-                              style: TextStyle(fontSize: 11, color: tokens.textMuted),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: IcareStatusBadge(
-                    label: b.operationalStatus,
-                    variant: b.isClosed
-                        ? IcareBadgeVariant.danger
-                        : (isHealthy ? IcareBadgeVariant.success : IcareBadgeVariant.warning),
-                  ),
-                ),
-              ],
-            ),
-          const SizedBox(height: 12),
-
-          // Collection Progress Bar
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Collection: ${CurrencyFormatter.format(b.collected)}',
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: tokens.textPrimary,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                '${b.compliancePct.toStringAsFixed(1)}%',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w800,
-                  color: isHealthy ? tokens.successText : tokens.dangerText,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 5),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(3),
-            child: LinearProgressIndicator(
-              value: progress,
-              minHeight: 5,
-              backgroundColor: tokens.surfaceHover,
-              valueColor: AlwaysStoppedAnimation<Color>(
-                isHealthy ? tokens.successDot : tokens.warningDot,
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-
-          // 2 mini tiles: Vault Cash & PAR
-          Row(
-            children: [
-              Expanded(
-                child: Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: tokens.surfaceSubtle,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: tokens.borderSubtle),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Vault Cash', style: TextStyle(fontSize: 9.5, color: tokens.textMuted)),
-                      const SizedBox(height: 2),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          CurrencyFormatter.format(b.vaultCashAcct1000),
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.bold,
-                            color: tokens.infoText,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: tokens.surfaceSubtle,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: tokens.borderSubtle),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('PAR %', style: TextStyle(fontSize: 9.5, color: tokens.textMuted)),
-                      const SizedBox(height: 2),
-                      Text(
-                        b.par,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.bold,
-                          color: classifyParHealth(b.parPct > 0 ? b.parPct : parseParPct(b.par)).textColor(tokens),
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-
-          // Action buttons
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () => _navigateToBranchInspection(b.branchId, b.branchName),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  child: const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.search, size: 14),
-                      SizedBox(width: 4),
-                      Flexible(
-                        child: Text(
-                          'Inspect',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: () => _showBranchHandoverModal(b.branchId, b.branchName),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: tokens.brandPrimaryDark,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  child: const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.folder_open, size: 14, color: Colors.white),
-                      SizedBox(width: 4),
-                      Flexible(
-                        child: Text(
-                          'Reports',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11.5, color: Colors.white, fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    ),
-    );
-  }
 }
 
 /// Dedicated stateful bottom sheet that caches the handover future once in initState,
@@ -4353,7 +3808,7 @@ class _BranchHandoverSheetState extends ConsumerState<_BranchHandoverSheet> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              'Branch Handover — ${widget.branchName}',
+                              'Branch Handover â€” ${widget.branchName}',
                               style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.bold, color: tokens.textPrimary),
                               overflow: TextOverflow.ellipsis,
                             ),

@@ -90,7 +90,13 @@ class _FakeProcurementApiService extends ProcurementApiService {
   _FakeProcurementApiService(super.client, {this.shouldFail = false});
 
   @override
-  Future<Map<String, dynamic>> getOverview({String? branchId}) async {
+  Future<Map<String, dynamic>> getOverview({
+    String? branchId,
+    String period = 'all',
+    int? year,
+    int? month,
+    String? businessDate,
+  }) async {
     if (shouldFail) {
       throw DioException(
         requestOptions: RequestOptions(path: '/api/v1/procurement/overview'),

@@ -39,7 +39,16 @@ class _AuditIntegrityTabState extends ConsumerState<AuditIntegrityTab> {
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
-    if (widget.branchOptions.isNotEmpty &&
+    final targetBranch = ref.watch(auditTargetBranchNameProvider);
+    if (targetBranch != null && widget.branchOptions.contains(targetBranch)) {
+      _selectedBranchName = targetBranch;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            ref.read(auditTargetBranchNameProvider) == targetBranch) {
+          ref.read(auditTargetBranchNameProvider.notifier).state = null;
+        }
+      });
+    } else if (widget.branchOptions.isNotEmpty &&
         (_selectedBranchName == null ||
             !widget.branchOptions.contains(_selectedBranchName))) {
       _selectedBranchName = widget.branchOptions.first;

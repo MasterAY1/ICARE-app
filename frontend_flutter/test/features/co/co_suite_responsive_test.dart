@@ -841,10 +841,8 @@ void main() {
           themeMode: width == 800 ? ThemeMode.dark : ThemeMode.light,
         );
         expect(find.text('Daily Field Operations Flow'), findsNothing);
-        if (width >= 800) {
-          expect(find.byType(BarChart), findsOneWidget);
-          expect(find.byType(PieChart), findsOneWidget);
-        }
+        expect(find.byType(BarChart), findsNothing);
+        expect(find.byType(PieChart), findsNothing);
       });
 
       testWidgets('LoanOriginationScreen renders all tabs cleanly at ${width.toInt()}px', (tester) async {

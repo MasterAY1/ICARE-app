@@ -384,7 +384,7 @@ class RepaymentService:
         uow.client.rpc("atomic_execute_operations", {"p_operations": operations}).execute()
 
         # Rebuild projection (only if not deferred during batch execution)
-        if not getattr(FinancialPostingEngine, 'defer_projections', False):
+        if not FinancialPostingEngine.is_projections_deferred():
             try:
                 b_id = uow.repayments._resolve_branch_id(repayment.branch)
                 o_id = uow.repayments._resolve_officer_id(repayment.credit_officer)

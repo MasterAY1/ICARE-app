@@ -679,11 +679,17 @@ def test_01_ogijo_nov_dec_paper_replay_zero_variance():
     assert pay_groups["PA"] == 400_000.0
     assert pay_groups["PB"] == 48_000.0
     assert pay_groups["PC"] == 10_000.0
-    assert pay_groups["PD"] == 20_000.0
+    assert pay_groups["PD"] == 30_000.0  # Includes 10,000 Contingency Remittance (PD4)
     assert rec_groups["RA"] == 25_000.0
     assert rec_groups["RB"] == 3_000.0
     assert rec_groups["RC"] == 17_500.0
-    assert rec_groups["RD"] == 4_400.0
+    assert rec_groups["RD"] == 14_400.0  # Includes 10,000 Contingency collected (RD4)
+
+    # Annex-1 totals tie exactly to Monthly R&P other receipts / other payments
+    rp_other_in = next(r["amount"] for r in rp["receipts"] if r["item"] == "Received from Other Sources (Annex-1 & Reserves)")
+    rp_other_out = next(p["amount"] for p in rp["payments"] if p["item"] == "Paid to Other Sources & Operational Expenses")
+    assert annex["total_sundry_receipts"] == rp_other_in
+    assert annex["total_sundry_payments"] == rp_other_out
 
     # Section C separates Deposit Balance, Lapse Deposit, Contingency Reserve, Staff Warranty
     sec_c = {r["item"]: r for r in tb["rows"] if r["section"] == "C. LIABILITY RESERVED"}
@@ -1039,3 +1045,144 @@ def test_06_multipage_executive_pdf_and_landscape_cashbook_pdf_governance():
     assert "Branch Manager Signature" in cb_text
     assert "Area Manager Verification" in cb_text
     assert not re.search(r"[\u2600-\u27BF]|[\U0001F300-\U0001FAFF]", cb_text)
+
+
+# -----------------------------------------------------------------------------
+# Test 7: Nov 26 Contingency Remittance Pairing, No Fabricated Daily Outflow,
+#         Cross-Month R&P/Annex-1, and Full Master Cashbook Channel Matrix
+# -----------------------------------------------------------------------------
+
+def test_07_contingency_remittance_nov26_pairing_and_cross_month_rp():
+    # --- Subtest A: No fabricated daily contingency_out on loan origination ---
+    uow_a = _FakeUoW()
+    b_a = str(uuid.uuid4())
+    o_a = str(uuid.uuid4())
+    _seed_branch(uow_a, b_a, "OgijoAddendum", o_a, "Officer Addendum")
+
+    _post(uow_a, b_a, o_a, "ContingencyReservedFromSavings", 193_960.0, "2026-11-10", aggregate_type="Loan")
+    co_10 = CoCashbookProjectionBuilder.rebuild_co_projection(uow_a, b_a, o_a, date(2026, 11, 10))
+    mb_10 = MasterCashbookProjectionBuilder.rebuild_master_projection(uow_a, b_a, date(2026, 11, 10))
+    assert co_10["contingency"] == 193_960.0
+    assert co_10["product_withdrawal"] == 193_960.0
+    assert co_10["contingency_out"] == 0.0
+    assert co_10["closing_balance"] == 0.0
+    assert mb_10["contingency"] == 193_960.0
+    assert mb_10["product_withdrawal"] == 193_960.0
+    assert mb_10["contingency_out"] == 0.0
+    assert mb_10["closing_balance"] == 0.0
+
+    # FeeOffsetFromSavings (contingency) & ContingencyReservedReversed net cleanly with zero contingency_out
+    _post(uow_a, b_a, o_a, "FeeOffsetFromSavings", 5_000.0, "2026-11-11", {"fee_type": "contingency", "sub_account_code": "2040"})
+    co_11_pre = CoCashbookProjectionBuilder.rebuild_co_projection(uow_a, b_a, o_a, date(2026, 11, 11))
+    assert co_11_pre["contingency"] == 5_000.0
+    assert co_11_pre["product_withdrawal"] == 5_000.0
+    assert co_11_pre["contingency_out"] == 0.0
+    assert co_11_pre["closing_balance"] == 0.0
+    _post(uow_a, b_a, o_a, "ContingencyReservedReversed", 5_000.0, "2026-11-11")
+    co_11_post = CoCashbookProjectionBuilder.rebuild_co_projection(uow_a, b_a, o_a, date(2026, 11, 11))
+    assert co_11_post["contingency"] == 0.0
+    assert co_11_post["product_withdrawal"] == 0.0
+    assert co_11_post["contingency_out"] == 0.0
+    assert co_11_post["closing_balance"] == 0.0
+
+    # --- Subtest B: Exact Nov 26 Paper Cashbook Pairing (193,960 + 826,980 = 1,020,940) ---
+    _post(uow_a, b_a, o_a, "ContingencyRemitted", 193_960.0, "2026-11-26", {"bank_account_code": "1051"})
+    _post(uow_a, b_a, o_a, "SalaryPaid", 826_980.0, "2026-11-26", {"sub_account_code": "4103", "bank_account_code": "1051"})
+    mb_26 = MasterCashbookProjectionBuilder.rebuild_master_projection(uow_a, b_a, date(2026, 11, 26))
+    assert mb_26["bank_withdrawal"] == 1_020_940.0
+    assert mb_26["contingency_out"] == 193_960.0
+    assert mb_26["staff_salaries"] == 826_980.0
+    assert mb_26["closing_balance"] == 0.0
+    tb_26 = ReportService.get_official_trial_balance_and_receipts_payments(uow_a, b_a, 2026, 11)["trial_balance"]
+    cont_row_26 = next(r for r in tb_26["rows"] if r["item"] == "Contingency Reserve")
+    assert cont_row_26["debit"] == 0.0 and cont_row_26["credit"] == 0.0
+
+    # Reversal using underscore alias restores 2040 credit and zeroes contingency_out
+    _post(uow_a, b_a, o_a, "ContingencyRemitted_Reversed", 193_960.0, "2026-11-26", {"bank_account_code": "1051"})
+    mb_26_rev = MasterCashbookProjectionBuilder.rebuild_master_projection(uow_a, b_a, date(2026, 11, 26))
+    assert mb_26_rev["contingency_out"] == 0.0
+    assert mb_26_rev["bank_withdrawal"] == 826_980.0
+    assert mb_26_rev["closing_balance"] == 0.0
+    assert _gl_net_dr(uow_a, b_a, "2040") == -193_960.0
+
+    # --- Subtest C: Cross-Month Contingency Remittance (Nov collect -> Dec remit) ---
+    uow_c = _FakeUoW()
+    b_c = str(uuid.uuid4())
+    o_c = str(uuid.uuid4())
+    _seed_branch(uow_c, b_c, "CrossMonth", o_c, "Officer CM")
+    _post(uow_c, b_c, o_c, "CashTransferred_HO_In", 500_000.0, "2026-11-02", {"bank_account_code": "1051"})
+    _post(uow_c, b_c, o_c, "SavingsDeposited", 200_000.0, "2026-11-03")
+    _post(uow_c, b_c, o_c, "ContingencyReservedFromSavings", 193_960.0, "2026-11-10")
+    _post(uow_c, b_c, o_c, "ContingencyRemitted", 193_960.0, "2026-12-03", {"bank_account_code": "1051"})
+
+    nov_annex = ReportService.get_annex_1_details(uow_c, b_c, 2026, 11)
+    nov_stmts = ReportService.get_official_trial_balance_and_receipts_payments(uow_c, b_c, 2026, 11)
+    nov_rd4 = next(i["amount"] for i in nov_annex["sundry_receipts"] if i["code"] == "RD4")
+    nov_pd4 = next(i["amount"] for g in nov_annex["sundry_payments_groups"] for i in g["items"] if i["code"] == "PD4")
+    assert nov_rd4 == 193_960.0 and nov_pd4 == 0.0
+    assert nov_stmts["receipts_and_payments"]["variance"] == 0.0
+    nov_cont_tb = next(r for r in nov_stmts["trial_balance"]["rows"] if r["item"] == "Contingency Reserve")
+    assert nov_cont_tb["debit"] == 0.0 and nov_cont_tb["credit"] == 193_960.0
+
+    dec_annex = ReportService.get_annex_1_details(uow_c, b_c, 2026, 12)
+    dec_stmts = ReportService.get_official_trial_balance_and_receipts_payments(uow_c, b_c, 2026, 12)
+    dec_rd4 = next(i["amount"] for i in dec_annex["sundry_receipts"] if i["code"] == "RD4")
+    dec_pd4 = next(i["amount"] for g in dec_annex["sundry_payments_groups"] for i in g["items"] if i["code"] == "PD4")
+    assert dec_rd4 == 0.0 and dec_pd4 == 193_960.0
+    assert dec_stmts["receipts_and_payments"]["variance"] == 0.0
+    dec_cont_tb = next(r for r in dec_stmts["trial_balance"]["rows"] if r["item"] == "Contingency Reserve")
+    assert dec_cont_tb["debit"] == 0.0 and dec_cont_tb["credit"] == 0.0
+
+    # --- Subtest D: Full Master Cashbook Channel Pairing Matrix & Stale Adjustment Reset ---
+    uow_d = _FakeUoW()
+    b_d = str(uuid.uuid4())
+    o_d = str(uuid.uuid4())
+    bm_d = str(uuid.uuid4())
+    _seed_branch(uow_d, b_d, "MatrixBranch", o_d, "Officer Matrix")
+    uow_d.client.append_row(
+        "app_users",
+        {"id": bm_d, "username": "bm_matrix", "full_name": "BM Matrix", "branch_id": b_d, "is_active": True},
+    )
+    uow_d.client.append_row("user_roles", {"user_id": bm_d, "role_id": "role-bm"})
+
+    dt = "2026-11-20"
+    # All 5 Fund IN events (DR 1051 -> pair with bank_deposit, Net Vault = 0)
+    _post(uow_d, b_d, bm_d, "CashTransferred_HO_In", 100_000.0, dt, {"bank_account_code": "1051"})
+    _post(uow_d, b_d, bm_d, "AssetFundReceived", 80_000.0, dt, {"bank_account_code": "1051"})
+    _post(uow_d, b_d, bm_d, "BranchFundReceived", 60_000.0, dt, {"bank_account_code": "1051"})
+    _post(uow_d, b_d, bm_d, "AreaFundReceived", 40_000.0, dt, {"bank_account_code": "1051"})
+    _post(uow_d, b_d, bm_d, "InternalFundReceived", 20_000.0, dt, {"bank_account_code": "1051"})
+    # All 5 Fund OUT events + SavingsWithdrawn + LapsPaidOut + BankExpenseRecorded (CR 1051 -> pair with bank_withdrawal)
+    _post(uow_d, b_d, bm_d, "CashTransferred_HO_Out", 50_000.0, dt, {"bank_account_code": "1051"})
+    _post(uow_d, b_d, bm_d, "AssetFundRemitted", 40_000.0, dt, {"bank_account_code": "1051"})
+    _post(uow_d, b_d, bm_d, "BranchFundTransferred", 30_000.0, dt, {"bank_account_code": "1051"})
+    _post(uow_d, b_d, bm_d, "AreaFundTransferred", 20_000.0, dt, {"bank_account_code": "1051"})
+    _post(uow_d, b_d, bm_d, "InternalFundTransferred", 10_000.0, dt, {"bank_account_code": "1051"})
+    _post(uow_d, b_d, bm_d, "SavingsWithdrawn", 25_000.0, dt, {"bank_account_code": "1051"})
+    _post(uow_d, b_d, bm_d, "LapsPaidOut", 15_000.0, dt, {"bank_account_code": "1051"})
+    _post(uow_d, b_d, bm_d, "BankExpenseRecorded", 5_000.0, dt, {"sub_account_code": "4202", "bank_account_code": "1051"})
+
+    mb_d1 = MasterCashbookProjectionBuilder.rebuild_master_projection(uow_d, b_d, date(2026, 11, 20))
+    assert mb_d1["bank_deposit"] == 300_000.0
+    assert mb_d1["bank_withdrawal"] == 195_000.0
+    assert mb_d1["adjustment_in"] == 20_000.0
+    assert mb_d1["adjustment_out"] == 10_000.0
+    assert mb_d1["closing_balance"] == 0.0
+
+    # Local physical cash expense NEVER touches bank_withdrawal and reduces Vault Cash directly
+    _post(uow_d, b_d, bm_d, "ExpenseRecorded", 15_000.0, dt, {"sub_account_code": "4301"})
+    mb_d2 = MasterCashbookProjectionBuilder.rebuild_master_projection(uow_d, b_d, date(2026, 11, 20))
+    assert mb_d2["office_expenses"] == 20_000.0
+    assert mb_d2["bank_withdrawal"] == 195_000.0
+    assert mb_d2["closing_balance"] == -15_000.0
+    assert round(_gl_net_dr(uow_d, b_d, "1000", up_to=dt), 2) == -15_000.0
+
+    # Same-day reversal of Internal Fund IN & OUT resets adjustment_in & adjustment_out to 0.0 (no stale residual)
+    _post(uow_d, b_d, bm_d, "InternalFundReceived_Reversed", 20_000.0, dt, {"bank_account_code": "1051"})
+    _post(uow_d, b_d, bm_d, "InternalFundTransferred_Reversed", 10_000.0, dt, {"bank_account_code": "1051"})
+    mb_d3 = MasterCashbookProjectionBuilder.rebuild_master_projection(uow_d, b_d, date(2026, 11, 20))
+    assert mb_d3["adjustment_in"] == 0.0
+    assert mb_d3["adjustment_out"] == 0.0
+    assert mb_d3["bank_deposit"] == 280_000.0
+    assert mb_d3["bank_withdrawal"] == 185_000.0
+    assert mb_d3["closing_balance"] == -15_000.0

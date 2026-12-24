@@ -80,7 +80,9 @@ def get_daily_master_cashbook(
     from config.roles import is_non_branch_label
 
     # 1. Resolve Target Branch & Guard
-    target_branch = branch if (branch and current_user.role in ["AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive", "Auditor", "Internal Auditor", "Account Manager", "Accountant"]) else current_user.branch
+    norm_role = RBACScopeService.normalize_role_or_none(current_user.role)
+    can_override_branch = norm_role in ("Area Manager", "Admin", "Director", "Auditor", "Account Manager")
+    target_branch = branch if (branch and can_override_branch) else current_user.branch
     if is_non_branch_label(target_branch):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Please select an operational branch to view the Master Cashbook.")
     branch_id = uow.cashbook._resolve_branch_id(target_branch)
@@ -609,11 +611,9 @@ def _resolve_bm_treasury_target(
 ) -> tuple[str, str, date, str]:
     from config.roles import is_non_branch_label
 
-    target_branch = (
-        branch
-        if (branch and current_user.role in ["AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive", "Account Manager", "Accountant"])
-        else current_user.branch
-    )
+    norm_role = RBACScopeService.normalize_role_or_none(current_user.role)
+    can_override_branch = norm_role in ("Area Manager", "Admin", "Director", "Auditor", "Account Manager")
+    target_branch = branch if (branch and can_override_branch) else current_user.branch
     if is_non_branch_label(target_branch):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Please select an operational branch to {action_label}.")
     branch_id = uow.cashbook._resolve_branch_id(target_branch)

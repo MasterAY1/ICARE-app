@@ -14,8 +14,9 @@ from fastapi.responses import StreamingResponse
 
 from database.repositories.unit_of_work import SupabaseUnitOfWork
 from database.repositories.audit_view_repository import SupabaseAuditViewRepository
-from api.dependencies import get_uow, get_current_user
+from api.dependencies import get_uow, get_current_user, require_role
 from models.user import CurrentUser
+from services.audit_command_service import AuditCommandService
 from services.audit_enricher_service import AuditEnricher
 from services.audit_reporting_service import AuditReportingService
 from services.financial_reconciliation_service import FinancialReconciliationService
@@ -48,15 +49,39 @@ from api.schemas.audit import (
     ReconciliationRepairResponse,
     WithdrawalAuditSummary,
     WithdrawalAuditResponse,
+    AuditCommandSummaryResponse,
 )
 
 router = APIRouter(prefix="/api/v1/audit", tags=["Audit Ledger"])
 
 
+@router.get("/command-summary", response_model=AuditCommandSummaryResponse)
+def get_audit_command_summary(
+    period: str = Query("today", pattern="^(today|month|ytd)$"),
+    year: Optional[int] = Query(None),
+    month: Optional[int] = Query(None, ge=1, le=12),
+    business_date: Optional[str] = Query(None),
+    branch_id: Optional[str] = Query(None),
+    area_name: Optional[str] = Query(None),
+    current_user: CurrentUser = Depends(require_role(["Auditor", "Admin", "Super Admin", "Director"])),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+):
+    """Read-only Internal Audit & Controls Command Summary (zero full-table Python scans)."""
+    return AuditCommandService.get_command_summary(
+        uow,
+        period=period,
+        year=year,
+        month=month,
+        business_date=business_date,
+        branch_id=branch_id,
+        area_name=area_name,
+    )
+
+
 def _assert_financial_audit_role(current_user: CurrentUser) -> str:
     """Rejects HR and unauthorized roles from accessing financial audit ledgers."""
     norm = RBACScopeService.normalize_role_or_none(getattr(current_user, "role", None))
-    if norm not in ("CO", "Branch Manager", "Area Manager", "Admin", "Director", "Auditor"):
+    if norm not in ("CO", "Branch Manager", "Area Manager", "Account Manager", "Admin", "Director", "Auditor"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Forbidden: Financial audit ledgers are restricted to authorized oversight and operational roles. Use Workforce Logs for staff activity and login history."
@@ -246,7 +271,7 @@ def get_audit_metadata(
 ):
     """Returns branches, officers, and loan products for dropdown filters."""
     norm_role = _assert_financial_audit_role(current_user)
-    is_admin = norm_role in ("Admin", "Director", "Auditor")
+    is_admin = norm_role in ("Admin", "Director", "Auditor", "Account Manager")
     is_am = norm_role == "Area Manager"
     is_co = norm_role == "CO"
 

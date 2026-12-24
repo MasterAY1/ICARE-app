@@ -639,7 +639,7 @@ void main() {
           final err = tester.takeException();
           expect(err, isNull, reason: err is FlutterError ? err.toStringDeep() : '$err');
           expect(find.byType(BarChart), findsAtLeastNWidgets(1));
-          expect(find.byType(PieChart), findsAtLeastNWidgets(1));
+          expect(find.byType(PieChart), findsNothing);
           expect(find.byType(IcareMetricCard), findsAtLeastNWidgets(1));
           expect(find.byType(IcareDataTable), findsAtLeastNWidgets(1));
           _assertNoGovernanceLeaks(tester);

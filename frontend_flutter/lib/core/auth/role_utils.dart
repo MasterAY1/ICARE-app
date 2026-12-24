@@ -28,6 +28,8 @@ class IcareRoleUtils {
         return 'am';
       case 'ACCOUNT MANAGER':
       case 'ACCOUNTANT':
+      case 'FINANCE MANAGER':
+      case 'FINANCE':
         return 'account_manager';
       case 'PROCUREMENT OFFICER':
       case 'PROCUREMENT':
@@ -66,6 +68,7 @@ class IcareRoleUtils {
   static bool isAm(String? role) => normalizeKey(role) == 'am';
   static bool isAccountManager(String? role) =>
       normalizeKey(role) == 'account_manager';
+  static bool isFinanceManager(String? role) => isAccountManager(role);
   static bool isProcurement(String? role) =>
       normalizeKey(role) == 'procurement';
   static bool isAuditor(String? role) => normalizeKey(role) == 'auditor';

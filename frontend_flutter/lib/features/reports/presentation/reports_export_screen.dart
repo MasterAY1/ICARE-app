@@ -24,6 +24,10 @@ export 'reports_navigation.dart';
 /// Target branch filter passed from external navigation (AM Dashboard, AM Portfolio, etc.)
 final reportsTargetBranchProvider = StateProvider<String?>((ref) => null);
 
+/// Target reporting year/month passed from external navigation (Finance Monthly Close tracker, etc.)
+final reportsTargetYearProvider = StateProvider<int?>((ref) => null);
+final reportsTargetMonthProvider = StateProvider<int?>((ref) => null);
+
 /// Target tab index (0: Monthly Executive Statements, 1: Area Branches Comparison, 2: Data Exports & Downloads)
 final reportsTargetTabProvider = StateProvider<int?>((ref) => null);
 
@@ -104,10 +108,18 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
       }
     }
 
-    // Resolve external target parameters if passed from AM dashboard or portfolio
+    // Resolve external target parameters if passed from AM dashboard, portfolio, or Finance workspace
     final targetBranch = ref.read(reportsTargetBranchProvider);
     if (targetBranch != null) {
       _selectedBranchName = targetBranch;
+    }
+    final targetYear = ref.read(reportsTargetYearProvider);
+    if (targetYear != null) {
+      _selectedExecYear = targetYear;
+    }
+    final targetMonth = ref.read(reportsTargetMonthProvider);
+    if (targetMonth != null && targetMonth >= 1 && targetMonth <= 12) {
+      _selectedExecMonth = targetMonth;
     }
     final targetTab = ref.read(reportsTargetTabProvider);
     final targetSubTab = ref.read(reportsTargetSubTabProvider);
@@ -142,6 +154,8 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
           ref.read(reportsSidebarExpandedProvider.notifier).state = true;
         }
         ref.read(reportsTargetBranchProvider.notifier).state = null;
+        ref.read(reportsTargetYearProvider.notifier).state = null;
+        ref.read(reportsTargetMonthProvider.notifier).state = null;
         ref.read(reportsTargetTabProvider.notifier).state = null;
         ref.read(reportsTargetSubTabProvider.notifier).state = null;
       }
@@ -399,6 +413,30 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
           if (mounted)
             ref.read(reportsTargetBranchProvider.notifier).state = null;
         });
+      }
+    });
+
+    ref.listen<int?>(reportsTargetYearProvider, (prev, next) {
+      if (next != null) {
+        setState(() => _selectedExecYear = next);
+        Future.microtask(() {
+          if (mounted) {
+            ref.read(reportsTargetYearProvider.notifier).state = null;
+          }
+        });
+        _refreshCurrentTabData();
+      }
+    });
+
+    ref.listen<int?>(reportsTargetMonthProvider, (prev, next) {
+      if (next != null && next >= 1 && next <= 12) {
+        setState(() => _selectedExecMonth = next);
+        Future.microtask(() {
+          if (mounted) {
+            ref.read(reportsTargetMonthProvider.notifier).state = null;
+          }
+        });
+        _refreshCurrentTabData();
       }
     });
 

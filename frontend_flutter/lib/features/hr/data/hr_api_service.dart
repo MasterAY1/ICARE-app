@@ -109,6 +109,49 @@ class HrRecentLoginModel {
   }
 }
 
+class HrBranchStaffingItem {
+  final String branchId;
+  final String branchName;
+  final String areaName;
+  final bool hasBranchManager;
+  final String? branchManagerName;
+  final int activeCoCount;
+  final int activeStaffCount;
+  final int inactiveCount;
+  final int incompleteDossiersCount;
+  final int unverifiedEmailCount;
+
+  const HrBranchStaffingItem({
+    required this.branchId,
+    required this.branchName,
+    required this.areaName,
+    required this.hasBranchManager,
+    this.branchManagerName,
+    required this.activeCoCount,
+    required this.activeStaffCount,
+    required this.inactiveCount,
+    required this.incompleteDossiersCount,
+    required this.unverifiedEmailCount,
+  });
+
+  factory HrBranchStaffingItem.fromJson(Map<String, dynamic> json) {
+    return HrBranchStaffingItem(
+      branchId: json['branch_id']?.toString() ?? '',
+      branchName: json['branch_name']?.toString() ?? 'Branch',
+      areaName: json['area_name']?.toString() ?? 'Assigned Region',
+      hasBranchManager: json['has_branch_manager'] == true,
+      branchManagerName: json['branch_manager_name']?.toString(),
+      activeCoCount: (json['active_co_count'] as num?)?.toInt() ?? 0,
+      activeStaffCount: (json['active_staff_count'] as num?)?.toInt() ?? 0,
+      inactiveCount: (json['inactive_count'] as num?)?.toInt() ?? 0,
+      incompleteDossiersCount:
+          (json['incomplete_dossiers_count'] as num?)?.toInt() ?? 0,
+      unverifiedEmailCount:
+          (json['unverified_email_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
 class HrDashboardSummaryModel {
   final bool schemaReady;
   final int totalStaff;
@@ -119,6 +162,11 @@ class HrDashboardSummaryModel {
   final int email2faEnabledCount;
   final int incompleteDossierCount;
   final int failedLogins24h;
+  final int branchesMissingBm;
+  final int newHires30d;
+  final int exitsOrDeactivations30d;
+  final int transfers30d;
+  final List<HrBranchStaffingItem> branchStaffingCoverage;
   final List<HrCountBreakdownItem> byRole;
   final List<HrCountBreakdownItem> byBranch;
   final List<HrTransferRecordModel> recentTransfers;
@@ -134,6 +182,11 @@ class HrDashboardSummaryModel {
     required this.email2faEnabledCount,
     required this.incompleteDossierCount,
     required this.failedLogins24h,
+    this.branchesMissingBm = 0,
+    this.newHires30d = 0,
+    this.exitsOrDeactivations30d = 0,
+    this.transfers30d = 0,
+    this.branchStaffingCoverage = const [],
     required this.byRole,
     required this.byBranch,
     required this.recentTransfers,
@@ -155,6 +208,12 @@ class HrDashboardSummaryModel {
               count: (m['count'] as num?)?.toInt() ?? 0,
             ))
         .toList();
+    final coverageRows =
+        (json['branch_staffing_coverage'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map((m) =>
+                HrBranchStaffingItem.fromJson(Map<String, dynamic>.from(m)))
+            .toList();
     final transfers = (json['recent_transfers'] as List<dynamic>? ?? const [])
         .whereType<Map>()
         .map((m) =>
@@ -178,6 +237,12 @@ class HrDashboardSummaryModel {
       incompleteDossierCount:
           (json['incomplete_dossier_count'] as num?)?.toInt() ?? 0,
       failedLogins24h: (json['failed_logins_24h'] as num?)?.toInt() ?? 0,
+      branchesMissingBm: (json['branches_missing_bm'] as num?)?.toInt() ?? 0,
+      newHires30d: (json['new_hires_30d'] as num?)?.toInt() ?? 0,
+      exitsOrDeactivations30d:
+          (json['exits_or_deactivations_30d'] as num?)?.toInt() ?? 0,
+      transfers30d: (json['transfers_30d'] as num?)?.toInt() ?? 0,
+      branchStaffingCoverage: coverageRows,
       byRole: roleRows,
       byBranch: branchRows,
       recentTransfers: transfers,

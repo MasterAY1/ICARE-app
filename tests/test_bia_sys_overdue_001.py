@@ -958,10 +958,10 @@ def test_11_permanent_credit_history_four_tiers_and_renewal_eligibility():
 
 
 # ---------------------------------------------------------------------------
-# 12. Fair Zero-Overdue-First Rankings (35.0 > 25.0 cap) & weighted average_par
+# 12. Phase 28 Overdue Scoring (25.0 clean / 25.0 fully recovered / <=18.0 open) & weighted average_par
 # ---------------------------------------------------------------------------
 def test_12_fair_zero_overdue_first_rankings_and_weighted_average_par():
-    # Branch A: spotless 0% overdue on active book -> full 35.0 pts
+    # Branch A: spotless 0% overdue on active book -> full 25.0 pts (ZERO_OVERDUE_CHAMPION, wins ties)
     s_clean, par_clean, tier_clean, r_clean, champ_clean = InstitutionPerformanceService._score_overdue_and_recovery(
         has_portfolio=True,
         overdue_amount=0.0,
@@ -971,13 +971,13 @@ def test_12_fair_zero_overdue_first_rankings_and_weighted_average_par():
         active_credit_book=900000.0,
         par_pct=0.0,
     )
-    assert s_clean == 35.0
-    assert par_clean == 12.0
+    assert s_clean == 25.0
+    assert par_clean == 9.0
     assert tier_clean == "ZERO_OVERDUE_CHAMPION"
     assert r_clean == 100.0
     assert champ_clean is True
 
-    # Branch B: had 20,000 overdue & recovered 100% cleanly -> capped at 25.0 pts
+    # Branch B: had 20,000 overdue & recovered 100% cleanly -> full 25.0 pts (FULLY_RECOVERED)
     s_rec, _par_rec, tier_rec, r_rec, champ_rec = InstitutionPerformanceService._score_overdue_and_recovery(
         has_portfolio=True,
         overdue_amount=0.0,
@@ -988,10 +988,24 @@ def test_12_fair_zero_overdue_first_rankings_and_weighted_average_par():
         par_pct=0.0,
     )
     assert s_rec == 25.0
-    assert tier_rec == "RECOVERING"
+    assert tier_rec == "FULLY_RECOVERED"
     assert r_rec == 100.0
     assert champ_rec is False
-    assert s_clean > s_rec
+
+    # Branch C: still carrying unpaid overdue -> capped at <= 18.0 pts
+    s_open, _par_open, tier_open, _r_open, champ_open = InstitutionPerformanceService._score_overdue_and_recovery(
+        has_portfolio=True,
+        overdue_amount=10000.0,
+        overdue_recovered=10000.0,
+        defaulters_count=0,
+        period_new_overdues=10000.0,
+        active_credit_book=100000.0,
+        par_pct=10.0,
+    )
+    assert s_open <= 18.0
+    assert tier_open == "RECOVERING"
+    assert champ_open is False
+    assert s_clean == s_rec > s_open
 
     # Weighted institutional average_par = total_overdue / total_active_credit * 100
     # Branch 1: 0 overdue / 900,000 active credit = 0%
@@ -1068,6 +1082,6 @@ def test_12_fair_zero_overdue_first_rankings_and_weighted_average_par():
     by_id = {b["branch_id"]: b for b in ranks["rankings"]}
     assert by_id["b1"]["prevention_tier"] == "ZERO_OVERDUE_CHAMPION"
     assert by_id["b1"]["zero_overdue_champion"] is True
-    assert by_id["b1"]["scorecard"]["overdue_recovery_score"] == 35.0
+    assert by_id["b1"]["scorecard"]["overdue_recovery_score"] == 25.0
     assert by_id["b2"]["prevention_tier"] == "UNRECOVERED"
     assert by_id["b2"]["defaulters_count"] == 1

@@ -131,11 +131,22 @@ def _record_audit(
 @router.get("/overview")
 def get_procurement_overview(
     branch_id: Optional[str] = Query(None, description="Optional branch filter or ALL"),
+    period: str = Query("all", pattern="^(all|today|month|ytd)$", description="Sales/P&L window: all, today, month, or ytd"),
+    year: Optional[int] = Query(None, description="Target year for month or ytd window"),
+    month: Optional[int] = Query(None, ge=1, le=12, description="Target month (1-12) for month window"),
+    business_date: Optional[str] = Query(None, description="Reference date (YYYY-MM-DD)"),
     current_user: CurrentUser = Depends(require_role(_READ_ROLES)),
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ) -> Dict[str, Any]:
-    """Returns institution-wide inventory valuation, cost readiness, and asset P&L."""
-    return AssetInventoryService.get_procurement_overview(uow=uow, branch_id=branch_id)
+    """Returns live inventory valuation, cost readiness, period-synced asset P&L, and action queues."""
+    return AssetInventoryService.get_procurement_overview(
+        uow=uow,
+        branch_id=branch_id,
+        period=period,
+        year=year,
+        month=month,
+        business_date=business_date,
+    )
 
 
 @router.get("/stock-matrix")

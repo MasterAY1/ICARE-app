@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/auth_state.dart';
+import '../../../core/auth/role_utils.dart';
 import '../../../core/errors/app_error_formatter.dart';
 import '../../../core/theme/icare_motion.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
@@ -17,24 +20,32 @@ class AdminBranchDetailSheet extends ConsumerWidget {
   final String branchId;
   final String? initialBranchName;
   final bool isDialog;
+  final bool? canManageBf;
 
   const AdminBranchDetailSheet({
     super.key,
     required this.branchId,
     this.initialBranchName,
     this.isDialog = false,
+    this.canManageBf,
   });
 
-  static Future<void> show(BuildContext context, {required String branchId, String? branchName}) {
+  static Future<void> show(
+    BuildContext context, {
+    required String branchId,
+    String? branchName,
+    bool? canManageBf,
+  }) {
     return showIcareAdaptiveSheet<void>(
       context: context,
       mobileHeightFactor: 0.88,
       peekHeightFactor: 0.56,
-      desktopConstraints: const BoxConstraints(maxWidth: 680, maxHeight: 720),
+      desktopConstraints: const BoxConstraints(maxWidth: 680, maxHeight: 740),
       builder: (_, isDialog) => AdminBranchDetailSheet(
         branchId: branchId,
         initialBranchName: branchName,
         isDialog: isDialog,
+        canManageBf: canManageBf,
       ),
     );
   }
@@ -43,6 +54,9 @@ class AdminBranchDetailSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final detailAsync = ref.watch(adminBranchDetailProvider(branchId));
     final tokens = IcareSurfaceTokens.of(context);
+    final authState = ref.watch(authControllerProvider);
+    final role = authState is AuthStateAuthenticated ? authState.user.role : '';
+    final effectiveCanManageBf = canManageBf ?? IcareRoleUtils.isAdmin(role);
 
     return Container(
       decoration: BoxDecoration(
@@ -163,7 +177,7 @@ class AdminBranchDetailSheet extends ConsumerWidget {
                   ),
                 );
               },
-              data: (data) => _buildDetailContent(context, tokens, data),
+              data: (data) => _buildDetailContent(context, tokens, data, effectiveCanManageBf),
             ),
           ),
         ],
@@ -172,7 +186,11 @@ class AdminBranchDetailSheet extends ConsumerWidget {
   }
 
   Widget _buildDetailContent(
-      BuildContext context, IcareSurfaceTokens tokens, AdminBranchDetailModel data) {
+    BuildContext context,
+    IcareSurfaceTokens tokens,
+    AdminBranchDetailModel data,
+    bool effectiveCanManageBf,
+  ) {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
       physics: const BouncingScrollPhysics(),
@@ -205,7 +223,7 @@ class AdminBranchDetailSheet extends ConsumerWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Branch Manager • ${data.branchName}',
+                        'Branch Manager • ${data.branchName} • ${data.areaName}',
                         style: TextStyle(fontSize: 12, color: tokens.textMuted),
                       ),
                     ],
@@ -256,39 +274,45 @@ class AdminBranchDetailSheet extends ConsumerWidget {
                   runSpacing: 8,
                   alignment: WrapAlignment.spaceBetween,
                   children: [
-                    _buildSubMetric(tokens, 'Collections Today', CurrencyFormatter.format(data.todayCollections)),
+                    _buildSubMetric(tokens, 'Bank Reserve', CurrencyFormatter.format(data.bankCashBalance)),
+                    _buildSubMetric(tokens, 'Collected / Exp Today', '${CurrencyFormatter.format(data.todayCollections)} / ${CurrencyFormatter.format(data.expectedRepaymentToday)}'),
+                    _buildSubMetric(tokens, 'Disbursed Today', CurrencyFormatter.format(data.disbursedToday)),
+                    _buildSubMetric(tokens, 'Disbursed Month', CurrencyFormatter.format(data.disbursedMonth)),
                     _buildSubMetric(tokens, 'Disbursed YTD', CurrencyFormatter.format(data.totalDisbursedYtd)),
+                    _buildSubMetric(tokens, 'Net Savings', CurrencyFormatter.format(data.netSavingsBalance)),
+                    _buildSubMetric(tokens, 'Assets Sold (YTD)', CurrencyFormatter.format(data.assetsSoldValue)),
                   ],
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 12),
-
-          // Action Button: Statutory Reconciliation & Opening B/F
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: () {
-                AdminBranchReconciliationSheet.show(
-                  context,
-                  branchId: branchId,
-                  branchName: data.branchName,
-                );
-              },
-              icon: Icon(Icons.account_balance_outlined, size: 16, color: tokens.brandSoftText),
-              label: Text(
-                'Branch Statutory Reconciliation & Opening B/F',
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: tokens.brandSoftText),
-              ),
-              style: OutlinedButton.styleFrom(
-                backgroundColor: tokens.brandSoftBg,
-                side: BorderSide(color: tokens.brandSoftBorder),
-                padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          if (effectiveCanManageBf) ...[
+            const SizedBox(height: 12),
+            // Action Button: Statutory Reconciliation & Opening B/F (Admin / Super Admin only)
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () {
+                  AdminBranchReconciliationSheet.show(
+                    context,
+                    branchId: branchId,
+                    branchName: data.branchName,
+                  );
+                },
+                icon: Icon(Icons.account_balance_outlined, size: 16, color: tokens.brandSoftText),
+                label: Text(
+                  'Branch Statutory Reconciliation & Opening B/F',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: tokens.brandSoftText),
+                ),
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: tokens.brandSoftBg,
+                  side: BorderSide(color: tokens.brandSoftBorder),
+                  padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                ),
               ),
             ),
-          ),
+          ],
           const SizedBox(height: 16),
 
           // 3. Active Portfolio & Risk Health

@@ -19,6 +19,7 @@ import '../../admin/presentation/widgets/sc_procurement_inventory_tabs.dart';
 /// ProcurementDashboardScreen can land directly on any Asset & Procurement tab.
 final activeProcurementTabProvider = StateProvider<int>((ref) => 0);
 final activeProcurementStockOpModeProvider = StateProvider<int>((ref) => 0);
+final activeHoStockSectionProvider = StateProvider<int>((ref) => -1);
 final activeProcurementCostFilterProvider =
     StateProvider<String>((ref) => 'ALL');
 

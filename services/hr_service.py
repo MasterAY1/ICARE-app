@@ -88,21 +88,139 @@ class HrService:
 
         schema_ready = True
         dossier_ids = set()
+        hire_dates_30d: set = set()
+        exit_dates_30d: set = set()
+        today_d = datetime.now(timezone.utc).date()
+        cutoff_30d_d = today_d - timedelta(days=30)
+        cutoff_30d_dt = datetime.now(timezone.utc) - timedelta(days=30)
         try:
-            prof_res = uow.client.table("hr_staff_profiles").select("user_id, job_title, guarantor_name, next_of_kin_name").execute()
+            prof_res = (
+                uow.client.table("hr_staff_profiles")
+                .select("user_id, job_title, guarantor_name, next_of_kin_name, hire_date, exit_date")
+                .execute()
+            )
             for row in (getattr(prof_res, "data", None) or []):
                 uid = str(row.get("user_id") or "")
                 if uid and (row.get("job_title") or row.get("guarantor_name") or row.get("next_of_kin_name")):
                     dossier_ids.add(uid)
+                h_raw = str(row.get("hire_date") or "")[:10]
+                if uid and len(h_raw) == 10:
+                    try:
+                        if datetime.strptime(h_raw, "%Y-%m-%d").date() >= cutoff_30d_d:
+                            hire_dates_30d.add(uid)
+                    except ValueError:
+                        pass
+                e_raw = str(row.get("exit_date") or "")[:10]
+                if uid and len(e_raw) == 10:
+                    try:
+                        if datetime.strptime(e_raw, "%Y-%m-%d").date() >= cutoff_30d_d:
+                            exit_dates_30d.add(uid)
+                    except ValueError:
+                        pass
         except Exception as exc:
             if _is_missing_hr_table(exc):
                 schema_ready = False
+
+        # Fallback 30-day hires/exits based on account timestamps when dossier date is blank
+        for u in active_users:
+            uid = str(getattr(u, "id", "") or "")
+            if not uid:
+                continue
+            created_raw = str(getattr(u, "created_at", "") or "").strip()
+            if uid not in hire_dates_30d and created_raw:
+                try:
+                    c_dt = datetime.fromisoformat(created_raw.replace("Z", "+00:00"))
+                    if c_dt.tzinfo is None:
+                        c_dt = c_dt.replace(tzinfo=timezone.utc)
+                    if c_dt >= cutoff_30d_dt:
+                        hire_dates_30d.add(uid)
+                except Exception:
+                    pass
+            if not bool(getattr(u, "is_active", True)) and uid not in exit_dates_30d:
+                upd_raw = str(getattr(u, "updated_at", "") or "").strip()
+                if upd_raw:
+                    try:
+                        u_dt = datetime.fromisoformat(upd_raw.replace("Z", "+00:00"))
+                        if u_dt.tzinfo is None:
+                            u_dt = u_dt.replace(tzinfo=timezone.utc)
+                        if u_dt >= cutoff_30d_dt:
+                            exit_dates_30d.add(uid)
+                    except Exception:
+                        pass
 
         incomplete_dossier_count = sum(
             1 for u in active_users if getattr(u, "is_active", True) and str(getattr(u, "id", "")) not in dossier_ids
         )
 
+        # Branch staffing coverage across all active operational branches
+        from config.roles import is_operational_branch_row
+        from services.institution_performance_service import InstitutionPerformanceService
+
+        op_branches: List[Dict[str, Any]] = []
+        try:
+            b_res = uow.client.table("branches").select("branch_id, name, code, zone_id, is_active, is_operational").execute()
+            for br in (getattr(b_res, "data", None) or []):
+                if (
+                    isinstance(br, dict)
+                    and br.get("branch_id")
+                    and br.get("is_active") is not False
+                    and is_operational_branch_row(br)
+                ):
+                    op_branches.append(br)
+        except Exception:
+            op_branches = []
+        op_branches.sort(key=lambda r: str(r.get("name") or "").lower())
+        branch_area_map, _, _ = InstitutionPerformanceService._load_branch_area_directory(uow, op_branches)
+
+        coverage_map: Dict[str, Dict[str, Any]] = {
+            str(b["branch_id"]): {
+                "branch_id": str(b["branch_id"]),
+                "branch_name": str(b.get("name") or b.get("code") or "Branch"),
+                "area_name": branch_area_map.get(str(b["branch_id"]), "Assigned Region"),
+                "has_branch_manager": False,
+                "branch_manager_name": None,
+                "active_co_count": 0,
+                "active_staff_count": 0,
+                "inactive_count": 0,
+                "incomplete_dossiers_count": 0,
+                "unverified_email_count": 0,
+            }
+            for b in op_branches
+        }
+        for u in active_users:
+            bid = str(getattr(u, "branch_id", "") or "").strip()
+            if not bid or bid not in coverage_map:
+                continue
+            cov = coverage_map[bid]
+            is_act = bool(getattr(u, "is_active", True))
+            u_norm = UserService._norm_role(getattr(u, "role", ""))
+            extra = dict(getattr(u, "extra_fields", None) or {})
+            email_val = str(extra.get("email") or "").strip()
+            email_ok = bool(extra.get("email_verified") is True and email_val)
+            uid = str(getattr(u, "id", "") or "")
+            if is_act:
+                cov["active_staff_count"] += 1
+                if u_norm == "BRANCH_MANAGER":
+                    cov["has_branch_manager"] = True
+                    if not cov["branch_manager_name"]:
+                        cov["branch_manager_name"] = str(getattr(u, "full_name", "") or getattr(u, "username", "") or "Branch Manager")
+                elif u_norm == "CREDIT_OFFICER":
+                    cov["active_co_count"] += 1
+                if uid and uid not in dossier_ids:
+                    cov["incomplete_dossiers_count"] += 1
+                if not email_ok:
+                    cov["unverified_email_count"] += 1
+            else:
+                cov["inactive_count"] += 1
+
+        branch_staffing_coverage = sorted(
+            coverage_map.values(),
+            key=lambda x: (x["has_branch_manager"], x["branch_name"].lower()),
+        )
+        branches_missing_bm = sum(1 for x in branch_staffing_coverage if not x["has_branch_manager"])
+
         recent_transfers: List[Dict[str, Any]] = []
+        transfers_30d = 0
         if schema_ready:
             try:
                 recent_transfers = cls.list_transfers(uow, requesting_user, limit=10)
@@ -110,6 +228,25 @@ class HrService:
                 if _is_missing_hr_table(exc):
                     schema_ready = False
                 recent_transfers = []
+            try:
+                tr_res = (
+                    uow.client.table("hr_branch_transfer_history")
+                    .select("id, effective_date, created_at")
+                    .limit(500)
+                    .execute()
+                )
+                for tr in (getattr(tr_res, "data", None) or []):
+                    eff = str(tr.get("effective_date") or "")[:10]
+                    crt = str(tr.get("created_at") or "")[:10]
+                    stamp = eff if len(eff) == 10 else crt
+                    if len(stamp) == 10:
+                        try:
+                            if datetime.strptime(stamp, "%Y-%m-%d").date() >= cutoff_30d_d:
+                                transfers_30d += 1
+                        except ValueError:
+                            pass
+            except Exception:
+                transfers_30d = 0
 
         recent_logins: List[Dict[str, Any]] = []
         failed_logins_24h = 0
@@ -153,6 +290,11 @@ class HrService:
             "email_2fa_enabled_count": email_2fa_count,
             "incomplete_dossier_count": incomplete_dossier_count if schema_ready else 0,
             "failed_logins_24h": failed_logins_24h,
+            "branches_missing_bm": branches_missing_bm,
+            "new_hires_30d": len(hire_dates_30d),
+            "exits_or_deactivations_30d": len(exit_dates_30d),
+            "transfers_30d": transfers_30d,
+            "branch_staffing_coverage": branch_staffing_coverage,
             "by_role": [{"role": k, "count": v} for k, v in sorted(role_counts.items(), key=lambda x: (-x[1], x[0]))],
             "by_branch": [{"branch": k, "count": v} for k, v in sorted(branch_counts.items(), key=lambda x: (-x[1], x[0]))],
             "recent_transfers": recent_transfers,

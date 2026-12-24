@@ -163,17 +163,20 @@ Future<bool> showAdminApprovalConfirmDialog({
 }
 
 /// Action center card for pending error correction / reversal requests,
-/// with confirmation modal, in-flight button locks, and adaptive mobile/desktop layout.
+/// with confirmation modal, in-flight button locks, read-only mode for Directors/Auditors,
+/// and adaptive mobile/desktop layout.
 class AdminApprovalsActionCenter extends StatefulWidget {
   final AdminOperationsSnapshotModel data;
   final AdminSize size;
   final Future<void> Function(String requestId, bool approve) onReversalDecision;
+  final bool canAct;
 
   const AdminApprovalsActionCenter({
     super.key,
     required this.data,
     required this.size,
     required this.onReversalDecision,
+    this.canAct = true,
   });
 
   @override
@@ -338,6 +341,29 @@ class _AdminApprovalsActionCenterState
         ),
       ],
     );
+
+    if (!widget.canAct) {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: tokens.surfaceSubtle,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: tokens.borderSubtle),
+        ),
+        child: Row(
+          children: [
+            Expanded(child: infoColumn),
+            const SizedBox(width: 10),
+            const IcareStatusBadge(
+              label: 'Admin Approval Required',
+              variant: IcareBadgeVariant.warning,
+              showDot: false,
+            ),
+          ],
+        ),
+      );
+    }
 
     final approveBtn = ElevatedButton(
       onPressed: isBusy ? null : () => _confirmAndRunReversal(r, true),

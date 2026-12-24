@@ -98,7 +98,7 @@ ANNEX1_PAYMENT_ITEMS: List[Dict[str, Any]] = [
     {"annex_code": "PD1", "group_code": "PD", "group_name": "Miscellaneous", "label": "Trainee Allowance", "account_code": "4401", "channels": ("VAULT", "BANK")},
     {"annex_code": "PD2", "group_code": "PD", "group_name": "Miscellaneous", "label": "Training Expenses", "account_code": "4402", "channels": ("VAULT", "BANK")},
     {"annex_code": "PD3", "group_code": "PD", "group_name": "Miscellaneous", "label": "Charity", "account_code": "4403", "channels": ("VAULT", "BANK")},
-    {"annex_code": "PD4", "group_code": "PD", "group_name": "Miscellaneous", "label": "Contingency Expense", "account_code": "4404", "channels": ("VAULT", "BANK")},
+    {"annex_code": "PD4", "group_code": "PD", "group_name": "Miscellaneous", "label": "Contingency Remittance", "account_code": "4404", "channels": ("VAULT", "BANK")},
 ]
 
 # --- ANNEX-1 RECEIPT ITEMS (RA1-RA2, RB1-RB2, RC1-RC3, RD1-RD4) ---
@@ -120,7 +120,7 @@ ANNEX1_RECEIPT_ITEMS: List[Dict[str, Any]] = [
     {"annex_code": "RD1", "group_code": "RD", "group_name": "Other Income", "label": "Damages and Fine", "account_code": "3051"},
     {"annex_code": "RD2", "group_code": "RD", "group_name": "Other Income", "label": "Round-Up Bonus", "account_code": "3052"},
     {"annex_code": "RD3", "group_code": "RD", "group_name": "Other Income", "label": "Premium", "account_code": "3053"},
-    {"annex_code": "RD4", "group_code": "RD", "group_name": "Other Income", "label": "Contingency Income", "account_code": "3054"},
+    {"annex_code": "RD4", "group_code": "RD", "group_name": "Other Income", "label": "Contingency", "account_code": "3054"},
 ]
 
 PAYMENT_ITEM_BY_CODE: Dict[str, Dict[str, Any]] = {i["account_code"]: i for i in ANNEX1_PAYMENT_ITEMS}
@@ -304,7 +304,7 @@ def list_expense_categories_for_ui() -> Dict[str, Any]:
             {"code": "INTER_BRANCH_OUT", "label": "Transfer to Branch Office"},
             {"code": "INTER_AREA_OUT", "label": "Transfer to Other Area"},
             {"code": "INTERNAL_FUND_OUT", "label": "Transfer to Internal Fund"},
-            {"code": "CONTINGENCY_REMITTANCE", "label": "Remittance of Contingency Reserve"},
+            {"code": "CONTINGENCY_REMITTANCE", "label": "Monthly Contingency Remittance to Head Office"},
             {"code": "OTHER_BANK_WITHDRAWAL", "label": "Other Approved Bank Outflow"},
         ],
     }
