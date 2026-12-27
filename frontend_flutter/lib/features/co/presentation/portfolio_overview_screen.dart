@@ -1,38 +1,27 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import 'package:intl/intl.dart';
 
-import '../../../core/utils/currency_formatter.dart';
-
 import '../../../core/auth/auth_controller.dart';
-
 import '../../../core/auth/auth_state.dart';
-
-import '../../../core/widgets/icare_card.dart';
-
-import '../../../core/widgets/icare_section_header.dart';
-import '../../../core/widgets/icare_sheet_container.dart';
-
-import '../../../core/widgets/icare_skeleton_loader.dart';
-import '../../../core/widgets/icare_status_badge.dart';
-
+import '../../../core/errors/app_error_formatter.dart';
 import '../../../core/theme/icare_motion.dart';
 import '../../../core/theme/icare_spacing.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
-
-import '../../../core/errors/app_error_formatter.dart';
-
+import '../../../core/utils/currency_formatter.dart';
+import '../../../core/widgets/icare_card.dart';
+import '../../../core/widgets/icare_fintech_mobile_widgets.dart';
+import '../../../core/widgets/icare_grouped_list_card.dart';
+import '../../../core/widgets/icare_section_header.dart';
+import '../../../core/widgets/icare_sheet_container.dart';
+import '../../../core/widgets/icare_skeleton_loader.dart';
+import '../../../core/widgets/icare_status_badge.dart';
+import '../../shared/presentation/co_app_scaffold.dart';
 import '../../shared/utils/file_download_helper.dart';
-import '../../shared/presentation/widgets/overdue_monitor_view.dart';
-
 import '../data/datasources/co_api_service.dart';
-
 import 'widgets/co_portfolio_charts.dart';
-
 import 'widgets/co_shared_widgets.dart';
 
 final portfolioMainTabProvider = StateProvider<String>((ref) => 'Portfolio Summary & Analytics');
@@ -50,101 +39,70 @@ final clientDossierSubTabProvider = StateProvider<String>((ref) => 'Customer Pro
 
 final selectedClientCodeProvider = StateProvider<String?>((ref) => null);
 
+/// Shared default Current Month portfolio filter key so [PortfolioOverviewScreen]
+/// and [ClientDossierScreen] reuse the cached Riverpod directory response.
+String defaultCurrentMonthPortfolioFilterKey() {
+  final now = DateTime.now();
+  final start = DateTime(now.year, now.month, 1);
+  final lastDay = DateTime(now.year, now.month + 1, 0).day;
+  final end = DateTime(now.year, now.month, lastDay);
+  final fmt = DateFormat('yyyy-MM-dd');
+  return 'All||All||All||All||Current Month||${fmt.format(start)}||${fmt.format(end)}';
+}
+
 final portfolioDataProvider = FutureProvider.family<Map<String, dynamic>, String>((ref, filterKey) async {
-
   final parts = filterKey.split('||');
-
   final branch = parts.isNotEmpty && parts[0] != 'null' ? parts[0] : null;
-
   final officer = parts.length > 1 && parts[1] != 'null' ? parts[1] : null;
-
   final group = parts.length > 2 && parts[2] != 'null' ? parts[2] : null;
-
   final product = parts.length > 3 && parts[3] != 'null' ? parts[3] : null;
-
   final timePeriod = parts.length > 4 && parts[4] != 'null' ? parts[4] : null;
-
   final startDate = parts.length > 5 && parts[5] != 'null' ? parts[5] : null;
-
   final endDate = parts.length > 6 && parts[6] != 'null' ? parts[6] : null;
-
   final api = ref.watch(coApiServiceProvider);
-
   return api.getPortfolioData(
-
     branch: branch,
-
     officer: officer,
-
     group: group,
-
     product: product,
-
     timePeriod: timePeriod,
-
     startDate: startDate,
-
     endDate: endDate,
-
   );
-
 });
 
 final clientDossierDataProvider = FutureProvider.family<Map<String, dynamic>, String>((ref, clientCode) async {
-
   final api = ref.watch(coApiServiceProvider);
-
   return api.getClientDossier(clientCode);
-
 });
 
-/// 1:1 Authoritative Streamlit Replica of Portfolio & 360 Client Dossier (app.py L12192-13178)
-
-/// Features:
-
-/// - Full RBAC Scoped Hierarchy & Dynamic Cascading Filters
-
-/// - Tab 1: Dynamic Portfolio Summary KPIs, Excess/Payoff Audit Ledger, Category Intelligence, Group Matrix with Totals, Detailed Client Table & Group Summary
-
-/// - Tab 2: Searchable Client Selector, 4-Metric Executive Banner, 7 Drilldown Subtabs with Reversal Requests & Lifecycle Transitions
-
+/// Portfolio Overview screen for Credit Officers and Branch Managers.
+/// Dedicated Client Dossier lives in [ClientDossierScreen] and Overdues in
+/// the dedicated Overdues & Recoveries route.
 class PortfolioOverviewScreen extends ConsumerStatefulWidget {
-
   const PortfolioOverviewScreen({super.key});
 
   @override
-
   ConsumerState<PortfolioOverviewScreen> createState() => _PortfolioOverviewScreenState();
-
 }
 
 class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScreen> {
-
   String _selectedBranch = 'All';
-
   String _selectedOfficer = 'All';
-
   String _selectedTimePeriod = 'Current Month';
-
   DateTime? _startDate;
-
   DateTime? _endDate;
-
   String _selectedProduct = 'All';
-
   String _selectedGroup = 'All';
 
   final TextEditingController _clientSearchCtrl = TextEditingController();
 
   bool _excessAuditExpanded = false;
-
   bool _recoveryAuditExpanded = false;
-
   String _auditLedgerSubView = 'Excess & Payoffs'; // 'Excess & Payoffs' or 'Overdue Recoveries'
-
   bool _groupMatrixExpanded = true;
-
   bool _matrixCardView = false;
+  bool _hidePortfolioBalances = false;
 
   Future<void> _exportRecordsToCsv({
     required List<dynamic> rows,
@@ -205,51 +163,19 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
   }
 
   // Mobile segmented hub and pagination state
-
   int _mobilePortfolioTab = 0;
-
   int _mobileClientLimit = 10;
 
-  // Lifecycle change dialog state
-
-  String _targetStatus = 'Inactive (Savings Only)';
-
-  final TextEditingController _statusReasonCtrl = TextEditingController();
-
-  bool _isSubmittingStatus = false;
-
-  // Reversal request state
-
-  String? _selectedRepaymentForReversal;
-
-  final TextEditingController _reversalReasonCtrl = TextEditingController();
-
-  bool _isSubmittingReversal = false;
-
-  bool _hideCancelledTransactions = true;
-
   @override
-
   void initState() {
-
     super.initState();
-
     _computeDatesForPeriod('Current Month');
-
   }
 
   @override
-
   void dispose() {
-
     _clientSearchCtrl.dispose();
-
-    _statusReasonCtrl.dispose();
-
-    _reversalReasonCtrl.dispose();
-
     super.dispose();
-
   }
 
   void _computeDatesForPeriod(String period) {
@@ -316,6 +242,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
     final user = authState is AuthStateAuthenticated ? authState.user : null;
     final role = user?.role ?? 'CO';
     final isOfficer = role == 'CO' || role == 'Credit Officer' || role == 'Officer' || role == 'CREDIT_OFFICER';
+    final isMobile = IcareSpacing.isMobile(context);
     final titleMap = {
       'CO': 'CO Portfolio',
       'Officer': 'CO Portfolio',
@@ -327,107 +254,126 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
     };
     final pageTitle = titleMap[role] ?? 'Enterprise Portfolio';
     final activeMainTab = ref.watch(portfolioMainTabProvider);
+    final showIncomingTransfers = !isOfficer && activeMainTab.startsWith('Incoming Transfers');
     final filterKey = _buildFilterKey();
     final portfolioAsync = ref.watch(portfolioDataProvider(filterKey));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // 1. Page Header
-        IcareSectionHeader(title: pageTitle),
-        const SizedBox(height: 12),
-        // 2. Filters & Scope Bar
+        if (!isMobile) ...[
+          IcareSectionHeader(title: pageTitle),
+          const SizedBox(height: 12),
+        ],
         _buildFilterBar(portfolioAsync, user),
-        const SizedBox(height: 20),
-        // 3. Tab Bar
-        _buildMainTabBar(activeMainTab, isOfficer: isOfficer),
-        const SizedBox(height: 20),
-        // 4. Tab Contents
-        if (activeMainTab == 'Portfolio Summary & Analytics')
-          _buildPortfolioSummaryTab(portfolioAsync)
-        else if (activeMainTab.startsWith('Incoming Transfers'))
+        SizedBox(height: isMobile ? 12 : 16),
+        if (!isOfficer) ...[
+          _buildMainTabBar(activeMainTab),
+          SizedBox(height: isMobile ? 12 : 16),
+        ],
+        if (showIncomingTransfers)
           _buildIncomingTransfersTab()
-        else if (activeMainTab == 'Overdues & Recoveries')
-          const OverdueMonitorView(embedded: true)
         else
-          _buildClientDossierTab(portfolioAsync),
+          _buildPortfolioSummaryTab(portfolioAsync),
       ],
     );
   }
 
-  Widget _buildMainTabBar(String activeTab, {bool isOfficer = false}) {
+  Widget _buildMainTabBar(String activeTab) {
     final tokens = IcareSurfaceTokens.of(context);
-    final incomingAsync = !isOfficer ? ref.watch(incomingTransfersProvider) : null;
-    final incomingCount = incomingAsync?.valueOrNull?.length ?? 0;
+    final isMobile = IcareSpacing.isMobile(context);
+    final incomingAsync = ref.watch(incomingTransfersProvider);
+    final incomingCount = incomingAsync.valueOrNull?.length ?? 0;
     final incomingLabel = incomingCount > 0 ? 'Incoming Transfers ($incomingCount)' : 'Incoming Transfers';
+    final isIncoming = activeTab.startsWith('Incoming Transfers');
 
-    final tabs = [
-      'Portfolio Summary & Analytics',
-      'Client Dossier & Inquiry',
-      'Overdues & Recoveries',
-      if (!isOfficer) incomingLabel,
+    final options = <(String key, String label, IconData icon, bool selected)>[
+      ('Portfolio Summary & Analytics', 'Portfolio', Icons.pie_chart_outline_rounded, !isIncoming),
+      (incomingLabel, isMobile ? (incomingCount > 0 ? 'Incoming ($incomingCount)' : 'Incoming') : incomingLabel, Icons.move_to_inbox_rounded, isIncoming),
     ];
 
     return Container(
+      padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: tokens.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: tokens.borderSubtle),
+        color: tokens.surfaceSubtle,
+        borderRadius: BorderRadius.circular(isMobile ? 14 : 10),
+        border: isMobile ? null : Border.all(color: tokens.borderSubtle),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: tabs.map((t) {
-            final isSel = activeTab == t || (t.startsWith('Incoming Transfers') && activeTab.startsWith('Incoming Transfers'));
-            return InkWell(
-              onTap: () => ref.read(portfolioMainTabProvider.notifier).state = t,
-              borderRadius: BorderRadius.circular(6),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                decoration: BoxDecoration(
-                  color: isSel ? tokens.infoBg : Colors.transparent,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 14,
-                      height: 14,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: isSel ? tokens.infoDot : tokens.textMuted,
-                          width: 2,
-                        ),
-                      ),
-                      child: isSel
-                          ? Center(
-                              child: Container(
-                                width: 6,
-                                height: 6,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: tokens.infoDot,
-                                ),
-                              ),
-                            )
-                          : null,
+      child: Row(
+        mainAxisSize: isMobile ? MainAxisSize.max : MainAxisSize.min,
+        children: [
+          for (var i = 0; i < options.length; i++) ...[
+            if (i > 0) const SizedBox(width: 4),
+            isMobile
+                ? Expanded(
+                    child: _buildTopSegmentPill(
+                      keyValue: options[i].$1,
+                      label: options[i].$2,
+                      icon: options[i].$3,
+                      selected: options[i].$4,
+                      tokens: tokens,
                     ),
-                    const SizedBox(width: 8),
-                    Text(
-                      t,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
-                        color: isSel ? tokens.infoText : tokens.textSecondary,
-                      ),
-                    ),
-                  ],
+                  )
+                : _buildTopSegmentPill(
+                    keyValue: options[i].$1,
+                    label: options[i].$2,
+                    icon: options[i].$3,
+                    selected: options[i].$4,
+                    tokens: tokens,
+                  ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTopSegmentPill({
+    required String keyValue,
+    required String label,
+    required IconData icon,
+    required bool selected,
+    required IcareSurfaceTokens tokens,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () {
+          IcareFluidMotion.selectionHaptic(!IcareFluidMotion.isReduced(context));
+          ref.read(portfolioMainTabProvider.notifier).state = keyValue;
+        },
+        borderRadius: BorderRadius.circular(10),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            color: selected ? tokens.surfaceElevated : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+            boxShadow: selected && !tokens.isDark
+                ? const [
+                    BoxShadow(color: Color(0x120F172A), blurRadius: 6, offset: Offset(0, 2)),
+                  ]
+                : null,
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15, color: selected ? tokens.brandPrimary : tokens.textMuted),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: selected ? tokens.textPrimary : tokens.textSecondary,
+                  ),
                 ),
               ),
-            );
-          }).toList(),
+            ],
+          ),
         ),
       ),
     );
@@ -544,20 +490,19 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
               children: [
                 // Scope badge
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
                   decoration: BoxDecoration(
-                    color: tokens.surfaceSubtle,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: tokens.borderSubtle),
+                    color: tokens.brandSoftBg,
+                    borderRadius: IcareSpacing.roundedPill,
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.shield_outlined, size: 13, color: tokens.infoDot),
+                      Icon(Icons.shield_outlined, size: 13, color: tokens.brandPrimary),
                       const SizedBox(width: 5),
                       Text(
                         scopeText,
-                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: tokens.brandSoftText),
                       ),
                     ],
                   ),
@@ -578,7 +523,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                   isActive: _selectedProduct != 'All',
                   onTap: () => _showFilterOptionPicker(
                     context: context,
-                    title: 'Select Loan Product',
+                    title: 'Loan Product',
                     currentValue: _selectedProduct,
                     items: availableProducts,
                     onSelected: (val) => setState(() => _selectedProduct = val),
@@ -592,7 +537,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                   isActive: _selectedGroup != 'All',
                   onTap: () => _showFilterOptionPicker(
                     context: context,
-                    title: 'Select Solidarity Group',
+                    title: 'Solidarity Group',
                     currentValue: _selectedGroup,
                     items: availableGroups,
                     onSelected: (val) => setState(() => _selectedGroup = val),
@@ -606,7 +551,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                     isActive: _selectedOfficer != 'All',
                     onTap: () => _showFilterOptionPicker(
                       context: context,
-                      title: 'Select Credit Officer',
+                      title: 'Credit Officer',
                       currentValue: _selectedOfficer,
                       items: availableOfficers,
                       onSelected: (val) => setState(() => _selectedOfficer = val),
@@ -621,7 +566,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                     isActive: _selectedBranch != 'All',
                     onTap: () => _showFilterOptionPicker(
                       context: context,
-                      title: 'Select Branch',
+                      title: 'Branch',
                       currentValue: _selectedBranch,
                       items: availableBranches,
                       onSelected: (val) => setState(() => _selectedBranch = val),
@@ -631,14 +576,16 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                 if (hasActiveFilters) ...[
                   const SizedBox(width: 6),
                   InkWell(
-                    onTap: _resetFilters,
-                    borderRadius: BorderRadius.circular(8),
+                    onTap: () {
+                      IcareFluidMotion.selectionHaptic(!IcareFluidMotion.isReduced(context));
+                      _resetFilters();
+                    },
+                    borderRadius: IcareSpacing.roundedPill,
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                       decoration: BoxDecoration(
                         color: tokens.dangerBg,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: tokens.dangerBorder),
+                        borderRadius: IcareSpacing.roundedPill,
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -759,18 +706,21 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
   }) {
     final tokens = IcareSurfaceTokens.of(context);
     return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
+      onTap: () {
+        IcareFluidMotion.selectionHaptic(!IcareFluidMotion.isReduced(context));
+        onTap();
+      },
+      borderRadius: IcareSpacing.roundedPill,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         height: 36,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
         decoration: BoxDecoration(
-          color: isActive ? tokens.infoBg : tokens.surfaceSubtle,
-          borderRadius: BorderRadius.circular(8),
+          color: isActive ? tokens.brandSoftBg : tokens.surface,
+          borderRadius: IcareSpacing.roundedPill,
           border: Border.all(
-            color: isActive ? tokens.infoBorder : tokens.borderSubtle,
-            width: isActive ? 1.2 : 1,
+            color: isActive ? tokens.brandPrimary.withValues(alpha: 0.45) : tokens.borderSubtle.withValues(alpha: 0.8),
+            width: isActive ? 1.0 : 0.75,
           ),
         ),
         child: Row(
@@ -779,7 +729,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
             Icon(
               icon,
               size: 13,
-              color: isActive ? tokens.infoText : tokens.textMuted,
+              color: isActive ? tokens.brandPrimary : tokens.textMuted,
             ),
             const SizedBox(width: 5),
             Text(
@@ -787,14 +737,14 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
-                color: isActive ? tokens.infoText : tokens.textSecondary,
+                color: isActive ? tokens.brandSoftText : tokens.textSecondary,
               ),
             ),
             const SizedBox(width: 2),
             Icon(
-              Icons.arrow_drop_down,
-              size: 14,
-              color: isActive ? tokens.infoText : tokens.textMuted,
+              Icons.keyboard_arrow_down_rounded,
+              size: 15,
+              color: isActive ? tokens.brandPrimary : tokens.textMuted,
             ),
           ],
         ),
@@ -810,78 +760,51 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
     required ValueChanged<String> onSelected,
   }) {
     final tokens = IcareSurfaceTokens.of(context);
-    showIcareModalSheet<void>(
+    showIcareAdaptiveSheet<void>(
       context: context,
-      backgroundColor: tokens.surfaceElevated,
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-      builder: (ctx) {
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 16, 16, 12),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      title,
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: tokens.textPrimary),
-                    ),
-                    IconButton(
-                      icon: Icon(Icons.close, size: 18, color: tokens.textMuted),
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(),
-                      onPressed: () => Navigator.pop(ctx),
-                    ),
-                  ],
-                ),
-              ),
-              Divider(height: 1, color: tokens.borderSubtle),
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: MediaQuery.of(context).size.height * 0.45,
-                ),
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  physics: const BouncingScrollPhysics(),
-                  itemCount: items.length,
-                  itemBuilder: (context, idx) {
-                    final item = items[idx];
-                    final isSel = item == currentValue;
-                    return InkWell(
-                      onTap: () {
-                        Navigator.pop(ctx);
-                        onSelected(item);
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                        color: isSel ? tokens.brandSoftBg : Colors.transparent,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                item,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
-                                  color: isSel ? tokens.brandSoftText : tokens.textPrimary,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            if (isSel)
-                              Icon(Icons.check, size: 16, color: tokens.brandSoftText),
-                          ],
-                        ),
-                      ),
-                    );
+      enablePeekSnap: false,
+      mobileHeightFactor: 0.60,
+      desktopConstraints: const BoxConstraints(maxWidth: 420, maxHeight: 520),
+      builder: (ctx, isDialog) {
+        return IcareSheetContainer(
+          title: title,
+          isDialog: isDialog,
+          body: IcareGroupedListCard(
+            dividerIndent: 16,
+            dividerEndIndent: 16,
+            children: items.map((item) {
+              final isSel = item == currentValue;
+              return Material(
+                color: isSel ? tokens.brandSoftBg.withValues(alpha: 0.55) : Colors.transparent,
+                child: InkWell(
+                  onTap: () {
+                    IcareFluidMotion.selectionHaptic(!IcareFluidMotion.isReduced(context));
+                    Navigator.pop(ctx);
+                    onSelected(item);
                   },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            item,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
+                              color: isSel ? tokens.brandSoftText : tokens.textPrimary,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (isSel)
+                          Icon(Icons.check_rounded, size: 18, color: tokens.brandPrimary),
+                      ],
+                    ),
+                  ),
                 ),
-              ),
-            ],
+              );
+            }).toList(),
           ),
         );
       },
@@ -1190,14 +1113,13 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _buildMobileExecutiveHero(summary),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         Container(
           width: double.infinity,
           padding: const EdgeInsets.all(4),
           decoration: BoxDecoration(
             color: tokens.surfaceSubtle,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: tokens.borderSubtle),
           ),
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -1206,16 +1128,16 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
               children: [
                 _buildPortfolioTabPill(index: 0, label: 'Directory', icon: Icons.people_outline, count: clientTable.length),
                 const SizedBox(width: 4),
-                _buildPortfolioTabPill(index: 1, label: 'KPIs & Risk', icon: Icons.analytics_outlined, count: _countActiveSummaryMetrics(summary)),
+                _buildPortfolioTabPill(index: 1, label: 'KPIs', icon: Icons.analytics_outlined, count: _countActiveSummaryMetrics(summary)),
                 const SizedBox(width: 4),
                 _buildPortfolioTabPill(index: 2, label: 'Products', icon: Icons.category_outlined, count: groupMatrix.length),
                 const SizedBox(width: 4),
-                _buildPortfolioTabPill(index: 3, label: 'Audit Ledger', icon: Icons.receipt_long_outlined, count: payoffExcessTable.length + overdueRecoveryTable.length),
+                _buildPortfolioTabPill(index: 3, label: 'Audit', icon: Icons.receipt_long_outlined, count: payoffExcessTable.length + overdueRecoveryTable.length),
               ],
             ),
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         tabContent,
       ],
     );
@@ -1233,21 +1155,22 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
       color: Colors.transparent,
       child: InkWell(
         onTap: () {
+          IcareFluidMotion.selectionHaptic(!IcareFluidMotion.isReduced(context));
           setState(() {
             _mobilePortfolioTab = index;
           });
         },
         borderRadius: BorderRadius.circular(10),
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7.5),
           decoration: BoxDecoration(
             color: isSelected ? tokens.surfaceElevated : Colors.transparent,
             borderRadius: BorderRadius.circular(10),
             boxShadow: isSelected && !tokens.isDark
                 ? const [
                     BoxShadow(
-                      color: Color(0x120F172A),
+                      color: Color(0x140F172A),
                       blurRadius: 6,
                       offset: Offset(0, 2),
                     ),
@@ -1268,7 +1191,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                 maxLines: 1,
                 softWrap: false,
                 style: TextStyle(
-                  fontSize: 11.5,
+                  fontSize: 12,
                   fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
                   color: isSelected ? tokens.textPrimary : tokens.textMuted,
                 ),
@@ -1276,10 +1199,10 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
               if (count != null && count > 0) ...[
                 const SizedBox(width: 5),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                  padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1.5),
                   decoration: BoxDecoration(
-                    color: isSelected ? tokens.brandSoftBg : tokens.borderSubtle,
-                    borderRadius: BorderRadius.circular(8),
+                    color: isSelected ? tokens.brandSoftBg : tokens.borderSubtle.withValues(alpha: 0.7),
+                    borderRadius: IcareSpacing.roundedPill,
                   ),
                   child: Text(
                     '$count',
@@ -1287,6 +1210,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                       fontSize: 9.5,
                       fontWeight: FontWeight.w700,
                       color: isSelected ? tokens.brandSoftText : tokens.textSecondary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ),
@@ -1308,6 +1232,10 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
     final parVal = double.tryParse(parStr) ?? 0.0;
     final overdueCount = (s['overdue']?['count'] as num?)?.toInt() ?? 0;
 
+    final credText = _hidePortfolioBalances ? '••••••' : CurrencyFormatter.formatNaira(activeCred);
+    final outText = _hidePortfolioBalances ? '••••••' : CurrencyFormatter.formatNaira(outBal);
+    final colText = _hidePortfolioBalances ? '••••••' : CurrencyFormatter.formatNaira(actualCol);
+
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
@@ -1316,148 +1244,207 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: tokens.heroBorderColor),
+        borderRadius: IcareSpacing.roundedHeroMobile,
         boxShadow: [
           BoxShadow(
             color: tokens.heroShadowColor,
-            blurRadius: 12,
-            offset: const Offset(0, 4),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
           ),
         ],
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Text(
-                  'PORTFOLIO EXECUTIVE PULSE',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                    color: tokens.heroLabelMuted,
-                    letterSpacing: 0.55,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: parVal > 5 ? const Color(0x33DC2626) : Colors.white.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: parVal > 5 ? const Color(0x66DC2626) : Colors.white.withValues(alpha: 0.20),
-                  ),
-                ),
-                child: Text(
-                  'PAR: ${parVal.toStringAsFixed(1)}% ($overdueCount Overdue)',
-                  style: TextStyle(
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w700,
-                    color: parVal > 5 ? const Color(0xFFFCA5A5) : Colors.white,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Total Active Credit',
-                      style: TextStyle(fontSize: 10.5, color: tokens.heroLabelMuted, fontWeight: FontWeight.w500),
+      child: ClipRRect(
+        borderRadius: IcareSpacing.roundedHeroMobile,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: const Alignment(0.85, -0.85),
+                      radius: 1.15,
+                      colors: [
+                        Colors.white.withValues(alpha: tokens.isDark ? 0.10 : 0.14),
+                        Colors.transparent,
+                      ],
                     ),
-                    const SizedBox(height: 2),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        CurrencyFormatter.formatNaira(activeCred),
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
-                          fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'PORTFOLIO EXECUTIVE PULSE',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                            color: tokens.heroLabelMuted,
+                            letterSpacing: 0.65,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Outstanding Balance',
-                      style: TextStyle(fontSize: 10.5, color: Color(0xFFFECACA), fontWeight: FontWeight.w500),
-                    ),
-                    const SizedBox(height: 2),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        CurrencyFormatter.formatNaira(outBal),
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFFFEF08A),
-                          fontFeatures: [FontFeature.tabularFigures()],
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: parVal > 5
+                              ? const Color(0x40DC2626)
+                              : Colors.white.withValues(alpha: 0.16),
+                          borderRadius: IcareSpacing.roundedPill,
+                        ),
+                        child: Text(
+                          'PAR ${parVal.toStringAsFixed(1)}% · $overdueCount Overdue',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w700,
+                            color: parVal > 5 ? const Color(0xFFFCA5A5) : Colors.white,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: tokens.isDark ? 0.28 : 0.16),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
-            ),
-            child: Wrap(
-              spacing: 10,
-              runSpacing: 4,
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.payments_outlined, size: 13, color: tokens.heroAccent),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        'Collections: ${CurrencyFormatter.formatNaira(actualCol)}',
-                        style: const TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.w600),
+                      const SizedBox(width: 6),
+                      Material(
+                        color: Colors.white.withValues(alpha: 0.14),
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          key: const Key('portfolio_hero_privacy_toggle'),
+                          customBorder: const CircleBorder(),
+                          onTap: () {
+                            IcareFluidMotion.selectionHaptic(!IcareFluidMotion.isReduced(context));
+                            setState(() => _hidePortfolioBalances = !_hidePortfolioBalances);
+                          },
+                          child: SizedBox(
+                            width: 26,
+                            height: 26,
+                            child: Icon(
+                              _hidePortfolioBalances ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                              size: 14,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
                       ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Total Active Credit',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 10, color: tokens.heroLabelMuted, fontWeight: FontWeight.w500),
+                            ),
+                            const SizedBox(height: 1),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                credText,
+                                style: const TextStyle(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.4,
+                                  color: Colors.white,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Outstanding Balance',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 10, color: Color(0xFFFECACA), fontWeight: FontWeight.w500),
+                            ),
+                            const SizedBox(height: 1),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                outText,
+                                style: const TextStyle(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.4,
+                                  color: Color(0xFFFEF08A),
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 7),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: tokens.isDark ? 0.28 : 0.16),
+                      borderRadius: BorderRadius.circular(10),
                     ),
-                  ],
-                ),
-                Text(
-                  '$activeLoans Active Loans',
-                  style: TextStyle(fontSize: 11, color: tokens.heroLabelMuted, fontWeight: FontWeight.w600),
-                ),
-              ],
+                    child: Row(
+                      children: [
+                        Icon(Icons.payments_outlined, size: 13, color: tokens.heroAccent),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'Collections: $colText',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              color: Colors.white,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          '$activeLoans Active',
+                          maxLines: 1,
+                          softWrap: false,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: tokens.heroLabelMuted,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1497,35 +1484,6 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
           ),
         ],
       ),
-    );
-  }
-
-  Widget _buildMicroKpi(String label, String value, Color color) {
-    final tokens = IcareSurfaceTokens.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: TextStyle(fontSize: 11, color: tokens.textMuted, fontWeight: FontWeight.w500),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        const SizedBox(height: 2),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Text(
-            value,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: color,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-        ),
-      ],
     );
   }
 
@@ -1885,20 +1843,26 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
     IconData? icon,
   }) {
     final tokens = IcareSurfaceTokens.of(context);
+    final isMobile = IcareSpacing.isMobile(context);
     final effectiveColor = isAlert ? tokens.dangerText : color;
+    final radius = isMobile ? IcareSpacing.roundedCardMobile : BorderRadius.circular(10);
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(14),
+      padding: EdgeInsets.all(isMobile ? 12 : 14),
       decoration: BoxDecoration(
         color: isAlert ? tokens.dangerBg : tokens.surface,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: radius,
         border: Border.all(
-          color: isAlert ? tokens.dangerBorder : tokens.borderSubtle,
-          width: 1,
+          color: isAlert
+              ? tokens.dangerBorder.withValues(alpha: isMobile ? 0.7 : 1.0)
+              : tokens.borderSubtle.withValues(alpha: isMobile ? 0.7 : 1.0),
+          width: isMobile ? 0.75 : 1,
         ),
-        boxShadow: const [
-          BoxShadow(color: Color(0x060F172A), blurRadius: 4, offset: Offset(0, 1)),
-        ],
+        boxShadow: tokens.isDark
+            ? null
+            : const [
+                BoxShadow(color: Color(0x080F172A), blurRadius: 8, offset: Offset(0, 2)),
+              ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1907,11 +1871,11 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
             children: [
               Expanded(
                 child: Text(
-                  title.toUpperCase(),
+                  isMobile ? title : title.toUpperCase(),
                   style: TextStyle(
-                    fontSize: 11,
+                    fontSize: isMobile ? 10.5 : 11,
                     fontWeight: FontWeight.w700,
-                    letterSpacing: 0.5,
+                    letterSpacing: isMobile ? 0.0 : 0.5,
                     color: isAlert ? tokens.dangerText : tokens.textMuted,
                   ),
                   maxLines: 1,
@@ -1921,17 +1885,17 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
               if (icon != null) ...[
                 const SizedBox(width: 6),
                 Container(
-                  padding: const EdgeInsets.all(4),
+                  padding: const EdgeInsets.all(5),
                   decoration: BoxDecoration(
                     color: effectiveColor.withValues(alpha: tokens.isDark ? 0.18 : 0.10),
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: BorderRadius.circular(isMobile ? 8 : 6),
                   ),
                   child: Icon(icon, size: 13, color: effectiveColor),
                 ),
               ],
             ],
           ),
-          const SizedBox(height: 8),
+          SizedBox(height: isMobile ? 6 : 8),
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
@@ -1940,18 +1904,19 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
               maxLines: 1,
               softWrap: false,
               style: TextStyle(
-                fontSize: 18,
+                fontSize: isMobile ? 16.5 : 18,
                 fontWeight: FontWeight.w800,
+                letterSpacing: -0.3,
                 color: isAlert ? tokens.dangerText : tokens.textPrimary,
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 3),
           Text(
             subtitle,
             style: TextStyle(
-              fontSize: 11.5,
+              fontSize: isMobile ? 11 : 11.5,
               color: isAlert ? tokens.dangerText : tokens.textMuted,
               fontWeight: FontWeight.w500,
             ),
@@ -1974,6 +1939,12 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
 
     Widget buildLedgerBody() {
       if (sortedRows.isEmpty) {
+        if (IcareSpacing.isMobile(context)) {
+          return const IcareCompactEmptyState(
+            icon: Icons.verified_outlined,
+            title: 'No payoff or excess records',
+          );
+        }
         return Container(
           width: double.infinity,
           padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
@@ -2000,9 +1971,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
               ),
               const SizedBox(height: 4),
               Text(
-                IcareSpacing.isMobile(context)
-                    ? 'No payoff or excess records.'
-                    : 'No surplus collections or complete loan payoffs were recorded in the active period.',
+                'No surplus collections or complete loan payoffs were recorded in the active period.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 12, color: tokens.textMuted),
               ),
@@ -2016,117 +1985,136 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
           final isMobile = IcareSpacing.isMobile(context);
           if (isMobile) {
             return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                ...sortedRows.map((r) {
-                  final code = r['Client Code']?.toString() ?? '';
-                  final name = r['Client Name']?.toString() ?? '';
-                  final amtPaid = (r['Amount Paid'] as num?)?.toDouble() ?? 0.0;
-                  final expInst = (r['Expected Installment'] as num?)?.toDouble() ?? 0.0;
-                  final excessAmt = (r['Excess Amount'] as num?)?.toDouble() ?? 0.0;
-                  final settledAmt = (r['Active Credit Settled'] as num?)?.toDouble() ?? 0.0;
-                  final remBal = (r['Remaining Balance'] as num?)?.toDouble() ?? 0.0;
-                  final pDate = r['Payment Date']?.toString() ?? '';
+                IcareGroupedListCard(
+                  dividerIndent: 14,
+                  dividerEndIndent: 14,
+                  children: sortedRows.map((r) {
+                    final code = r['Client Code']?.toString() ?? '';
+                    final name = r['Client Name']?.toString() ?? '';
+                    final amtPaid = (r['Amount Paid'] as num?)?.toDouble() ?? 0.0;
+                    final expInst = (r['Expected Installment'] as num?)?.toDouble() ?? 0.0;
+                    final excessAmt = (r['Excess Amount'] as num?)?.toDouble() ?? 0.0;
+                    final settledAmt = (r['Active Credit Settled'] as num?)?.toDouble() ?? 0.0;
+                    final remBal = (r['Remaining Balance'] as num?)?.toDouble() ?? 0.0;
+                    final pDate = r['Payment Date']?.toString() ?? '';
+                    final initials = name.trim().isEmpty
+                        ? 'CL'
+                        : name.trim().split(RegExp(r'\s+')).take(2).map((w) => w[0].toUpperCase()).join();
 
-                  return Container(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: tokens.surfaceSubtle,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: tokens.borderSubtle),
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            width: 36,
+                            height: 36,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: excessAmt > 0 ? tokens.successBg : tokens.infoBg,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Text(
+                              initials,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: excessAmt > 0 ? tokens.successText : tokens.infoText,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: tokens.textPrimary),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '$code · Due ${CurrencyFormatter.formatNaira(expInst)}${pDate.isNotEmpty ? ' · $pDate' : ''}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  remBal <= 0 ? 'Fully settled' : 'Balance ${CurrencyFormatter.formatNaira(remBal)}',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: remBal <= 0 ? tokens.successText : tokens.dangerText,
+                                    fontFeatures: const [FontFeature.tabularFigures()],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                CurrencyFormatter.formatNaira(amtPaid),
+                                style: coTabularStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: tokens.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              if (excessAmt > 0)
+                                IcareStatusBadge(
+                                  label: '+${CurrencyFormatter.formatNaira(excessAmt)}',
+                                  variant: IcareBadgeVariant.success,
+                                  showDot: false,
+                                )
+                              else if (settledAmt > 0)
+                                const IcareStatusBadge(
+                                  label: 'Full Payoff',
+                                  variant: IcareBadgeVariant.info,
+                                  showDot: false,
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 46,
+                  child: ElevatedButton.icon(
+                    icon: const Icon(Icons.download, size: 16),
+                    label: Text('Export CSV (${sortedRows.length})'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: tokens.brandPrimary,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(borderRadius: IcareSpacing.roundedInputMobile),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(name, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: tokens.textPrimary)),
-                                  const SizedBox(height: 2),
-                                  Text(code, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: tokens.infoText)),
-                                ],
-                              ),
-                            ),
-                            if (excessAmt > 0)
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: tokens.successBg,
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: tokens.successBorder),
-                                ),
-                                child: Text(
-                                  'Excess +${CurrencyFormatter.formatNaira(excessAmt)}',
-                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: tokens.successText),
-                                ),
-                              )
-                            else if (settledAmt > 0)
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: tokens.infoBg,
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: tokens.infoBorder),
-                                ),
-                                child: Text(
-                                  'Full Payoff Settled',
-                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: tokens.infoText),
-                                ),
-                              ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Divider(height: 1, color: tokens.borderSubtle),
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text('Paid: ${CurrencyFormatter.formatNaira(amtPaid)}', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: tokens.textPrimary)),
-                            ),
-                            Expanded(
-                              child: Text('Expected: ${CurrencyFormatter.formatNaira(expInst)}', style: TextStyle(fontSize: 11.5, color: tokens.textSecondary)),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                remBal <= 0 ? 'Balance: Fully Settled' : 'Balance: ${CurrencyFormatter.formatNaira(remBal)}',
-                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: remBal <= 0 ? tokens.successText : tokens.dangerText),
-                              ),
-                            ),
-                            Text(pDate, style: TextStyle(fontSize: 11, color: tokens.textMuted)),
-                          ],
-                        ),
+                    onPressed: () => _exportRecordsToCsv(
+                      rows: sortedRows,
+                      columns: const [
+                        'Client Code',
+                        'Client Name',
+                        'Amount Paid',
+                        'Expected Installment',
+                        'Excess Amount',
+                        'Active Credit Settled',
+                        'Remaining Balance',
+                        'Payment Date',
                       ],
+                      filePrefix: 'ICARE_Excess_Payoffs_Audit',
+                      recordLabel: 'payoff & excess records',
                     ),
-                  );
-                }),
-                const SizedBox(height: 10),
-                ElevatedButton.icon(
-                  icon: const Icon(Icons.download, size: 16),
-                  label: Text('Export Audit Records (${sortedRows.length} CSV)'),
-                  onPressed: () => _exportRecordsToCsv(
-                    rows: sortedRows,
-                    columns: const [
-                      'Client Code',
-                      'Client Name',
-                      'Amount Paid',
-                      'Expected Installment',
-                      'Excess Amount',
-                      'Active Credit Settled',
-                      'Remaining Balance',
-                      'Payment Date',
-                    ],
-                    filePrefix: 'ICARE_Excess_Payoffs_Audit',
-                    recordLabel: 'payoff & excess records',
                   ),
                 ),
               ],
@@ -2311,6 +2299,12 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
 
     Widget buildLedgerBody() {
       if (sortedRows.isEmpty) {
+        if (IcareSpacing.isMobile(context)) {
+          return const IcareCompactEmptyState(
+            icon: Icons.restore_outlined,
+            title: 'No overdue recoveries',
+          );
+        }
         return Container(
           width: double.infinity,
           padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
@@ -2337,9 +2331,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
               ),
               const SizedBox(height: 4),
               Text(
-                IcareSpacing.isMobile(context)
-                    ? 'No overdue recoveries.'
-                    : 'No delinquent loan arrears were recovered during the selected period.',
+                'No delinquent loan arrears were recovered during the selected period.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 12, color: tokens.textMuted),
               ),
@@ -2352,127 +2344,97 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
         builder: (context, constraints) {
           final isMobile = IcareSpacing.isMobile(context);
           if (isMobile) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ...sortedRows.map((r) {
-                  final code = r['Client Code']?.toString() ?? '';
-                  final name = r['Client Name']?.toString() ?? '';
-                  final prod = r['Loan Product']?.toString() ?? 'Loan';
-                  final rType = r['Type']?.toString() ?? 'Recovery';
-                  final isFull = rType.toLowerCase().contains('full');
-                  final ovBefore = (r['Overdue Before'] as num?)?.toDouble() ?? 0.0;
-                  final recAmt = (r['Recovered Amount'] as num?)?.toDouble() ?? 0.0;
-                  final ovAfter = (r['Overdue After'] as num?)?.toDouble() ?? 0.0;
-                  final totPaid = (r['Total Repayment'] as num?)?.toDouble() ?? 0.0;
-                  final officer = r['Officer']?.toString() ?? '';
-                  final dtStr = (r['Timestamp'] ?? r['Date'])?.toString() ?? '';
+            return IcareGroupedListCard(
+              dividerIndent: 14,
+              dividerEndIndent: 14,
+              children: sortedRows.map((r) {
+                final code = r['Client Code']?.toString() ?? '';
+                final name = r['Client Name']?.toString() ?? '';
+                final prod = r['Loan Product']?.toString() ?? 'Loan';
+                final rType = r['Type']?.toString() ?? 'Recovery';
+                final isFull = rType.toLowerCase().contains('full');
+                final ovBefore = (r['Overdue Before'] as num?)?.toDouble() ?? 0.0;
+                final recAmt = (r['Recovered Amount'] as num?)?.toDouble() ?? 0.0;
+                final ovAfter = (r['Overdue After'] as num?)?.toDouble() ?? 0.0;
+                final officer = r['Officer']?.toString() ?? '';
+                final dtStr = (r['Timestamp'] ?? r['Date'])?.toString() ?? '';
 
-                  return Container(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: tokens.surfaceSubtle,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: tokens.borderSubtle),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(name, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: tokens.textPrimary)),
-                                  const SizedBox(height: 2),
-                                  Row(
-                                    children: [
-                                      Text(code, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: tokens.infoText)),
-                                      const SizedBox(width: 6),
-                                      Text('• $prod', style: TextStyle(fontSize: 11, color: tokens.textMuted)),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: isFull ? tokens.successBg : tokens.warningBg,
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: isFull ? tokens.successBorder : tokens.warningBorder),
-                              ),
-                              child: Text(
-                                isFull ? 'Full Recovery' : 'Partial Recovery',
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: isFull ? tokens.successText : tokens.warningText,
-                                ),
-                              ),
-                            ),
-                          ],
+                return Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: isFull ? tokens.successBg : tokens.warningBg,
+                          shape: BoxShape.circle,
                         ),
-                        const SizedBox(height: 12),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: tokens.surface,
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: tokens.borderSubtle),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('Recovered Arrears', style: TextStyle(fontSize: 10, color: tokens.textMuted)),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '+${CurrencyFormatter.formatNaira(recAmt)}',
-                                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: tokens.brandPrimary, fontFeatures: const [FontFeature.tabularFigures()]),
-                                  ),
-                                ],
-                              ),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Text('Arrears Track', style: TextStyle(fontSize: 10, color: tokens.textMuted)),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '${CurrencyFormatter.formatNaira(ovBefore)} → ${CurrencyFormatter.formatNaira(ovAfter)}',
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: ovAfter <= 0 ? tokens.brandPrimary : tokens.dangerText,
-                                      fontFeatures: const [FontFeature.tabularFigures()],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
+                        child: Icon(
+                          Icons.restore_rounded,
+                          size: 18,
+                          color: isFull ? tokens.successText : tokens.warningText,
                         ),
-                        const SizedBox(height: 8),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Total Paid: ${CurrencyFormatter.formatNaira(totPaid)} • $officer',
-                              style: TextStyle(fontSize: 10.5, color: tokens.textMuted),
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: tokens.textPrimary),
                             ),
-                            Text(dtStr, style: TextStyle(fontSize: 10.5, color: tokens.textMuted)),
+                            const SizedBox(height: 2),
+                            Text(
+                              '$code · $prod${officer.isNotEmpty ? ' · $officer' : ''}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '${CurrencyFormatter.formatNaira(ovBefore)} → ${CurrencyFormatter.formatNaira(ovAfter)}${dtStr.isNotEmpty ? ' · $dtStr' : ''}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: ovAfter <= 0 ? tokens.brandPrimary : tokens.dangerText,
+                                fontFeatures: const [FontFeature.tabularFigures()],
+                              ),
+                            ),
                           ],
                         ),
-                      ],
-                    ),
-                  );
-                }),
-              ],
+                      ),
+                      const SizedBox(width: 8),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            '+${CurrencyFormatter.formatNaira(recAmt)}',
+                            style: coTabularStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: tokens.brandPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          IcareStatusBadge(
+                            label: isFull ? 'Full' : 'Partial',
+                            variant: isFull ? IcareBadgeVariant.success : IcareBadgeVariant.warning,
+                            showDot: false,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
             );
           }
 
@@ -2802,15 +2764,21 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
         cardColor = tokens.isDark ? const Color(0xFFA78BFA) : const Color(0xFF7C3AED);
       }
 
+      final isMobile = IcareSpacing.isMobile(context);
       return Container(
-        padding: const EdgeInsets.all(12),
+        padding: EdgeInsets.all(isMobile ? 12 : 12),
         decoration: BoxDecoration(
           color: tokens.surface,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: tokens.borderSubtle),
-          boxShadow: const [
-            BoxShadow(color: Color(0x040F172A), blurRadius: 4, offset: Offset(0, 1)),
-          ],
+          borderRadius: isMobile ? IcareSpacing.roundedCardMobile : BorderRadius.circular(10),
+          border: Border.all(
+            color: tokens.borderSubtle.withValues(alpha: isMobile ? 0.7 : 1.0),
+            width: isMobile ? 0.75 : 1,
+          ),
+          boxShadow: tokens.isDark
+              ? null
+              : const [
+                  BoxShadow(color: Color(0x080F172A), blurRadius: 8, offset: Offset(0, 2)),
+                ],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -2985,8 +2953,11 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
     return Material(
       color: tokens.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: BorderSide(color: tokens.borderSubtle),
+        borderRadius: isMobile ? IcareSpacing.roundedCardMobile : BorderRadius.circular(8),
+        side: BorderSide(
+          color: tokens.borderSubtle.withValues(alpha: isMobile ? 0.7 : 1.0),
+          width: isMobile ? 0.75 : 1,
+        ),
       ),
       clipBehavior: Clip.antiAlias,
       child: ExpansionTile(
@@ -3028,7 +2999,9 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
           Padding(
             padding: const EdgeInsets.all(12),
             child: useCardView
-                ? Column(
+                ? IcareGroupedListCard(
+                    dividerIndent: 12,
+                    dividerEndIndent: 12,
                     children: rows.map((r) {
                       final gName = r['Group Name']?.toString() ?? 'Group';
                       final mDay = r['Meeting Day']?.toString() ?? 'N/A';
@@ -3042,39 +3015,51 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                       final pDaily = (r['Daily'] as num?)?.toInt() ?? 0;
                       final pMonthly = (r['Monthly'] as num?)?.toInt() ?? 0;
 
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 10),
+                      return Padding(
                         padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: tokens.surfaceSubtle,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: tokens.borderSubtle),
-                        ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(gName, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: tokens.textPrimary)),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: tokens.infoBg,
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(color: tokens.infoBorder),
+                                Expanded(
+                                  child: Text(
+                                    gName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: tokens.textPrimary),
                                   ),
-                                  child: Text(mDay, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: tokens.infoText)),
+                                ),
+                                const SizedBox(width: 8),
+                                IcareStatusBadge(
+                                  label: mDay,
+                                  variant: IcareBadgeVariant.info,
+                                  showDot: false,
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 6),
+                            const SizedBox(height: 5),
                             Row(
                               children: [
                                 Expanded(
-                                  child: Text('Active: $actLoans loans · ${CurrencyFormatter.formatNaira(actCred)}', style: TextStyle(fontSize: 11, color: tokens.textSecondary)),
+                                  child: Text(
+                                    '$actLoans loans · ${CurrencyFormatter.formatNaira(actCred)}',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: tokens.textSecondary,
+                                      fontFeatures: const [FontFeature.tabularFigures()],
+                                    ),
+                                  ),
                                 ),
-                                Text('Bal: ${CurrencyFormatter.formatNaira(outBal)}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: tokens.dangerText)),
+                                Text(
+                                  CurrencyFormatter.formatNaira(outBal),
+                                  style: coTabularStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: tokens.dangerText,
+                                  ),
+                                ),
                               ],
                             ),
                             const SizedBox(height: 6),
@@ -3226,53 +3211,128 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
         ? quickFilter
         : 'All Active Loans';
 
+    final isMobile = IcareSpacing.isMobile(context);
+
     return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: tokens.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: tokens.borderSubtle),
-      ),
+      padding: isMobile ? EdgeInsets.zero : const EdgeInsets.all(20),
+      decoration: isMobile
+          ? null
+          : BoxDecoration(
+              color: tokens.surface,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: tokens.borderSubtle),
+            ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // View Mode Selector & Quick Filters
           LayoutBuilder(
             builder: (context, constraints) {
-              final modeButtons = SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: ['Detailed Client List', 'Group Aggregate Summary'].map((mode) {
-                    final isSel = viewMode == mode;
-                    return InkWell(
-                      onTap: () {
-                        if (mode == 'Group Aggregate Summary' &&
-                            ref.read(portfolioQuickFilterProvider) == 'All Registered Clients') {
-                          ref.read(portfolioQuickFilterProvider.notifier).state = 'All Active Loans';
-                        }
-                        ref.read(portfolioViewModeProvider.notifier).state = mode;
-                      },
-                      child: Container(
-                        margin: const EdgeInsets.only(right: 12),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: isSel ? tokens.infoBg : tokens.surfaceSubtle,
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: isSel ? tokens.infoDot : tokens.borderStrong),
-                        ),
-                        child: Text(
-                          mode,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
-                            color: isSel ? tokens.infoText : tokens.textSecondary,
-                          ),
-                        ),
+              final modeOptions = isMobile
+                  ? const <(String key, String label)>[
+                      ('Detailed Client List', 'Clients'),
+                      ('Group Aggregate Summary', 'Groups'),
+                    ]
+                  : const <(String key, String label)>[
+                      ('Detailed Client List', 'Detailed Client List'),
+                      ('Group Aggregate Summary', 'Group Aggregate Summary'),
+                    ];
+
+              final modeButtons = isMobile
+                  ? Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: tokens.surfaceSubtle,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Row(
+                        children: [
+                          for (var i = 0; i < modeOptions.length; i++) ...[
+                            if (i > 0) const SizedBox(width: 4),
+                            Expanded(
+                              child: Builder(
+                                builder: (_) {
+                                  final mode = modeOptions[i].$1;
+                                  final label = modeOptions[i].$2;
+                                  final isSel = viewMode == mode;
+                                  return Material(
+                                    color: Colors.transparent,
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(10),
+                                      onTap: () {
+                                        IcareFluidMotion.selectionHaptic(!IcareFluidMotion.isReduced(context));
+                                        if (mode == 'Group Aggregate Summary' &&
+                                            ref.read(portfolioQuickFilterProvider) == 'All Registered Clients') {
+                                          ref.read(portfolioQuickFilterProvider.notifier).state = 'All Active Loans';
+                                        }
+                                        ref.read(portfolioViewModeProvider.notifier).state = mode;
+                                      },
+                                      child: AnimatedContainer(
+                                        duration: const Duration(milliseconds: 160),
+                                        alignment: Alignment.center,
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                        decoration: BoxDecoration(
+                                          color: isSel ? tokens.surfaceElevated : Colors.transparent,
+                                          borderRadius: BorderRadius.circular(10),
+                                          boxShadow: isSel && !tokens.isDark
+                                              ? const [
+                                                  BoxShadow(color: Color(0x140F172A), blurRadius: 6, offset: Offset(0, 2)),
+                                                ]
+                                              : null,
+                                        ),
+                                        child: Text(
+                                          label,
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
+                                            color: isSel ? tokens.textPrimary : tokens.textMuted,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    )
+                  : SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: modeOptions.map((opt) {
+                          final mode = opt.$1;
+                          final isSel = viewMode == mode;
+                          return InkWell(
+                            onTap: () {
+                              if (mode == 'Group Aggregate Summary' &&
+                                  ref.read(portfolioQuickFilterProvider) == 'All Registered Clients') {
+                                ref.read(portfolioQuickFilterProvider.notifier).state = 'All Active Loans';
+                              }
+                              ref.read(portfolioViewModeProvider.notifier).state = mode;
+                            },
+                            child: Container(
+                              margin: const EdgeInsets.only(right: 12),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: isSel ? tokens.infoBg : tokens.surfaceSubtle,
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: isSel ? tokens.infoDot : tokens.borderStrong),
+                              ),
+                              child: Text(
+                                opt.$2,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
+                                  color: isSel ? tokens.infoText : tokens.textSecondary,
+                                ),
+                              ),
+                            ),
+                          );
+                        }).toList(),
                       ),
                     );
-                  }).toList(),
-                ),
-              );
 
               final quickFilterDropdown = DropdownButtonFormField<String>(
                 value: validQuickFilter,
@@ -3282,12 +3342,22 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                   labelText: 'Quick Filter',
                   labelStyle: TextStyle(color: tokens.textMuted),
                   filled: true,
-                  fillColor: tokens.surfaceSubtle,
-                  border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                  enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  fillColor: isMobile ? tokens.surfaceHover : tokens.surfaceSubtle,
+                  border: OutlineInputBorder(
+                    borderRadius: isMobile ? IcareSpacing.roundedInputMobile : BorderRadius.circular(4),
+                    borderSide: BorderSide(color: isMobile ? Colors.transparent : tokens.borderStrong),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: isMobile ? IcareSpacing.roundedInputMobile : BorderRadius.circular(4),
+                    borderSide: BorderSide(color: isMobile ? tokens.borderSubtle.withValues(alpha: 0.6) : tokens.borderStrong),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: isMobile ? IcareSpacing.roundedInputMobile : BorderRadius.circular(4),
+                    borderSide: BorderSide(color: tokens.brandPrimary, width: 1.5),
+                  ),
+                  contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: isMobile ? 12 : 8),
                 ),
-                style: TextStyle(fontSize: 12, color: tokens.textPrimary),
+                style: TextStyle(fontSize: 12.5, color: tokens.textPrimary),
                 items: allowedFilters
                     .map((f) => DropdownMenuItem(value: f, child: Text(f, style: TextStyle(color: tokens.textPrimary))))
                     .toList(),
@@ -3301,34 +3371,53 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                 decoration: InputDecoration(
                   hintText: viewMode == 'Detailed Client List' ? 'Search client...' : 'Search group...',
                   hintStyle: TextStyle(color: tokens.textMuted),
-                  prefixIcon: Icon(Icons.search, size: 16, color: tokens.textMuted),
+                  prefixIcon: Icon(Icons.search, size: 17, color: tokens.textMuted),
                   filled: true,
-                  fillColor: tokens.surfaceSubtle,
-                  border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                  enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  fillColor: isMobile ? tokens.surfaceHover : tokens.surfaceSubtle,
+                  border: OutlineInputBorder(
+                    borderRadius: isMobile ? IcareSpacing.roundedInputMobile : BorderRadius.circular(4),
+                    borderSide: BorderSide(color: isMobile ? Colors.transparent : tokens.borderStrong),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: isMobile ? IcareSpacing.roundedInputMobile : BorderRadius.circular(4),
+                    borderSide: BorderSide(color: isMobile ? tokens.borderSubtle.withValues(alpha: 0.6) : tokens.borderStrong),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: isMobile ? IcareSpacing.roundedInputMobile : BorderRadius.circular(4),
+                    borderSide: BorderSide(color: tokens.brandPrimary, width: 1.5),
+                  ),
+                  contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: isMobile ? 12 : 8),
                 ),
-                style: TextStyle(fontSize: 12, color: tokens.textPrimary),
+                style: TextStyle(fontSize: 12.5, color: tokens.textPrimary),
                 onChanged: (val) => setState(() {}),
               );
 
-              if (IcareSpacing.isMobile(context) || constraints.maxWidth < 750) {
+              if (isMobile || constraints.maxWidth < 1060) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     modeButtons,
-                    const SizedBox(height: 12),
-                    quickFilterDropdown,
                     const SizedBox(height: 10),
-                    searchField,
+                    if (isMobile) ...[
+                      searchField,
+                      const SizedBox(height: 10),
+                      quickFilterDropdown,
+                    ] else
+                      Row(
+                        children: [
+                          Expanded(child: quickFilterDropdown),
+                          const SizedBox(width: 12),
+                          Expanded(child: searchField),
+                        ],
+                      ),
                   ],
                 );
               }
 
               return Row(
                 children: [
-                  modeButtons,
-                  const Spacer(),
+                  Flexible(child: modeButtons),
+                  const SizedBox(width: 16),
                   SizedBox(width: 220, child: quickFilterDropdown),
                   const SizedBox(width: 12),
                   SizedBox(width: 200, child: searchField),
@@ -3389,13 +3478,17 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
     final overdueRows = filtered.where(isOverdueRecord).toList();
 
     if (filtered.isEmpty) {
+      if (IcareSpacing.isMobile(context)) {
+        return const IcareCompactEmptyState(
+          icon: Icons.person_search_outlined,
+          title: 'No matching clients',
+        );
+      }
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Text(
-            IcareSpacing.isMobile(context)
-                ? 'No matching clients.'
-                : 'No matching client records found for this filter.',
+            'No matching client records found for this filter.',
             style: TextStyle(color: tokens.textMuted),
           ),
         ),
@@ -3409,234 +3502,148 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (isMobile) ...[
-              // Tactile Mobile Client Cards (Paginated / Limited)
-              ...filtered.take(_mobileClientLimit).map((c) {
-                final code = c['Client Code']?.toString() ?? '';
-                final name = c['Client Name']?.toString() ?? '';
-                final group = c['Group']?.toString() ?? '';
-                final product = c['Loan Product']?.toString() ?? '';
-                final activeLoan = (c['Active Loan'] as num?)?.toDouble() ?? 0.0;
-                final outBal = (c['Outstanding Balance'] as num?)?.toDouble() ?? 0.0;
-                final savings = (c['Savings Balance'] as num?)?.toDouble() ?? 0.0;
-                final excessPaid = (c['Period Excess Paid'] as num?)?.toDouble() ?? 0.0;
-                final overdueAmt = (c['Overdue Amount'] as num?)?.toDouble() ?? 0.0;
-                final missedCount = (c['Missed Meetings'] as num?)?.toInt() ?? 0;
-                final lifecycle = c['Lifecycle Status']?.toString() ?? 'Unknown';
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 12),
-                  decoration: BoxDecoration(
-                    color: tokens.surfaceElevated,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: tokens.borderSubtle),
-                    boxShadow: tokens.isDark
-                        ? null
-                        : [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.02),
-                              blurRadius: 6,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                  ),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: () {
-                      if (code.isNotEmpty) {
-                        ref.read(selectedClientCodeProvider.notifier).state = code;
-                        ref.read(portfolioMainTabProvider.notifier).state = 'Client Dossier & Inquiry';
-                      }
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // Header: Name & Code + Badges
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      name,
-                                      style: TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w700,
-                                        color: tokens.textPrimary,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Row(
-                                      children: [
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: tokens.infoBg,
-                                            borderRadius: BorderRadius.circular(4),
-                                            border: Border.all(color: tokens.infoBorder),
-                                          ),
-                                          child: Text(
-                                            code,
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w700,
-                                              color: tokens.infoText,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: Text(
-                                            group.isNotEmpty ? '$group • $product' : product,
-                                            style: TextStyle(fontSize: 12, color: tokens.textMuted),
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              _buildLifecycleBadge(lifecycle),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          Divider(height: 1, color: tokens.borderSubtle),
-                          const SizedBox(height: 12),
-                          // 3-Column Financial Metric Strip
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('Outstanding', style: TextStyle(fontSize: 11, color: tokens.textMuted)),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      CurrencyFormatter.formatNaira(outBal),
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700,
-                                        color: tokens.dangerText,
-                                        fontFeatures: const [FontFeature.tabularFigures()],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('Savings', style: TextStyle(fontSize: 11, color: tokens.textMuted)),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      CurrencyFormatter.formatNaira(savings),
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700,
-                                        color: tokens.brandPrimary,
-                                        fontFeatures: const [FontFeature.tabularFigures()],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('Active Loan', style: TextStyle(fontSize: 11, color: tokens.textMuted)),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      CurrencyFormatter.formatNaira(activeLoan),
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700,
-                                        color: tokens.textPrimary,
-                                        fontFeatures: const [FontFeature.tabularFigures()],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                          if (overdueAmt > 0.01) ...[
-                            const SizedBox(height: 8),
+              IcareGroupedListCard(
+                dividerIndent: 60,
+                dividerEndIndent: 14,
+                children: filtered.take(_mobileClientLimit).map((c) {
+                  final code = c['Client Code']?.toString() ?? '';
+                  final name = c['Client Name']?.toString() ?? '';
+                  final group = c['Group']?.toString() ?? '';
+                  final product = c['Loan Product']?.toString() ?? '';
+                  final outBal = (c['Outstanding Balance'] as num?)?.toDouble() ?? 0.0;
+                  final savings = (c['Savings Balance'] as num?)?.toDouble() ?? 0.0;
+                  final excessPaid = (c['Period Excess Paid'] as num?)?.toDouble() ?? 0.0;
+                  final overdueAmt = (c['Overdue Amount'] as num?)?.toDouble() ?? 0.0;
+                  final missedCount = (c['Missed Meetings'] as num?)?.toInt() ?? 0;
+                  final lifecycle = c['Lifecycle Status']?.toString() ?? 'Unknown';
+                  final initials = name.trim().isEmpty
+                      ? 'CL'
+                      : name.trim().split(RegExp(r'\s+')).take(2).map((w) => w[0].toUpperCase()).join();
+
+                  return Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: () {
+                        if (code.isNotEmpty) {
+                          IcareFluidMotion.selectionHaptic(!IcareFluidMotion.isReduced(context));
+                          ref.read(selectedClientCodeProvider.notifier).state = code;
+                          ref.read(activeCoPageProvider.notifier).state = 'Client Dossier';
+                        }
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              width: 38,
+                              height: 38,
+                              alignment: Alignment.center,
                               decoration: BoxDecoration(
-                                color: tokens.dangerBg,
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(color: tokens.dangerBorder),
+                                color: overdueAmt > 0.01 ? tokens.dangerBg : tokens.brandSoftBg,
+                                shape: BoxShape.circle,
                               ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.warning_amber_rounded, size: 13, color: tokens.dangerText),
-                                  const SizedBox(width: 5),
-                                  Flexible(
-                                    child: Text(
-                                      'Overdue Arrears: ${CurrencyFormatter.formatNaira(overdueAmt)}${missedCount > 0 ? ' • $missedCount Missed' : ''}',
-                                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: tokens.dangerText),
-                                    ),
-                                  ),
-                                ],
+                              child: Text(
+                                initials,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  color: overdueAmt > 0.01 ? tokens.dangerText : tokens.brandPrimary,
+                                ),
                               ),
                             ),
-                          ],
-                          if (excessPaid > 0) ...[
-                            const SizedBox(height: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: tokens.infoBg,
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Icon(Icons.arrow_upward, size: 12, color: tokens.infoText),
-                                  const SizedBox(width: 4),
                                   Text(
-                                    'Period Excess Paid: ${CurrencyFormatter.formatNaira(excessPaid)}',
-                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: tokens.infoText),
+                                    name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: tokens.textPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    [
+                                      if (code.isNotEmpty) code,
+                                      if (group.isNotEmpty) group,
+                                      if (product.isNotEmpty) product,
+                                    ].join(' · '),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                                  ),
+                                  const SizedBox(height: 5),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    crossAxisAlignment: WrapCrossAlignment.center,
+                                    children: [
+                                      Text(
+                                        'Sav ${CurrencyFormatter.formatNaira(savings)}',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          color: tokens.brandPrimary,
+                                          fontFeatures: const [FontFeature.tabularFigures()],
+                                        ),
+                                      ),
+                                      if (overdueAmt > 0.01)
+                                        IcareStatusBadge(
+                                          label: missedCount > 0
+                                              ? 'Overdue ${CurrencyFormatter.formatNaira(overdueAmt)} · ${missedCount}m'
+                                              : 'Overdue ${CurrencyFormatter.formatNaira(overdueAmt)}',
+                                          variant: IcareBadgeVariant.danger,
+                                          showDot: false,
+                                        )
+                                      else if (excessPaid > 0)
+                                        IcareStatusBadge(
+                                          label: '+${CurrencyFormatter.formatNaira(excessPaid)}',
+                                          variant: IcareBadgeVariant.info,
+                                          showDot: false,
+                                        ),
+                                    ],
                                   ),
                                 ],
                               ),
                             ),
+                            const SizedBox(width: 8),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text(
+                                  CurrencyFormatter.formatNaira(outBal),
+                                  style: coTabularStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: outBal > 0 ? tokens.textPrimary : tokens.textSecondary,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                _buildLifecycleBadge(lifecycle),
+                              ],
+                            ),
                           ],
-                          const SizedBox(height: 10),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              Text(
-                                'View 360° Dossier',
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.infoText),
-                              ),
-                              const SizedBox(width: 4),
-                              Icon(Icons.arrow_forward, size: 14, color: tokens.infoText),
-                            ],
-                          ),
-                        ],
+                        ),
                       ),
                     ),
-                  ),
-                );
-              }),
+                  );
+                }).toList(),
+              ),
               if (filtered.length > _mobileClientLimit) ...[
                 const SizedBox(height: 12),
                 SizedBox(
                   width: double.infinity,
+                  height: 44,
                   child: OutlinedButton(
                     style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      side: BorderSide(color: tokens.borderStrong),
+                      shape: RoundedRectangleBorder(borderRadius: IcareSpacing.roundedInputMobile),
+                      side: BorderSide(color: tokens.borderSubtle),
                       foregroundColor: tokens.textPrimary,
                     ),
                     onPressed: () {
@@ -3645,12 +3652,12 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                       });
                     },
                     child: Text(
-                      'Load More (Showing ${_mobileClientLimit > filtered.length ? filtered.length : _mobileClientLimit} of ${filtered.length} Clients)',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                      'Load more (${_mobileClientLimit > filtered.length ? filtered.length : _mobileClientLimit} / ${filtered.length})',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
                     ),
                   ),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 4),
                 Center(
                   child: TextButton(
                     onPressed: () {
@@ -3658,11 +3665,11 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                         _mobileClientLimit = filtered.length;
                       });
                     },
-                    child: Text('Show All Clients', style: TextStyle(fontSize: 12, color: tokens.infoText)),
+                    child: Text('Show All (${filtered.length})', style: TextStyle(fontSize: 12, color: tokens.brandPrimary)),
                   ),
                 ),
               ] else if (_mobileClientLimit > 10 && filtered.length > 10) ...[
-                const SizedBox(height: 12),
+                const SizedBox(height: 8),
                 Center(
                   child: TextButton(
                     onPressed: () {
@@ -3670,7 +3677,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                         _mobileClientLimit = 10;
                       });
                     },
-                    child: Text('Show Top 10 Only', style: TextStyle(fontSize: 12, color: tokens.textMuted)),
+                    child: Text('Show Top 10', style: TextStyle(fontSize: 12, color: tokens.textMuted)),
                   ),
                 ),
               ],
@@ -3702,12 +3709,12 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                           InkWell(
                             onTap: () {
                               final code = c['Client Code']?.toString();
-                              if (code != null) {
+                              if (code != null && code.isNotEmpty) {
                                 ref.read(selectedClientCodeProvider.notifier).state = code;
-                                ref.read(portfolioMainTabProvider.notifier).state = 'Client Dossier & Inquiry';
+                                ref.read(activeCoPageProvider.notifier).state = 'Client Dossier';
                               }
                             },
-                            child: Text(c['Client Code']?.toString() ?? '', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: tokens.infoText)),
+                            child: Text(c['Client Code']?.toString() ?? '', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: tokens.brandPrimary)),
                           ),
                         ),
                         DataCell(Text(c['Client Name']?.toString() ?? '', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textPrimary))),
@@ -3848,6 +3855,12 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
     }).toList();
 
     if (filtered.isEmpty) {
+      if (IcareSpacing.isMobile(context)) {
+        return const IcareCompactEmptyState(
+          icon: Icons.groups_outlined,
+          title: 'No matching groups',
+        );
+      }
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -3863,145 +3876,89 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (isMobile) ...[
-              // Responsive Mobile Group Touch Cards
-              ...filtered.map((g) {
-                final grpName = g['Group Name']?.toString() ?? 'Group';
-                final clientsCount = g['Total Clients'] ?? 0;
-                final savings = (g['Total Savings Balance'] as num?)?.toDouble() ?? 0.0;
-                final activeLoan = (g['Total Active Loan'] as num?)?.toDouble() ?? 0.0;
-                final outBal = (g['Total Outstanding Balance'] as num?)?.toDouble() ?? 0.0;
-                final totalPaid = (g['Total Paid'] as num?)?.toDouble() ?? 0.0;
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 12),
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: tokens.surfaceElevated,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: tokens.borderSubtle),
-                    boxShadow: tokens.isDark
-                        ? null
-                        : [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.02),
-                              blurRadius: 6,
-                              offset: const Offset(0, 2),
+              IcareGroupedListCard(
+                dividerIndent: 60,
+                dividerEndIndent: 14,
+                children: filtered.map((g) {
+                  final grpName = g['Group Name']?.toString() ?? 'Group';
+                  final clientsCount = g['Total Clients'] ?? 0;
+                  final savings = (g['Total Savings Balance'] as num?)?.toDouble() ?? 0.0;
+                  final activeLoan = (g['Total Active Loan'] as num?)?.toDouble() ?? 0.0;
+                  final outBal = (g['Total Outstanding Balance'] as num?)?.toDouble() ?? 0.0;
+                  final totalPaid = (g['Total Paid'] as num?)?.toDouble() ?? 0.0;
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 38,
+                          height: 38,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: tokens.brandSoftBg,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(Icons.groups_rounded, size: 19, color: tokens.brandPrimary),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                grpName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '$clientsCount clients · Active ${CurrencyFormatter.formatNaira(activeLoan)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Sav ${CurrencyFormatter.formatNaira(savings)} · Paid ${CurrencyFormatter.formatNaira(totalPaid)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: tokens.brandPrimary,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              CurrencyFormatter.formatNaira(outBal),
+                              style: coTabularStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                                color: outBal > 0 ? tokens.dangerText : tokens.textSecondary,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            IcareStatusBadge(
+                              label: '$clientsCount Clients',
+                              variant: IcareBadgeVariant.info,
+                              showDot: false,
                             ),
                           ],
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              grpName,
-                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: tokens.textPrimary),
-                            ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: tokens.infoBg,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: tokens.infoBorder),
-                            ),
-                            child: Text(
-                              '$clientsCount Clients',
-                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: tokens.infoText),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Divider(height: 1, color: tokens.borderSubtle),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('Outstanding', style: TextStyle(fontSize: 11, color: tokens.textMuted)),
-                                const SizedBox(height: 2),
-                                Text(
-                                  CurrencyFormatter.formatNaira(outBal),
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: tokens.dangerText,
-                                    fontFeatures: const [FontFeature.tabularFigures()],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('Total Savings', style: TextStyle(fontSize: 11, color: tokens.textMuted)),
-                                const SizedBox(height: 2),
-                                Text(
-                                  CurrencyFormatter.formatNaira(savings),
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: tokens.brandPrimary,
-                                    fontFeatures: const [FontFeature.tabularFigures()],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('Active Loan', style: TextStyle(fontSize: 11, color: tokens.textMuted)),
-                                const SizedBox(height: 2),
-                                Text(
-                                  CurrencyFormatter.formatNaira(activeLoan),
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: tokens.textPrimary,
-                                    fontFeatures: const [FontFeature.tabularFigures()],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('Total Paid', style: TextStyle(fontSize: 11, color: tokens.textMuted)),
-                                const SizedBox(height: 2),
-                                Text(
-                                  CurrencyFormatter.formatNaira(totalPaid),
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: tokens.infoText,
-                                    fontFeatures: const [FontFeature.tabularFigures()],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                );
-              }),
+                        ),
+                      ],
+                    ),
+                  );
+                }).toList(),
+              ),
             ] else ...[
               // Desktop / Tablet Horizontal Data Table
               CoControlledHorizontalScroll(
@@ -4126,1761 +4083,6 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(4)),
       child: Text(cleanStatus, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: fg)),
-    );
-  }
-
-  // ===========================================================================
-  // TAB 2: CLIENT DOSSIER & INQUIRY (360° VIEW)
-  // ===========================================================================
-  Widget _buildClientDossierTab(AsyncValue<Map<String, dynamic>> portfolioAsync) {
-    final tokens = IcareSurfaceTokens.of(context);
-    final clientCodes = (portfolioAsync.valueOrNull?['client_codes'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [];
-    final clientLookup = portfolioAsync.valueOrNull?['client_lookup'] as Map<String, dynamic>? ?? {};
-    final selectedCode = ref.watch(selectedClientCodeProvider);
-    // Default to first client if none selected
-    final activeCode = selectedCode ?? (clientCodes.isNotEmpty ? clientCodes.first : null);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // Account Selector Bar
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: tokens.surface,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: tokens.borderSubtle),
-          ),
-          child: Row(
-            children: [
-              Icon(Icons.search, size: 20, color: tokens.infoDot),
-              const SizedBox(width: 12),
-              Expanded(
-                child: DropdownButtonFormField<String>(
-                  value: clientCodes.contains(activeCode) ? activeCode : (clientCodes.isNotEmpty ? clientCodes.first : null),
-                  dropdownColor: tokens.surfaceElevated,
-                  style: TextStyle(fontSize: 13, color: tokens.textPrimary),
-                  decoration: InputDecoration(
-                    labelText: 'Search & Select Client Account',
-                    labelStyle: TextStyle(color: tokens.textMuted),
-                    filled: true,
-                    fillColor: tokens.surfaceSubtle,
-                    border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                    enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  ),
-                  isExpanded: true,
-                  items: clientCodes.map((code) {
-                    final label = clientLookup[code]?.toString() ?? code;
-                    return DropdownMenuItem(value: code, child: Text(label, style: TextStyle(color: tokens.textPrimary), overflow: TextOverflow.ellipsis));
-                  }).toList(),
-                  onChanged: (val) {
-                    if (val != null) {
-                      ref.read(selectedClientCodeProvider.notifier).state = val;
-                    }
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 20),
-        if (activeCode == null)
-          Center(
-            child: Padding(
-              padding: const EdgeInsets.all(48),
-              child: Text('No client accounts available in current scope.', style: TextStyle(color: tokens.textMuted)),
-            ),
-          )
-        else
-          _buildDossierDrilldown(activeCode),
-      ],
-    );
-  }
-
-  Widget _buildDossierDrilldown(String clientCode) {
-    final tokens = IcareSurfaceTokens.of(context);
-    final dossierAsync = ref.watch(clientDossierDataProvider(clientCode));
-    return dossierAsync.when(
-      loading: () => const IcareListSkeleton(itemCount: 6),
-      error: (err, _) => CoInlineErrorCard(
-        error: err,
-        onRetry: () => ref.invalidate(clientDossierDataProvider(clientCode)),
-      ),
-      data: (dossier) {
-        final cInfo = dossier['customer_info'] as Map<String, dynamic>? ?? {};
-        final gInfo = dossier['guarantor_info'] as Map<String, dynamic>? ?? {};
-        final banner = dossier['executive_banner'] as Map<String, dynamic>? ?? {};
-        final loans = dossier['loan_history'] as List<dynamic>? ?? [];
-        final repayments = dossier['repayment_ledger'] as List<dynamic>? ?? [];
-        final savings = dossier['savings_ledger'] as List<dynamic>? ?? [];
-        final comp = dossier['collection_compliance'] as Map<String, dynamic>? ?? {};
-        final compTable = (comp['compliance_table'] ?? comp['rows']) as List<dynamic>? ?? [];
-        final loanSchedule = dossier['loan_schedule'] as List<dynamic>? ?? [];
-        final riskRating = dossier['risk_rating'] as Map<String, dynamic>? ?? {};
-        final creditHistory = dossier['credit_history'] as Map<String, dynamic>? ?? {};
-        final overdueRecoveryHistory = dossier['overdue_recovery_history'] as List<dynamic>? ?? [];
-        final lifecycle = dossier['lifecycle_status'] as Map<String, dynamic>? ?? {};
-        final statusHistory = (dossier['status_history'] ?? lifecycle['history']) as List<dynamic>? ?? [];
-        final auditTrail = (dossier['audit_trail'] ?? dossier['audit_history']) as List<dynamic>? ?? [];
-        final name = cInfo['name']?.toString() ?? 'Client Profile';
-        final subTab = ref.watch(clientDossierSubTabProvider);
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Executive Header Banner (4 Metrics)
-            Text(
-              '$name ($clientCode)',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: tokens.textPrimary),
-            ),
-            const SizedBox(height: 12),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final c1 = _buildKpiCard('Total Active Credit', CurrencyFormatter.formatNaira((banner['total_active_credit'] as num?)?.toDouble() ?? 0.0), 'Principal Net of Gap Fee', tokens.textPrimary, icon: Icons.credit_card_outlined);
-                final c2 = _buildKpiCard('Outstanding Balance', CurrencyFormatter.formatNaira((banner['outstanding_balance'] as num?)?.toDouble() ?? 0.0), 'Unpaid Balance', tokens.dangerDot, isAlert: ((banner['outstanding_balance'] as num?)?.toDouble() ?? 0.0) > 0, icon: Icons.hourglass_bottom_outlined);
-                final c3 = _buildKpiCard('Savings Balance', CurrencyFormatter.formatNaira((banner['savings_balance'] as num?)?.toDouble() ?? 0.0), 'Available Balance', tokens.brandPrimary, icon: Icons.savings_outlined);
-                final c4 = _buildKpiCard('Account Status', banner['account_status']?.toString() ?? 'Unknown', 'Authoritative Standing', tokens.brandPrimaryDark, icon: Icons.verified_user_outlined);
-                if (constraints.maxWidth >= 900) {
-                  return Row(
-                    children: [
-                      Expanded(child: c1),
-                      const SizedBox(width: 12),
-                      Expanded(child: c2),
-                      const SizedBox(width: 12),
-                      Expanded(child: c3),
-                      const SizedBox(width: 12),
-                      Expanded(child: c4),
-                    ],
-                  );
-                } else if (constraints.maxWidth >= 600) {
-                  return Column(
-                    children: [
-                      Row(children: [Expanded(child: c1), const SizedBox(width: 12), Expanded(child: c2)]),
-                      const SizedBox(height: 12),
-                      Row(children: [Expanded(child: c3), const SizedBox(width: 12), Expanded(child: c4)]),
-                    ],
-                  );
-                } else {
-                  return Column(
-                    children: [
-                      Row(children: [Expanded(child: c1), const SizedBox(width: 8), Expanded(child: c2)]),
-                      const SizedBox(height: 8),
-                      Row(children: [Expanded(child: c3), const SizedBox(width: 8), Expanded(child: c4)]),
-                    ],
-                  );
-                }
-              },
-            ),
-            const SizedBox(height: 20),
-            // 7 Subtabs
-            _buildDossierSubTabBar(subTab),
-            const SizedBox(height: 16),
-            // Subtab Content
-            if (subTab == 'Customer Profile')
-              _buildCustomerProfileSubtab(cInfo, gInfo)
-            else if (subTab == 'Loan History')
-              _buildLoanHistorySubtab(loans)
-            else if (subTab == 'Loan Schedule')
-              _buildLoanScheduleSubtab(loanSchedule)
-            else if (subTab == 'Repayment Ledger')
-              _buildRepaymentLedgerSubtab(repayments)
-            else if (subTab == 'Savings Ledger')
-              _buildSavingsLedgerSubtab(savings)
-            else if (subTab == 'Collection History')
-              _buildCollectionHistorySubtab(comp, compTable)
-            else if (subTab == 'Risk Rating')
-              _buildRiskRatingSubtab(
-                riskRating,
-                creditHistory: creditHistory,
-                recoveryHistory: overdueRecoveryHistory,
-              )
-            else if (subTab == 'Lifecycle Status')
-              _buildLifecycleStatusSubtab(lifecycle, statusHistory, cInfo['client_id']?.toString() ?? '')
-            else if (subTab == 'Audit Trail')
-              _buildAuditTrailSubtab(auditTrail),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _buildDossierSubTabBar(String activeTab) {
-    final tokens = IcareSurfaceTokens.of(context);
-    final subtabs = [
-      {'name': 'Customer Profile', 'icon': Icons.badge_outlined},
-      {'name': 'Loan History', 'icon': Icons.history_edu_outlined},
-      {'name': 'Loan Schedule', 'icon': Icons.calendar_month_outlined},
-      {'name': 'Repayment Ledger', 'icon': Icons.receipt_long_outlined},
-      {'name': 'Savings Ledger', 'icon': Icons.account_balance_wallet_outlined},
-      {'name': 'Collection History', 'icon': Icons.event_available_outlined},
-      {'name': 'Risk Rating', 'icon': Icons.verified_outlined},
-      {'name': 'Lifecycle Status', 'icon': Icons.sync_alt_outlined},
-      {'name': 'Audit Trail', 'icon': Icons.security_outlined},
-    ];
-    return Container(
-      decoration: BoxDecoration(
-        color: tokens.surfaceSubtle,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: tokens.borderSubtle),
-      ),
-      padding: const EdgeInsets.all(4),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        physics: const BouncingScrollPhysics(),
-        child: Row(
-          children: subtabs.map((tab) {
-            final name = tab['name'] as String;
-            final icon = tab['icon'] as IconData;
-            final isSel = activeTab == name;
-            return Padding(
-              padding: const EdgeInsets.only(right: 4),
-              child: InkWell(
-                onTap: () => ref.read(clientDossierSubTabProvider.notifier).state = name,
-                borderRadius: BorderRadius.circular(8),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: isSel ? tokens.brandPrimaryDark : Colors.transparent,
-                    borderRadius: BorderRadius.circular(8),
-                    boxShadow: isSel && !tokens.isDark
-                        ? const [
-                            BoxShadow(color: Color(0x1A064E3B), blurRadius: 4, offset: Offset(0, 1)),
-                          ]
-                        : null,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        icon,
-                        size: 15,
-                        color: isSel ? const Color(0xFFA7F3D0) : tokens.textMuted,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        name,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
-                          color: isSel ? Colors.white : tokens.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          }).toList(),
-        ),
-      ),
-    );
-  }
-
-  // 1. Customer Profile Subtab
-  Widget _buildCustomerProfileSubtab(Map<String, dynamic> c, Map<String, dynamic> g) {
-    final tokens = IcareSurfaceTokens.of(context);
-    final authState = ref.watch(authControllerProvider);
-    final role = authState is AuthStateAuthenticated ? authState.user.role : 'CO';
-    final isOfficer = role == 'CO' || role == 'Credit Officer' || role == 'Officer' || role == 'CREDIT_OFFICER';
-    final name = c['name']?.toString() ?? 'N/A';
-    final initials = name.split(' ').map((p) => p.isNotEmpty ? p[0].toUpperCase() : '').take(2).join();
-    final clientCard = Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: tokens.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: tokens.borderSubtle),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Client Profile & Bio', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: tokens.textPrimary)),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Container(
-                width: 64,
-                height: 64,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: tokens.infoBg,
-                ),
-                child: Center(
-                  child: Text(
-                    initials.isNotEmpty ? initials : 'CL',
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: tokens.infoText),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(name, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: tokens.textPrimary)),
-                    const SizedBox(height: 4),
-                    Text('Code: ${c['client_code'] ?? "N/A"} · Nickname: ${c['nickname'] ?? "None"}', style: TextStyle(fontSize: 12, color: tokens.textMuted)),
-                    const SizedBox(height: 4),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        _buildLifecycleBadge(c['status']?.toString() ?? 'Unknown'),
-                        if (!isOfficer) ...[
-                          OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              minimumSize: Size.zero,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                              side: BorderSide(color: tokens.infoDot),
-                            ),
-                            icon: Icon(Icons.swap_horiz_rounded, size: 14, color: tokens.infoText),
-                            label: Text('Transfer Portfolio', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: tokens.infoText)),
-                            onPressed: () {
-                              final cid = c['id']?.toString() ?? c['client_id']?.toString() ?? '';
-                              final curBranchId = c['branch_id']?.toString();
-                              final curOfficerId = c['officer_id']?.toString();
-                              _showTransferClientDialog(
-                                context,
-                                cid,
-                                name,
-                                currentBranchId: curBranchId,
-                                currentOfficerId: curOfficerId,
-                              );
-                            },
-                          ),
-                        ],
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Divider(color: tokens.borderSubtle),
-          const SizedBox(height: 8),
-          _buildInfoRow('Phone Number', (c['phone_number'] ?? c['phone'])?.toString() ?? 'N/A'),
-          _buildInfoRow('Residential Address', (c['residential_address'] ?? c['address'])?.toString() ?? 'N/A'),
-          _buildInfoRow('Registration Date', (c['registration_date'] ?? c['created_at'])?.toString() ?? 'N/A'),
-          _buildInfoRow('Solidarity Group', (c['solidarity_group'] ?? c['group_name'])?.toString() ?? 'N/A'),
-          _buildInfoRow('Credit Officer', c['officer_name']?.toString() ?? 'Unassigned'),
-          _buildInfoRow('Branch', c['branch_name']?.toString() ?? 'Unassigned'),
-        ],
-      ),
-    );
-
-    final guarantorCard = Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: tokens.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: tokens.borderSubtle),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Guarantor Details', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: tokens.textPrimary)),
-          const SizedBox(height: 16),
-          _buildInfoRow('Guarantor Name', g['name']?.toString() ?? 'N/A'),
-          _buildInfoRow('Relationship', g['relationship']?.toString() ?? 'N/A'),
-          _buildInfoRow('Guarantor Phone', g['phone']?.toString() ?? 'N/A'),
-          const SizedBox(height: 16),
-          Text('KYC Verification Standing', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: tokens.textPrimary)),
-          const SizedBox(height: 8),
-          Builder(
-            builder: (context) {
-              final gName = g['name']?.toString().trim() ?? '';
-              final isVerified = g['is_verified'] == true || (gName.isNotEmpty && gName != 'N/A');
-              if (isVerified) {
-                return Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: tokens.successBg,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: tokens.successBorder),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.verified, size: 18, color: tokens.successText),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Guarantor verified under credit policy',
-                          style: TextStyle(fontSize: 12, color: tokens.successText, fontWeight: FontWeight.w500),
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              } else {
-                return Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: tokens.warningBg,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: tokens.warningBorder),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.info_outline, size: 18, color: tokens.warningText),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'No guarantor registered during initial onboarding',
-                          style: TextStyle(fontSize: 12, color: tokens.warningText, fontWeight: FontWeight.w500),
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              }
-            },
-          ),
-        ],
-      ),
-    );
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (IcareSpacing.isMobile(context)) {
-          return Column(
-            children: [
-              clientCard,
-              const SizedBox(height: 16),
-              guarantorCard,
-            ],
-          );
-        }
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(child: clientCard),
-            const SizedBox(width: 16),
-            Expanded(child: guarantorCard),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _buildInfoRow(String label, String value) {
-    final tokens = IcareSurfaceTokens.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(width: 140, child: Text(label, style: TextStyle(fontSize: 12, color: tokens.textMuted, fontWeight: FontWeight.w500))),
-          Expanded(child: Text(value, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textPrimary))),
-        ],
-      ),
-    );
-  }
-
-  // 2. Loan History Subtab
-
-  Widget _buildLoanHistorySubtab(List<dynamic> loans) {
-    final tokens = IcareSurfaceTokens.of(context);
-    if (loans.isEmpty) {
-      return Container(
-        padding: const EdgeInsets.all(32),
-        decoration: BoxDecoration(color: tokens.surface, borderRadius: BorderRadius.circular(8), border: Border.all(color: tokens.borderSubtle)),
-        child: Center(child: Text('No historical loan records found for this client.', style: TextStyle(color: tokens.textMuted))),
-      );
-    }
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (IcareSpacing.isMobile(context)) {
-          return Column(
-            children: loans.map((l) {
-              final princ = (l['principal'] as num?)?.toDouble() ?? 0.0;
-              final cred = (l['active_credit'] as num?)?.toDouble() ?? 0.0;
-              final inst = (l['expected_installment'] as num?)?.toDouble() ?? 0.0;
-              final rem = (l['remaining_balance'] as num?)?.toDouble() ?? 0.0;
-              final status = l['status']?.toString() ?? 'Unknown';
-              return Container(
-                margin: const EdgeInsets.only(bottom: 12),
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: tokens.surface,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: tokens.borderSubtle),
-                  boxShadow: tokens.isDark
-                      ? null
-                      : const [
-                          BoxShadow(color: Color(0x060F172A), blurRadius: 4, offset: Offset(0, 1)),
-                        ],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            l['product_name']?.toString() ?? 'Loan Facility',
-                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: tokens.textPrimary),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        _buildStatusBadge(status),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Category: ${l['category'] ?? "General"} · Disbursed: ${l['disbursement_date'] ?? "N/A"}',
-                      style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
-                    ),
-                    Divider(color: tokens.borderSubtle, height: 18),
-                    Row(
-                      children: [
-                        Expanded(child: _buildMicroKpi('Loan Principal', CurrencyFormatter.formatNaira(princ), tokens.textPrimary)),
-                        Expanded(child: _buildMicroKpi('Active Credit', CurrencyFormatter.formatNaira(cred), tokens.textSecondary)),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(child: _buildMicroKpi('Expected Installment', CurrencyFormatter.formatNaira(inst), tokens.textPrimary)),
-                        Expanded(child: _buildMicroKpi('Remaining Balance', CurrencyFormatter.formatNaira(rem), rem > 0 ? tokens.dangerText : tokens.brandPrimary)),
-                      ],
-                    ),
-                  ],
-                ),
-              );
-            }).toList(),
-          );
-        }
-
-        return Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(color: tokens.surface, borderRadius: BorderRadius.circular(8), border: Border.all(color: tokens.borderSubtle)),
-          child: CoControlledHorizontalScroll(
-            child: DataTable(
-                headingRowColor: WidgetStateProperty.all(tokens.surfaceSubtle),
-                headingTextStyle: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: tokens.textSecondary),
-                dataTextStyle: TextStyle(fontSize: 12, color: tokens.textPrimary),
-                columns: const [
-                  DataColumn(label: Text('Disbursement Date')),
-                  DataColumn(label: Text('Product')),
-                  DataColumn(label: Text('Category')),
-                  DataColumn(label: Text('Loan Principal'), numeric: true),
-                  DataColumn(label: Text('Active Credit'), numeric: true),
-                  DataColumn(label: Text('Expected Installment'), numeric: true),
-                  DataColumn(label: Text('Remaining Balance'), numeric: true),
-                  DataColumn(label: Text('Status')),
-                ],
-                rows: loans.map((l) {
-                  final rem = (l['remaining_balance'] as num?)?.toDouble() ?? 0.0;
-                  return DataRow(cells: [
-                    DataCell(Text(l['disbursement_date']?.toString() ?? '', style: TextStyle(fontSize: 12, color: tokens.textPrimary))),
-                    DataCell(Text(l['product_name']?.toString() ?? '', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: tokens.textPrimary))),
-                    DataCell(Text(l['category']?.toString() ?? '', style: TextStyle(fontSize: 12, color: tokens.textSecondary))),
-                    DataCell(Text(CurrencyFormatter.formatNaira((l['principal'] as num?)?.toDouble() ?? 0.0), style: TextStyle(fontSize: 12, color: tokens.textPrimary, fontFeatures: const [FontFeature.tabularFigures()]))),
-                    DataCell(Text(CurrencyFormatter.formatNaira((l['active_credit'] as num?)?.toDouble() ?? 0.0), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textPrimary, fontFeatures: const [FontFeature.tabularFigures()]))),
-                    DataCell(Text(CurrencyFormatter.formatNaira((l['expected_installment'] as num?)?.toDouble() ?? 0.0), style: TextStyle(fontSize: 12, color: tokens.textPrimary, fontFeatures: const [FontFeature.tabularFigures()]))),
-                    DataCell(Text(CurrencyFormatter.formatNaira(rem), style: TextStyle(fontSize: 12, color: rem > 0 ? tokens.dangerText : tokens.brandPrimary, fontWeight: FontWeight.w600, fontFeatures: const [FontFeature.tabularFigures()]))),
-                    DataCell(_buildStatusBadge(l['status']?.toString() ?? 'Unknown')),
-                  ]);
-                }).toList(),
-              ),
-            ),
-        );
-      },
-    );
-  }
-
-  // 3. Repayment Ledger Subtab
-  Widget _buildRepaymentLedgerSubtab(List<dynamic> repayments) {
-    final tokens = IcareSurfaceTokens.of(context);
-    final visibleReps = _hideCancelledTransactions
-        ? repayments.where((r) => r['is_reversed'] != true && (r['amount_collected'] as num? ?? 0) > 0).toList()
-        : repayments;
-
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(color: tokens.surface, borderRadius: BorderRadius.circular(8), border: Border.all(color: tokens.borderSubtle)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text('Repayment Ledger & Transaction History', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: tokens.textPrimary)),
-              Row(
-                children: [
-                  Text('${visibleReps.length} Payments Recorded', style: TextStyle(fontSize: 12, color: tokens.textMuted, fontWeight: FontWeight.w600)),
-                  const SizedBox(width: 12),
-                  InkWell(
-                    onTap: () => setState(() => _hideCancelledTransactions = !_hideCancelledTransactions),
-                    borderRadius: BorderRadius.circular(6),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: _hideCancelledTransactions ? tokens.infoBg : tokens.surfaceSubtle,
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: _hideCancelledTransactions ? tokens.infoBorder : tokens.borderStrong),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            _hideCancelledTransactions ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                            size: 14,
-                            color: _hideCancelledTransactions ? tokens.infoText : tokens.textMuted,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            _hideCancelledTransactions ? 'Hide Cancelled' : 'Show All (Audit)',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              color: _hideCancelledTransactions ? tokens.infoText : tokens.textMuted,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          if (visibleReps.isEmpty)
-            Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  _hideCancelledTransactions && repayments.isNotEmpty
-                      ? 'All repayments have been reversed or cancelled.'
-                      : 'No repayments recorded for this client yet.',
-                  style: TextStyle(color: tokens.textMuted),
-                ),
-              ),
-            )
-          else
-            LayoutBuilder(
-              builder: (context, constraints) {
-                if (IcareSpacing.isMobile(context)) {
-                  return Column(
-                    children: visibleReps.map((r) {
-                      final isRev = r['is_reversed'] == true;
-                      final amt = (r['amount_collected'] as num?)?.toDouble() ?? 0.0;
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: isRev ? tokens.surfaceSubtle : tokens.surfaceElevated,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: tokens.borderSubtle),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  r['date']?.toString() ?? '',
-                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textSecondary),
-                                ),
-                                _buildStatusBadge(isRev ? 'REVERSED' : (r['status']?.toString() ?? 'UNRECORDED')),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  CurrencyFormatter.formatNaira(amt),
-                                  style: TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w800,
-                                    color: isRev ? tokens.textMuted : tokens.brandPrimary,
-                                    decoration: isRev ? TextDecoration.lineThrough : null,
-                                    fontFeatures: const [FontFeature.tabularFigures()],
-                                  ),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: tokens.surfaceSubtle,
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    r['transaction_type']?.toString() ?? 'Repayment',
-                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: tokens.textSecondary),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            if ((r['notes']?.toString() ?? '').isNotEmpty) ...[
-                              const SizedBox(height: 6),
-                              Text('Note: ${r['notes']}', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
-                            ],
-                          ],
-                        ),
-                      );
-                    }).toList(),
-                  );
-                }
-
-                return CoControlledHorizontalScroll(
-                  child: DataTable(
-                      headingRowColor: WidgetStateProperty.all(tokens.surfaceSubtle),
-                      headingTextStyle: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: tokens.textSecondary),
-                      dataTextStyle: TextStyle(fontSize: 12, color: tokens.textPrimary),
-                      columns: const [
-                        DataColumn(label: Text('Date')),
-                        DataColumn(label: Text('Amount Collected'), numeric: true),
-                        DataColumn(label: Text('Status')),
-                        DataColumn(label: Text('Transaction Type')),
-                        DataColumn(label: Text('Notes')),
-                      ],
-                      rows: visibleReps.map((r) {
-                        final isRev = r['is_reversed'] == true;
-                        final amt = (r['amount_collected'] as num?)?.toDouble() ?? 0.0;
-                        return DataRow(cells: [
-                          DataCell(Text(r['date']?.toString() ?? '', style: TextStyle(fontSize: 12, color: tokens.textPrimary))),
-                          DataCell(Text(
-                            CurrencyFormatter.formatNaira(amt),
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: isRev ? tokens.textMuted : tokens.brandPrimary,
-                              decoration: isRev ? TextDecoration.lineThrough : null,
-                              fontFeatures: const [FontFeature.tabularFigures()],
-                            ),
-                          )),
-                          DataCell(_buildStatusBadge(isRev ? 'REVERSED' : (r['status']?.toString() ?? 'UNRECORDED'))),
-                          DataCell(Text(r['transaction_type']?.toString() ?? 'Repayment', style: TextStyle(fontSize: 12, color: tokens.textSecondary))),
-                          DataCell(Text(r['notes']?.toString() ?? '', style: TextStyle(fontSize: 12, color: tokens.textSecondary))),
-                        ]);
-                      }).toList(),
-                    ),
-                  );
-              },
-            ),
-          const SizedBox(height: 20),
-
-          // Flag for Reversal Expander
-          Material(
-            color: Colors.transparent,
-            child: Theme(
-              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-              child: ExpansionTile(
-                iconColor: tokens.dangerText,
-                collapsedIconColor: tokens.dangerText,
-                title: Text('Flag a Repayment for Reversal', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: tokens.dangerText)),
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      DropdownButtonFormField<String>(
-                        value: _selectedRepaymentForReversal,
-                        isExpanded: true,
-                        dropdownColor: tokens.surfaceElevated,
-                        style: TextStyle(fontSize: 13, color: tokens.textPrimary),
-                        decoration: InputDecoration(
-                          labelText: 'Select Repayment Transaction',
-                          labelStyle: TextStyle(color: tokens.textMuted),
-                          filled: true,
-                          fillColor: tokens.surfaceSubtle,
-                          border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                          enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                        ),
-                        items: repayments.where((r) {
-                          final id = r['repayment_id']?.toString() ?? r['id']?.toString() ?? '';
-                          final isRev = r['is_reversed'] == true;
-                          final amt = (r['amount_collected'] as num?)?.toDouble() ?? 0.0;
-                          return id.isNotEmpty && !isRev && amt > 0;
-                        }).map((r) {
-                          final id = r['repayment_id']?.toString() ?? r['id']?.toString() ?? '';
-                          final amt = CurrencyFormatter.formatNaira((r['amount_collected'] as num?)?.toDouble() ?? 0.0);
-                          final dt = r['date']?.toString() ?? '';
-                          final shortId = id.length >= 8 ? id.substring(0, 8) : id;
-                          return DropdownMenuItem(value: id, child: Text('$dt — $amt (ID: $shortId...)', style: TextStyle(color: tokens.textPrimary), overflow: TextOverflow.ellipsis));
-                        }).toList(),
-                        onChanged: (val) => setState(() => _selectedRepaymentForReversal = val),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _reversalReasonCtrl,
-                        style: TextStyle(color: tokens.textPrimary),
-                        decoration: InputDecoration(
-                          labelText: 'Audit Justification & Reason for Reversal',
-                          labelStyle: TextStyle(color: tokens.textMuted),
-                          filled: true,
-                          fillColor: tokens.surfaceSubtle,
-                          border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                          enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                        ),
-                        maxLines: 2,
-                      ),
-                      const SizedBox(height: 12),
-                      ElevatedButton(
-                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626), foregroundColor: Colors.white),
-                        onPressed: _isSubmittingReversal ? null : _submitReversalRequest,
-                        child: _isSubmittingReversal ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('Submit Reversal Request'),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _submitReversalRequest() async {
-    if (_selectedRepaymentForReversal == null || _reversalReasonCtrl.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select a repayment and provide a valid audit reason.')),
-      );
-      return;
-    }
-
-    setState(() => _isSubmittingReversal = true);
-    try {
-      final api = ref.read(coApiServiceProvider);
-      await api.submitDossierReversal(
-        recordId: _selectedRepaymentForReversal!,
-        reason: _reversalReasonCtrl.text.trim(),
-      );
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Reversal request submitted successfully.')),
-        );
-        _reversalReasonCtrl.clear();
-      }
-    } catch (e) {
-      if (mounted) {
-        final err = AppErrorDetails.from(e);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${err.title}: ${err.message}', style: const TextStyle(color: Colors.white)), backgroundColor: const Color(0xFFDC2626)),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isSubmittingReversal = false);
-    }
-  }
-
-  // 4. Savings Ledger Subtab (Running Balance)
-  Widget _buildSavingsLedgerSubtab(List<dynamic> savings) {
-    final tokens = IcareSurfaceTokens.of(context);
-    final visibleSavings = _hideCancelledTransactions
-        ? savings.where((s) => s['is_reversed'] != true).toList()
-        : savings;
-
-    if (visibleSavings.isEmpty) {
-      return Container(
-        padding: const EdgeInsets.all(24),
-        decoration: BoxDecoration(color: tokens.surface, borderRadius: BorderRadius.circular(8), border: Border.all(color: tokens.borderSubtle)),
-        child: Column(
-          children: [
-            Center(child: Text('No active savings transactions recorded for this client.', style: TextStyle(color: tokens.textMuted))),
-            if (savings.isNotEmpty && _hideCancelledTransactions) ...[
-              const SizedBox(height: 8),
-              TextButton.icon(
-                onPressed: () => setState(() => _hideCancelledTransactions = false),
-                icon: const Icon(Icons.history, size: 14),
-                label: const Text('Show Cancelled History', style: TextStyle(fontSize: 12)),
-              ),
-            ],
-          ],
-        ),
-      );
-    }
-
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(color: tokens.surface, borderRadius: BorderRadius.circular(8), border: Border.all(color: tokens.borderSubtle)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text('Savings Ledger & Running Balance', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: tokens.textPrimary)),
-              Row(
-                children: [
-                  Text('${visibleSavings.length} Entries', style: TextStyle(fontSize: 12, color: tokens.textMuted, fontWeight: FontWeight.w600)),
-                  const SizedBox(width: 12),
-                  InkWell(
-                    onTap: () => setState(() => _hideCancelledTransactions = !_hideCancelledTransactions),
-                    borderRadius: BorderRadius.circular(6),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: _hideCancelledTransactions ? tokens.infoBg : tokens.surfaceSubtle,
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: _hideCancelledTransactions ? tokens.infoBorder : tokens.borderStrong),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            _hideCancelledTransactions ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                            size: 14,
-                            color: _hideCancelledTransactions ? tokens.infoText : tokens.textMuted,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            _hideCancelledTransactions ? 'Hide Cancelled' : 'Show All (Audit)',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              color: _hideCancelledTransactions ? tokens.infoText : tokens.textMuted,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              if (IcareSpacing.isMobile(context)) {
-                return Column(
-                  children: visibleSavings.map((s) {
-                    final dep = (s['deposit'] as num?)?.toDouble() ?? 0.0;
-                    final wd = (s['withdrawal'] as num?)?.toDouble() ?? 0.0;
-                    final bal = (s['net_balance'] as num?)?.toDouble() ?? (s['running_balance'] as num?)?.toDouble() ?? 0.0;
-                    final isRev = s['is_reversed'] == true;
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 10),
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: isRev ? tokens.surfaceSubtle : tokens.surfaceElevated,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: tokens.borderSubtle),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(s['date']?.toString() ?? '', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textSecondary)),
-                              _buildStatusBadge(isRev ? 'REVERSED' : 'Posted'),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Row(
-                                children: [
-                                  Icon(
-                                    dep > 0 ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded,
-                                    size: 16,
-                                    color: dep > 0 ? tokens.brandPrimary : tokens.dangerText,
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    dep > 0 ? '+${CurrencyFormatter.formatNaira(dep)}' : (wd > 0 ? '-${CurrencyFormatter.formatNaira(wd)}' : '₦0'),
-                                    style: TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w800,
-                                      color: isRev ? tokens.textMuted : (dep > 0 ? tokens.brandPrimary : tokens.dangerText),
-                                      decoration: isRev ? TextDecoration.lineThrough : null,
-                                      fontFeatures: const [FontFeature.tabularFigures()],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Text('Balance', style: TextStyle(fontSize: 10.5, color: tokens.textMuted)),
-                                  Text(
-                                    CurrencyFormatter.formatNaira(bal),
-                                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: tokens.infoText, fontFeatures: const [FontFeature.tabularFigures()]),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                          if ((s['remarks']?.toString() ?? '').isNotEmpty) ...[
-                            const SizedBox(height: 6),
-                            Text('Remarks: ${s['remarks']}', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
-                          ],
-                        ],
-                      ),
-                    );
-                  }).toList(),
-                );
-              }
-
-              return CoControlledHorizontalScroll(
-                child: DataTable(
-                    headingRowColor: WidgetStateProperty.all(tokens.surfaceSubtle),
-                    headingTextStyle: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: tokens.textSecondary),
-                    dataTextStyle: TextStyle(fontSize: 12, color: tokens.textPrimary),
-                    columns: const [
-                      DataColumn(label: Text('Date')),
-                      DataColumn(label: Text('Deposit (₦)'), numeric: true),
-                      DataColumn(label: Text('Withdrawal (₦)'), numeric: true),
-                      DataColumn(label: Text('Net Balance (₦)'), numeric: true),
-                      DataColumn(label: Text('Status')),
-                      DataColumn(label: Text('Remarks')),
-                    ],
-                    rows: visibleSavings.map((s) {
-                      final dep = (s['deposit'] as num?)?.toDouble() ?? 0.0;
-                      final wd = (s['withdrawal'] as num?)?.toDouble() ?? 0.0;
-                      final bal = (s['net_balance'] as num?)?.toDouble() ?? (s['running_balance'] as num?)?.toDouble() ?? 0.0;
-                      final isRev = s['is_reversed'] == true;
-                      return DataRow(cells: [
-                        DataCell(Text(s['date']?.toString() ?? '', style: TextStyle(fontSize: 12, color: tokens.textPrimary))),
-                        DataCell(Text(
-                          dep != 0 ? CurrencyFormatter.formatNaira(dep) : '—',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: isRev ? tokens.textMuted : tokens.brandPrimary,
-                            fontWeight: FontWeight.w600,
-                            decoration: isRev ? TextDecoration.lineThrough : null,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        )),
-                        DataCell(Text(
-                          wd != 0 ? CurrencyFormatter.formatNaira(wd) : '—',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: isRev ? tokens.textMuted : tokens.dangerText,
-                            fontWeight: FontWeight.w600,
-                            decoration: isRev ? TextDecoration.lineThrough : null,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        )),
-                        DataCell(Text(
-                          CurrencyFormatter.formatNaira(bal),
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.infoText, fontFeatures: const [FontFeature.tabularFigures()]),
-                        )),
-                        DataCell(_buildStatusBadge(isRev ? 'REVERSED' : 'Posted')),
-                        DataCell(Text(s['remarks']?.toString() ?? '', style: TextStyle(fontSize: 12, color: tokens.textSecondary))),
-                      ]);
-                    }).toList(),
-                  ),
-                );
-            },
-          ),
-          const SizedBox(height: 20),
-        ],
-      ),
-    );
-  }
-
-  // 5. Collection History Subtab (4 Compliance KPIs & Table)
-  Widget _buildCollectionHistorySubtab(Map<String, dynamic> comp, List<dynamic> compTable) {
-    final tokens = IcareSurfaceTokens.of(context);
-    final compMetrics = comp['metrics'] as Map<String, dynamic>? ?? {};
-    final exp = ((comp['total_expected'] ?? compMetrics['total_expected']) as num?)?.toDouble() ?? 0.0;
-    final act = ((comp['total_collected'] ?? compMetrics['total_collected']) as num?)?.toDouble() ?? 0.0;
-    final variance = ((comp['collection_variance'] ?? compMetrics['variance'] ?? compMetrics['collection_variance']) as num?)?.toDouble() ?? 0.0;
-    final rate = ((comp['compliance_rate'] ?? compMetrics['compliance_rate']) as num?)?.toDouble() ?? 0.0;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // 4 Compliance KPIs
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final c1 = _buildKpiCard('Total Expected', CurrencyFormatter.formatNaira(exp), 'All Scheduled Repayments', tokens.textSecondary, icon: Icons.event_note_outlined);
-            final c2 = _buildKpiCard('Total Collected', CurrencyFormatter.formatNaira(act), 'Total Paid to Date', tokens.brandPrimary, icon: Icons.check_circle_outline);
-            final c3 = _buildKpiCard('Collection Variance', CurrencyFormatter.formatNaira(variance), variance <= 0 ? 'Surplus / On Target' : 'Deficit / Shortfall', variance <= 0 ? tokens.brandPrimary : tokens.dangerDot, isAlert: variance > 0, icon: Icons.compare_arrows_rounded);
-            final c4 = _buildKpiCard('Compliance Rate', '${rate.toStringAsFixed(1)}%', 'Collection Efficiency', rate >= 90 ? tokens.brandPrimary : tokens.dangerDot, isAlert: rate < 90, icon: Icons.speed_outlined);
-            if (constraints.maxWidth >= 900) {
-              return Row(
-                children: [
-                  Expanded(child: c1),
-                  const SizedBox(width: 12),
-                  Expanded(child: c2),
-                  const SizedBox(width: 12),
-                  Expanded(child: c3),
-                  const SizedBox(width: 12),
-                  Expanded(child: c4),
-                ],
-              );
-            } else if (constraints.maxWidth >= 600) {
-              return Column(
-                children: [
-                  Row(children: [Expanded(child: c1), const SizedBox(width: 12), Expanded(child: c2)]),
-                  const SizedBox(height: 12),
-                  Row(children: [Expanded(child: c3), const SizedBox(width: 12), Expanded(child: c4)]),
-                ],
-              );
-            } else {
-              return Column(
-                children: [
-                  Row(children: [Expanded(child: c1), const SizedBox(width: 8), Expanded(child: c2)]),
-                  const SizedBox(height: 8),
-                  Row(children: [Expanded(child: c3), const SizedBox(width: 8), Expanded(child: c4)]),
-                ],
-              );
-            }
-          },
-        ),
-        const SizedBox(height: 16),
-
-        // Compliance Table
-        Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(color: tokens.surface, borderRadius: BorderRadius.circular(8), border: Border.all(color: tokens.borderSubtle)),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('Weekly & Meeting Collection Records', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: tokens.textPrimary)),
-                  Text('${compTable.length} Meetings Recorded', style: TextStyle(fontSize: 12, color: tokens.textMuted, fontWeight: FontWeight.w600)),
-                ],
-              ),
-              const SizedBox(height: 16),
-              if (compTable.isEmpty)
-                Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('No collection meeting records found.', style: TextStyle(color: tokens.textMuted))))
-              else
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    if (IcareSpacing.isMobile(context)) {
-                      return Column(
-                        children: compTable.map((m) {
-                          final expM = ((m['expected'] ?? m['expected_amount']) as num?)?.toDouble() ?? 0.0;
-                          final colM = ((m['collected'] ?? m['amount_paid'] ?? m['collected_amount']) as num?)?.toDouble() ?? 0.0;
-                          final varM = (m['variance'] as num?)?.toDouble() ?? (expM - colM);
-                          final st = m['compliance_status']?.toString() ?? m['status']?.toString() ?? 'Unrecorded';
-                          return Container(
-                            margin: const EdgeInsets.only(bottom: 10),
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: tokens.surfaceElevated,
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: tokens.borderSubtle),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(m['meeting_date']?.toString() ?? '', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: tokens.textPrimary)),
-                                    _buildStatusBadge(st),
-                                  ],
-                                ),
-                                const SizedBox(height: 8),
-                                Row(
-                                  children: [
-                                    Expanded(child: _buildMicroKpi('Expected', CurrencyFormatter.formatNaira(expM), tokens.textSecondary)),
-                                    Expanded(child: _buildMicroKpi('Collected', CurrencyFormatter.formatNaira(colM), tokens.brandPrimary)),
-                                    Expanded(child: _buildMicroKpi('Variance', CurrencyFormatter.formatNaira(varM), varM <= 0 ? tokens.brandPrimary : tokens.dangerText)),
-                                  ],
-                                ),
-                                if ((m['officer_name']?.toString() ?? '').isNotEmpty || (m['remarks']?.toString() ?? '').isNotEmpty) ...[
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    'Officer: ${m['officer_name'] ?? "Unassigned"} · Remarks: ${m['remarks'] ?? "None"}',
-                                    style: TextStyle(fontSize: 11, color: tokens.textMuted),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          );
-                        }).toList(),
-                      );
-                    }
-
-                    return CoControlledHorizontalScroll(
-                      child: DataTable(
-                          headingRowColor: WidgetStateProperty.all(tokens.surfaceSubtle),
-                          headingTextStyle: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: tokens.textSecondary),
-                          dataTextStyle: TextStyle(fontSize: 12, color: tokens.textPrimary),
-                          columns: const [
-                            DataColumn(label: Text('Meeting Date')),
-                            DataColumn(label: Text('Expected (₦)'), numeric: true),
-                            DataColumn(label: Text('Collected (₦)'), numeric: true),
-                            DataColumn(label: Text('Variance (₦)'), numeric: true),
-                            DataColumn(label: Text('Officer')),
-                            DataColumn(label: Text('Compliance Status')),
-                            DataColumn(label: Text('Remarks')),
-                          ],
-                          rows: compTable.map((m) {
-                            final expM = ((m['expected'] ?? m['expected_amount']) as num?)?.toDouble() ?? 0.0;
-                            final colM = ((m['collected'] ?? m['amount_paid'] ?? m['collected_amount']) as num?)?.toDouble() ?? 0.0;
-                            final varM = (m['variance'] as num?)?.toDouble() ?? (expM - colM);
-                            final st = m['compliance_status']?.toString() ?? m['status']?.toString() ?? 'Unrecorded';
-                            return DataRow(cells: [
-                              DataCell(Text(m['meeting_date']?.toString() ?? '', style: TextStyle(fontSize: 12, color: tokens.textPrimary))),
-                              DataCell(Text(CurrencyFormatter.formatNaira(expM), style: TextStyle(fontSize: 12, color: tokens.textPrimary, fontFeatures: const [FontFeature.tabularFigures()]))),
-                              DataCell(Text(CurrencyFormatter.formatNaira(colM), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.brandPrimary, fontFeatures: const [FontFeature.tabularFigures()]))),
-                              DataCell(Text(CurrencyFormatter.formatNaira(varM), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: varM <= 0 ? tokens.brandPrimary : tokens.dangerText, fontFeatures: const [FontFeature.tabularFigures()]))),
-                              DataCell(Text(m['officer_name']?.toString() ?? '', style: TextStyle(fontSize: 12, color: tokens.textSecondary))),
-                              DataCell(_buildStatusBadge(st)),
-                              DataCell(Text(m['remarks']?.toString() ?? '', style: TextStyle(fontSize: 12, color: tokens.textSecondary))),
-                            ]);
-                          }).toList(),
-                        ),
-                      );
-                  },
-                ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  // 6. Lifecycle Status Subtab
-  Widget _buildLifecycleStatusSubtab(Map<String, dynamic> lifecycle, List<dynamic> history, String clientId) {
-    final tokens = IcareSurfaceTokens.of(context);
-    final curStatus = lifecycle['current_status']?.toString() ?? 'Registered';
-    final lastChanged = lifecycle['last_changed']?.toString() ?? 'N/A';
-    final note = lifecycle['note']?.toString() ?? '';
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // Current Status Banner
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: tokens.infoBg,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: tokens.infoBorder),
-          ),
-          child: Row(
-            children: [
-              Icon(Icons.verified_user, size: 24, color: tokens.infoText),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Text('Authoritative Lifecycle Status: ', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: tokens.textPrimary)),
-                        _buildLifecycleBadge(curStatus),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text('Last transitioned: $lastChanged · Note: ${note.isNotEmpty ? note : "None"}', style: TextStyle(fontSize: 12, color: tokens.textMuted)),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-
-        // Manual Transition Form Container
-        Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: tokens.surface,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: tokens.borderSubtle),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Manual Lifecycle Status Transition', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: tokens.textPrimary)),
-              const SizedBox(height: 16),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final allowedTargets = <String>[
-                    'Inactive (Savings Only)',
-                    'Closed',
-                    'Suspended',
-                    if (curStatus.trim() == 'Dormant') 'Registered',
-                  ];
-                  final validTargetStatus = allowedTargets.contains(_targetStatus)
-                      ? _targetStatus
-                      : allowedTargets.first;
-
-                  final statusDropdown = DropdownButtonFormField<String>(
-                    value: validTargetStatus,
-                    dropdownColor: tokens.surfaceElevated,
-                    style: TextStyle(fontSize: 13, color: tokens.textPrimary),
-                    decoration: InputDecoration(
-                      labelText: 'Target Lifecycle Status',
-                      labelStyle: TextStyle(color: tokens.textMuted),
-                      filled: true,
-                      fillColor: tokens.surfaceSubtle,
-                      border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                      enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                    ),
-                    items: allowedTargets
-                        .map((s) => DropdownMenuItem(value: s, child: Text(s, style: TextStyle(color: tokens.textPrimary))))
-                        .toList(),
-                    onChanged: (val) {
-                      if (val != null) setState(() => _targetStatus = val);
-                    },
-                  );
-
-                  final reasonField = TextField(
-                    controller: _statusReasonCtrl,
-                    style: TextStyle(color: tokens.textPrimary),
-                    decoration: InputDecoration(
-                      labelText: 'Operational Reason for Transition',
-                      labelStyle: TextStyle(color: tokens.textMuted),
-                      filled: true,
-                      fillColor: tokens.surfaceSubtle,
-                      border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                      enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                    ),
-                  );
-
-                  final submitBtn = ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-                      backgroundColor: const Color(0xFF1D4ED8),
-                      foregroundColor: Colors.white,
-                    ),
-                    onPressed: _isSubmittingStatus ? null : () => _submitStatusChange(clientId, targetStatus: validTargetStatus),
-                    child: _isSubmittingStatus ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) : const Text('Transition Status'),
-                  );
-
-                  if (IcareSpacing.isMobile(context) || constraints.maxWidth < 750) {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        statusDropdown,
-                        const SizedBox(height: 12),
-                        reasonField,
-                        const SizedBox(height: 12),
-                        submitBtn,
-                      ],
-                    );
-                  }
-
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(child: statusDropdown),
-                      const SizedBox(width: 16),
-                      Expanded(flex: 2, child: reasonField),
-                      const SizedBox(width: 16),
-                      submitBtn,
-                    ],
-                  );
-                },
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 20),
-
-        // Status History Table
-        Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(color: tokens.surface, borderRadius: BorderRadius.circular(8), border: Border.all(color: tokens.borderSubtle)),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Status Change History', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: tokens.textPrimary)),
-              const SizedBox(height: 16),
-              if (history.isEmpty)
-                Center(child: Padding(padding: const EdgeInsets.all(16), child: Text('No prior status transitions recorded.', style: TextStyle(color: tokens.textMuted))))
-              else
-                CoControlledHorizontalScroll(
-                  child: DataTable(
-                      headingRowColor: WidgetStateProperty.all(tokens.surfaceSubtle),
-                      headingTextStyle: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: tokens.textSecondary),
-                      dataTextStyle: TextStyle(fontSize: 12, color: tokens.textPrimary),
-                      columns: const [
-                        DataColumn(label: Text('From Status')),
-                        DataColumn(label: Text('To Status')),
-                        DataColumn(label: Text('Changed At')),
-                        DataColumn(label: Text('Reason')),
-                        DataColumn(label: Text('Changed By')),
-                      ],
-                      rows: history.map((h) {
-                        return DataRow(cells: [
-                          DataCell(_buildLifecycleBadge(h['from_status']?.toString() ?? h['previous_status']?.toString() ?? 'Unknown')),
-                          DataCell(_buildLifecycleBadge(h['to_status']?.toString() ?? h['new_status']?.toString() ?? 'Unknown')),
-                          DataCell(Text(h['changed_at']?.toString() ?? h['date_time']?.toString() ?? '', style: TextStyle(fontSize: 12, color: tokens.textPrimary))),
-                          DataCell(Text(h['reason']?.toString() ?? '', style: TextStyle(fontSize: 12, color: tokens.textSecondary))),
-                          DataCell(Text(h['changed_by']?.toString() ?? '', style: TextStyle(fontSize: 12, color: tokens.textSecondary))),
-                        ]);
-                      }).toList(),
-                    ),
-                  ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Future<void> _submitStatusChange(String clientId, {required String targetStatus}) async {
-    if (_statusReasonCtrl.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please provide an operational reason for the status transition.')),
-      );
-      return;
-    }
-
-    setState(() => _isSubmittingStatus = true);
-    try {
-      final api = ref.read(coApiServiceProvider);
-      await api.changeClientStatus(
-        clientId: clientId,
-        targetStatus: targetStatus,
-        reason: _statusReasonCtrl.text.trim(),
-      );
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Client status transitioned to $targetStatus successfully.')),
-        );
-        _statusReasonCtrl.clear();
-        // Invalidate portfolio and dossier
-        ref.invalidate(portfolioDataProvider);
-        final code = ref.read(selectedClientCodeProvider);
-        if (code != null) ref.invalidate(clientDossierDataProvider(code));
-      }
-    } catch (e) {
-      if (mounted) {
-        AppErrorFormatter.showErrorDialog(context, e);
-      }
-    } finally {
-      if (mounted) setState(() => _isSubmittingStatus = false);
-    }
-  }
-
-  Future<void> _showTransferClientDialog(
-    BuildContext context,
-    String clientId,
-    String clientName, {
-    String? currentBranchId,
-    String? currentOfficerId,
-  }) async {
-    final reasonCtrl = TextEditingController();
-    bool isSubmitting = false;
-    List<Map<String, dynamic>> branches = [];
-    List<Map<String, dynamic>> allOfficers = [];
-    List<Map<String, dynamic>> allGroups = [];
-    bool isLoadingOptions = true;
-    String? optionsError;
-    String? selectedBranchId = currentBranchId;
-    String? selectedOfficerId;
-    String? selectedGroupId;
-
-    await showIcareAdaptiveSheet<void>(
-      context: context,
-      barrierDismissible: false,
-      enablePeekSnap: false,
-      mobileHeightFactor: 0.88,
-      desktopConstraints: const BoxConstraints(maxWidth: 540, maxHeight: 680),
-      builder: (ctx, isDialog) => StatefulBuilder(
-        builder: (ctx, setDialogState) {
-          final tokens = IcareSurfaceTokens.of(ctx);
-          if (isLoadingOptions) {
-            WidgetsBinding.instance.addPostFrameCallback((_) async {
-              try {
-                final api = ref.read(coApiServiceProvider);
-                final opts = await api.getTransferOptions(branchId: currentBranchId);
-                if (ctx.mounted) {
-                  setDialogState(() {
-                    branches = List<Map<String, dynamic>>.from(opts['branches'] ?? []);
-                    allOfficers = List<Map<String, dynamic>>.from(opts['officers'] ?? []);
-                    allGroups = List<Map<String, dynamic>>.from(opts['groups'] ?? []);
-                    isLoadingOptions = false;
-                    if (selectedBranchId == null && branches.isNotEmpty) {
-                      selectedBranchId = branches.first['branch_id']?.toString();
-                    }
-                  });
-                }
-              } catch (e) {
-                if (ctx.mounted) {
-                  setDialogState(() {
-                    isLoadingOptions = false;
-                    optionsError = AppErrorDetails.from(e).message;
-                  });
-                }
-              }
-            });
-          }
-
-          final isInterBranch = selectedBranchId != null &&
-              currentBranchId != null &&
-              selectedBranchId!.toLowerCase() != currentBranchId.toLowerCase();
-
-          // Intra-branch officers (same branch, excluding the client's current officer)
-          final branchOfficers = allOfficers.where((o) =>
-            o['officer_id'] != null &&
-            o['officer_id'].toString().toLowerCase() != (currentOfficerId ?? '').toLowerCase() &&
-            (selectedBranchId == null ||
-             o['branch_id'] == null ||
-             o['branch_id'] == '' ||
-             o['branch_id'].toString().toLowerCase() == selectedBranchId!.toLowerCase())
-          ).toList();
-
-          final branchGroups = allGroups.where((g) =>
-            selectedBranchId == null ||
-            g['branch_id'] == null ||
-            g['branch_id'] == '' ||
-            g['branch_id'].toString().toLowerCase() == selectedBranchId!.toLowerCase()
-          ).toList();
-
-          return IcareSheetContainer(
-            isDialog: isDialog,
-            title: isDialog
-                ? (isInterBranch ? 'Initiate Inter-Branch Transfer' : 'Reassign Client Portfolio')
-                : (isInterBranch ? 'Branch Transfer' : 'Reassign Client'),
-            metaLabel: clientName,
-            icon: Icons.swap_horiz_rounded,
-            iconColor: tokens.infoDot,
-            iconBg: tokens.infoBg,
-            onClose: isSubmitting ? () {} : () => Navigator.of(ctx).pop(),
-            showCloseButton: !isSubmitting,
-            body: isLoadingOptions
-                ? const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 40),
-                    child: Center(child: CircularProgressIndicator()),
-                  )
-                : optionsError != null
-                    ? Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 20),
-                        child: Text('Failed to load transfer options: $optionsError', style: TextStyle(color: tokens.dangerText, fontSize: 13)),
-                      )
-                    : Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (isDialog) ...[
-                            Text(
-                              isInterBranch
-                                  ? 'Initiates an inter-branch transfer request requiring Area Manager sign-off. The destination Branch Manager will assign the client to a local Credit Officer and Solidarity Group upon acceptance.'
-                                  : 'Reassigns client and active loan records to another Credit Officer within this branch. Takes effect immediately upon confirmation.',
-                              style: TextStyle(fontSize: 12, color: tokens.textMuted, height: 1.4),
-                            ),
-                            const SizedBox(height: 16),
-                          ],
-
-                          // Destination Branch Dropdown
-                          Text('Destination Branch *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textSecondary)),
-                          const SizedBox(height: 6),
-                          DropdownButtonFormField<String>(
-                            isExpanded: true,
-                            value: branches.any((b) => b['branch_id'] == selectedBranchId) ? selectedBranchId : null,
-                            dropdownColor: tokens.surfaceElevated,
-                            style: TextStyle(fontSize: 13, color: tokens.textPrimary),
-                            decoration: InputDecoration(
-                              filled: true,
-                              fillColor: tokens.surfaceSubtle,
-                              border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                              enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                              hintText: 'Select destination branch',
-                              hintStyle: TextStyle(color: tokens.textMuted),
-                            ),
-                            items: branches.map((b) => DropdownMenuItem<String>(
-                              value: b['branch_id']?.toString(),
-                              child: Text(
-                                b['branch_id']?.toString().toLowerCase() == (currentBranchId ?? '').toLowerCase()
-                                    ? '${b['name']} (Current Branch - Intra-Branch)'
-                                    : (b['name']?.toString() ?? 'Branch'),
-                                style: TextStyle(color: tokens.textPrimary),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            )).toList(),
-                            onChanged: (val) {
-                              setDialogState(() {
-                                selectedBranchId = val;
-                                selectedOfficerId = null;
-                                selectedGroupId = null;
-                              });
-                            },
-                          ),
-                          const SizedBox(height: 14),
-
-                          // IF INTER-BRANCH: Show Info Guidance Card (No Destination Officer or Group dropdowns)
-                          if (isInterBranch) ...[
-                            Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: tokens.infoBg,
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: tokens.infoBorder),
-                              ),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Icon(Icons.info_outline_rounded, color: tokens.infoText, size: 18),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Text(
-                                      isDialog
-                                          ? 'Inter-Branch Relocation Protocol: The receiving Branch Manager will assign the client to an existing local Credit Officer and Solidarity Group in their branch once this transfer is approved by the Area Manager.'
-                                          : 'Requires AM sign-off; destination BM assigns CO.',
-                                      style: TextStyle(fontSize: 12, color: tokens.infoText, height: 1.4),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                          ] else ...[
-                            // INTRA-BRANCH: Destination Credit Officer Dropdown
-                            Text('Destination Credit Officer *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textSecondary)),
-                            const SizedBox(height: 6),
-                            DropdownButtonFormField<String>(
-                              isExpanded: true,
-                              value: branchOfficers.any((o) => o['officer_id'] == selectedOfficerId) ? selectedOfficerId : null,
-                              dropdownColor: tokens.surfaceElevated,
-                              style: TextStyle(fontSize: 13, color: tokens.textPrimary),
-                              decoration: InputDecoration(
-                                filled: true,
-                                fillColor: tokens.surfaceSubtle,
-                                border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                                enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                hintText: 'Select destination credit officer',
-                                hintStyle: TextStyle(color: tokens.textMuted),
-                              ),
-                              items: branchOfficers.map((o) => DropdownMenuItem<String>(
-                                value: o['officer_id']?.toString(),
-                                child: Text(o['name']?.toString() ?? 'Credit Officer', style: TextStyle(color: tokens.textPrimary), overflow: TextOverflow.ellipsis),
-                              )).toList(),
-                              onChanged: (val) {
-                                setDialogState(() => selectedOfficerId = val);
-                              },
-                            ),
-                            const SizedBox(height: 14),
-
-                            // Destination Solidarity Group Dropdown (Optional)
-                            Text('Destination Solidarity Group (Optional)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textSecondary)),
-                            const SizedBox(height: 6),
-                            DropdownButtonFormField<String>(
-                              isExpanded: true,
-                              value: selectedGroupId,
-                              dropdownColor: tokens.surfaceElevated,
-                              style: TextStyle(fontSize: 13, color: tokens.textPrimary),
-                              decoration: InputDecoration(
-                                filled: true,
-                                fillColor: tokens.surfaceSubtle,
-                                border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                                enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                hintText: 'Select solidarity group',
-                                hintStyle: TextStyle(color: tokens.textMuted),
-                              ),
-                              items: [
-                                DropdownMenuItem<String>(
-                                  value: null,
-                                  child: Text('None / Direct Client (Ungrouped)', style: TextStyle(color: tokens.textMuted)),
-                                ),
-                                ...branchGroups.map((g) => DropdownMenuItem<String>(
-                                  value: g['group_id']?.toString(),
-                                  child: Text(g['name']?.toString() ?? 'Group', style: TextStyle(color: tokens.textPrimary), overflow: TextOverflow.ellipsis),
-                                )),
-                              ],
-                              onChanged: (val) => setDialogState(() => selectedGroupId = val),
-                            ),
-                            const SizedBox(height: 14),
-                          ],
-
-                          // Transfer Reason
-                          Text('Transfer Reason *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textSecondary)),
-                          const SizedBox(height: 6),
-                          TextField(
-                            controller: reasonCtrl,
-                            maxLines: 2,
-                            style: TextStyle(color: tokens.textPrimary),
-                            decoration: InputDecoration(
-                              filled: true,
-                              fillColor: tokens.surfaceSubtle,
-                              hintText: isDialog
-                                  ? 'Enter business justification for client portfolio transfer'
-                                  : 'Reason for transfer',
-                              hintStyle: TextStyle(color: tokens.textMuted),
-                              border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                              enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                            ),
-                          ),
-                        ],
-                      ),
-            secondaryAction: OutlinedButton(
-              onPressed: isSubmitting ? null : () => Navigator.of(ctx).pop(),
-              style: IcareSheetContainer.secondaryButtonStyle(tokens, isDialog: isDialog),
-              child: const Text('Cancel'),
-            ),
-            primaryAction: ElevatedButton(
-              style: IcareSheetContainer.primaryButtonStyle(
-                tokens,
-                backgroundColor: const Color(0xFF1D4ED8),
-                isDialog: isDialog,
-              ),
-              onPressed: (isSubmitting || isLoadingOptions || selectedBranchId == null || (!isInterBranch && selectedOfficerId == null))
-                  ? null
-                  : () async {
-                      final rText = reasonCtrl.text.trim();
-                      if (rText.isEmpty) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Please provide a reason for the transfer.')),
-                        );
-                        return;
-                      }
-                      setDialogState(() => isSubmitting = true);
-                      try {
-                        final api = ref.read(coApiServiceProvider);
-                        final res = await api.transferClient(
-                          clientId: clientId,
-                          toBranchId: selectedBranchId!,
-                          toOfficerId: isInterBranch ? null : selectedOfficerId,
-                          toGroupId: isInterBranch ? null : selectedGroupId,
-                          reason: rText,
-                        );
-                        if (!ctx.mounted) return;
-                        Navigator.of(ctx).pop();
-                        if (!mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(res['message'] ?? 'Transfer processed successfully!', style: const TextStyle(color: Colors.white)),
-                            backgroundColor: const Color(0xFF15803D),
-                          ),
-                        );
-                        ref.invalidate(portfolioDataProvider);
-                        final code = ref.read(selectedClientCodeProvider);
-                        if (code != null) ref.invalidate(clientDossierDataProvider(code));
-                      } catch (err) {
-                        if (ctx.mounted) {
-                          setDialogState(() => isSubmitting = false);
-                          AppErrorFormatter.showErrorDialog(ctx, err);
-                        }
-                      }
-                    },
-              child: isSubmitting
-                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : Text(
-                      isInterBranch
-                          ? (isDialog ? 'Submit for AM Sign-Off' : 'Submit Request')
-                          : (isDialog ? 'Reassign Client Portfolio' : 'Reassign'),
-                    ),
-            ),
-          );
-        },
-      ),
     );
   }
 
@@ -6282,765 +4484,5 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
     );
   }
 
-  // 7. Audit Trail Subtab
-  Widget _buildAuditTrailSubtab(List<dynamic> auditTrail) {
-    final tokens = IcareSurfaceTokens.of(context);
-    if (auditTrail.isEmpty) {
-      return Container(
-        padding: const EdgeInsets.all(24),
-        decoration: BoxDecoration(color: tokens.surface, borderRadius: BorderRadius.circular(8), border: Border.all(color: tokens.borderSubtle)),
-        child: Center(child: Text('No compliance audit records found for this client account.', style: TextStyle(color: tokens.textMuted))),
-      );
-    }
-
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(color: tokens.surface, borderRadius: BorderRadius.circular(8), border: Border.all(color: tokens.borderSubtle)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text('Immutable Compliance Audit Trail', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: tokens.textPrimary)),
-              Text('${auditTrail.length} Audit Entries', style: TextStyle(fontSize: 12, color: tokens.textMuted, fontWeight: FontWeight.w600)),
-            ],
-          ),
-          const SizedBox(height: 16),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              if (IcareSpacing.isMobile(context)) {
-                return Column(
-                  children: auditTrail.map((a) {
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 10),
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: tokens.surfaceElevated,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: tokens.borderSubtle),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: tokens.infoBg,
-                                  borderRadius: BorderRadius.circular(6),
-                                  border: Border.all(color: tokens.infoBorder),
-                                ),
-                                child: Text(
-                                  a['action']?.toString() ?? 'Action',
-                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: tokens.infoText),
-                                ),
-                              ),
-                              Text(
-                                (a['timestamp'] ?? a['created_at'])?.toString() ?? '',
-                                style: TextStyle(fontSize: 11, color: tokens.textMuted),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            (a['details'] ?? a['description'])?.toString() ?? 'No details logged',
-                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: tokens.textPrimary),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            'By: ${a['performed_by'] ?? a['user_id'] ?? "System"} · Entity: ${a['entity'] ?? a['table_name'] ?? "Client"}',
-                            style: TextStyle(fontSize: 11, color: tokens.textMuted),
-                          ),
-                        ],
-                      ),
-                    );
-                  }).toList(),
-                );
-              }
-
-              return CoControlledHorizontalScroll(
-                child: DataTable(
-                    headingRowColor: WidgetStateProperty.all(tokens.surfaceSubtle),
-                    headingTextStyle: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: tokens.textSecondary),
-                    dataTextStyle: TextStyle(fontSize: 12, color: tokens.textPrimary),
-                    columns: const [
-                      DataColumn(label: Text('Timestamp')),
-                      DataColumn(label: Text('Action')),
-                      DataColumn(label: Text('Entity')),
-                      DataColumn(label: Text('Performed By')),
-                      DataColumn(label: Text('Details')),
-                    ],
-                    rows: auditTrail.map((a) {
-                      return DataRow(cells: [
-                        DataCell(Text((a['timestamp'] ?? a['created_at'])?.toString() ?? '', style: TextStyle(fontSize: 12, color: tokens.textSecondary))),
-                        DataCell(Text(a['action']?.toString() ?? '', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: tokens.textPrimary))),
-                        DataCell(Text((a['entity'] ?? a['table_name'])?.toString() ?? '', style: TextStyle(fontSize: 12, color: tokens.textSecondary))),
-                        DataCell(Text((a['performed_by'] ?? a['user_id'])?.toString() ?? '', style: TextStyle(fontSize: 12, color: tokens.textSecondary))),
-                        DataCell(Text((a['details'] ?? a['description'])?.toString() ?? '', style: TextStyle(fontSize: 12, color: tokens.textPrimary))),
-                      ]);
-                    }).toList(),
-                  ),
-                );
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildLoanScheduleSubtab(List<dynamic> loanSchedule) {
-    final tokens = IcareSurfaceTokens.of(context);
-    final isMobile = IcareSpacing.isMobile(context);
-    final totalInstallments = loanSchedule.length;
-    final paidCount = loanSchedule.where((s) => (s['status']?.toString() ?? '').toLowerCase() == 'paid').length;
-    final overdueCount = loanSchedule.where((s) => (s['status']?.toString() ?? '').toLowerCase() == 'overdue').length;
-    final totDue = loanSchedule.fold<double>(0.0, (sum, s) => sum + ((s['total_due'] as num?)?.toDouble() ?? 0.0));
-    final totPaid = loanSchedule.fold<double>(0.0, (sum, s) => sum + ((s['paid_amount'] as num?)?.toDouble() ?? 0.0));
-    final totRem = loanSchedule.fold<double>(0.0, (sum, s) => sum + ((s['remaining_due'] as num?)?.toDouble() ?? 0.0));
-
-    return Container(
-      padding: EdgeInsets.all(isMobile ? 12 : 20),
-      decoration: BoxDecoration(
-        color: tokens.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: tokens.borderSubtle),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.calendar_month_outlined, size: 18, color: tokens.brandPrimary),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  'Repayment Schedule & Installments',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: tokens.textPrimary),
-                ),
-              ),
-            ],
-          ),
-          SizedBox(height: isMobile ? 12 : 16),
-          if (isMobile)
-            Column(
-              children: [
-                Row(
-                  children: [
-                    Expanded(child: _buildSmallMetricCard('Installments', '$totalInstallments ($paidCount Paid)', tokens.infoDot)),
-                    const SizedBox(width: 8),
-                    Expanded(child: _buildSmallMetricCard('Overdue', '$overdueCount Items', overdueCount > 0 ? tokens.dangerDot : tokens.brandPrimary)),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(child: _buildSmallMetricCard('Scheduled', CurrencyFormatter.formatNaira(totDue), tokens.textPrimary)),
-                    const SizedBox(width: 8),
-                    Expanded(child: _buildSmallMetricCard('Paid to Date', CurrencyFormatter.formatNaira(totPaid), tokens.brandPrimary)),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: _buildSmallMetricCard('Remaining Due', CurrencyFormatter.formatNaira(totRem), totRem > 0 ? tokens.dangerDot : tokens.brandPrimary),
-                ),
-              ],
-            )
-          else
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                SizedBox(width: 155, child: _buildSmallMetricCard('Installments', '$totalInstallments Total ($paidCount Paid)', tokens.infoDot)),
-                SizedBox(width: 155, child: _buildSmallMetricCard('Overdue Items', '$overdueCount Overdue', overdueCount > 0 ? tokens.dangerDot : tokens.brandPrimary)),
-                SizedBox(width: 175, child: _buildSmallMetricCard('Scheduled Total', CurrencyFormatter.formatNaira(totDue), tokens.textPrimary)),
-                SizedBox(width: 175, child: _buildSmallMetricCard('Paid to Date', CurrencyFormatter.formatNaira(totPaid), tokens.brandPrimary)),
-                SizedBox(width: 175, child: _buildSmallMetricCard('Remaining Due', CurrencyFormatter.formatNaira(totRem), totRem > 0 ? tokens.dangerDot : tokens.brandPrimary)),
-              ],
-            ),
-          const SizedBox(height: 14),
-          if (loanSchedule.isEmpty)
-            Center(
-              child: Padding(
-                padding: EdgeInsets.all(isMobile ? 16 : 24),
-                child: Text(
-                  isMobile
-                      ? 'No schedule records.'
-                      : 'No repayment schedule records found for this client.',
-                  style: TextStyle(color: tokens.textMuted),
-                ),
-              ),
-            )
-          else if (isMobile)
-            Column(
-              children: loanSchedule.map((row) {
-                final st = row['status']?.toString() ?? 'Pending';
-                final stLower = st.toLowerCase();
-                Color badgeBg = tokens.surfaceSubtle;
-                Color badgeFg = tokens.textSecondary;
-                if (stLower == 'paid') {
-                  badgeBg = tokens.successBg;
-                  badgeFg = tokens.successText;
-                } else if (stLower == 'overdue') {
-                  badgeBg = tokens.dangerBg;
-                  badgeFg = tokens.dangerText;
-                } else if (stLower == 'partial') {
-                  badgeBg = tokens.warningBg;
-                  badgeFg = tokens.warningText;
-                }
-                final totalDue = (row['total_due'] as num?)?.toDouble() ?? 0.0;
-                final paid = (row['paid_amount'] as num?)?.toDouble() ?? 0.0;
-                final rem = (row['remaining_due'] as num?)?.toDouble() ?? 0.0;
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: tokens.surfaceSubtle,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: tokens.borderSubtle),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '#${row['installment_number'] ?? ''} · ${row['product_name']?.toString() ?? 'Loan'}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: tokens.textPrimary),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  'Due ${row['due_date']?.toString() ?? ''}',
-                                  style: TextStyle(fontSize: 11, color: tokens.textMuted),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Text(
-                                CurrencyFormatter.formatNaira(totalDue),
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w800,
-                                  color: tokens.textPrimary,
-                                  fontFeatures: const [FontFeature.tabularFigures()],
-                                ),
-                              ),
-                              const SizedBox(height: 3),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                decoration: BoxDecoration(color: badgeBg, borderRadius: BorderRadius.circular(10)),
-                                child: Text(st, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: badgeFg)),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Flexible(
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.centerLeft,
-                              child: Text(
-                                'Paid: ${CurrencyFormatter.formatNaira(paid)}',
-                                maxLines: 1,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: tokens.brandPrimary,
-                                  fontFeatures: const [FontFeature.tabularFigures()],
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.centerRight,
-                              child: Text(
-                                'Rem: ${CurrencyFormatter.formatNaira(rem)}',
-                                maxLines: 1,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: rem > 0 ? tokens.dangerText : tokens.brandPrimary,
-                                  fontFeatures: const [FontFeature.tabularFigures()],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                );
-              }).toList(),
-            )
-          else
-            CoControlledHorizontalScroll(
-              child: DataTable(
-                  headingRowColor: WidgetStateProperty.all(tokens.surfaceSubtle),
-                  headingTextStyle: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: tokens.textSecondary),
-                  dataTextStyle: TextStyle(fontSize: 12, color: tokens.textPrimary),
-                  columns: const [
-                    DataColumn(numeric: true, label: Text('#')),
-                    DataColumn(label: Text('Product')),
-                    DataColumn(label: Text('Due Date')),
-                    DataColumn(numeric: true, label: Text('Principal (₦)')),
-                    DataColumn(numeric: true, label: Text('Interest (₦)')),
-                    DataColumn(numeric: true, label: Text('Total Due (₦)')),
-                    DataColumn(numeric: true, label: Text('Paid (₦)')),
-                    DataColumn(numeric: true, label: Text('Remaining (₦)')),
-                    DataColumn(label: Text('Status')),
-                  ],
-                  rows: loanSchedule.map((row) {
-                    final st = row['status']?.toString() ?? 'Pending';
-                    final stLower = st.toLowerCase();
-                    Color badgeBg = tokens.surfaceSubtle;
-                    Color badgeFg = tokens.textSecondary;
-                    if (stLower == 'paid') {
-                      badgeBg = tokens.successBg;
-                      badgeFg = tokens.successText;
-                    } else if (stLower == 'overdue') {
-                      badgeBg = tokens.dangerBg;
-                      badgeFg = tokens.dangerText;
-                    } else if (stLower == 'partial') {
-                      badgeBg = tokens.warningBg;
-                      badgeFg = tokens.warningText;
-                    }
-                    final rem = (row['remaining_due'] as num?)?.toDouble() ?? 0.0;
-                    return DataRow(
-                      cells: [
-                        DataCell(Text('${row['installment_number'] ?? ''}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textPrimary))),
-                        DataCell(Text(row['product_name']?.toString() ?? 'Loan', style: TextStyle(fontSize: 12, color: tokens.textPrimary))),
-                        DataCell(Text(row['due_date']?.toString() ?? '', style: TextStyle(fontSize: 12, color: tokens.textSecondary))),
-                        DataCell(Text(CurrencyFormatter.formatNaira((row['principal_due'] as num?)?.toDouble() ?? 0.0), style: TextStyle(fontSize: 12, color: tokens.textPrimary))),
-                        DataCell(Text(CurrencyFormatter.formatNaira((row['interest_due'] as num?)?.toDouble() ?? 0.0), style: TextStyle(fontSize: 12, color: tokens.textPrimary))),
-                        DataCell(Text(CurrencyFormatter.formatNaira((row['total_due'] as num?)?.toDouble() ?? 0.0), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textPrimary))),
-                        DataCell(Text(CurrencyFormatter.formatNaira((row['paid_amount'] as num?)?.toDouble() ?? 0.0), style: TextStyle(fontSize: 12, color: tokens.brandPrimary, fontWeight: FontWeight.w600))),
-                        DataCell(Text(CurrencyFormatter.formatNaira(rem), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: rem > 0 ? tokens.dangerText : tokens.brandPrimary))),
-                        DataCell(
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(color: badgeBg, borderRadius: BorderRadius.circular(12)),
-                            child: Text(st, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: badgeFg)),
-                          ),
-                        ),
-                      ],
-                    );
-                  }).toList(),
-                ),
-              ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildRiskRatingSubtab(
-    Map<String, dynamic> riskRating, {
-    Map<String, dynamic> creditHistory = const {},
-    List<dynamic> recoveryHistory = const [],
-  }) {
-    final tokens = IcareSurfaceTokens.of(context);
-    if (riskRating.isEmpty && creditHistory.isEmpty && recoveryHistory.isEmpty) {
-      return Container(
-        padding: const EdgeInsets.all(24),
-        decoration: BoxDecoration(
-          color: tokens.surface,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: tokens.borderSubtle),
-        ),
-        child: Center(
-          child: Text(
-            IcareSpacing.isMobile(context)
-                ? 'No risk rating data.'
-                : 'No behavioral risk rating telemetry available yet for this client.',
-            style: TextStyle(color: tokens.textMuted),
-          ),
-        ),
-      );
-    }
-
-    final Widget? primaryRiskWidget = riskRating.isEmpty
-        ? null
-        : _buildPrimaryRiskRatingCard(tokens, riskRating);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (primaryRiskWidget != null) ...[
-          primaryRiskWidget,
-          const SizedBox(height: 16),
-        ],
-        if (creditHistory.isNotEmpty) ...[
-          _buildCreditHistoryCard(tokens, creditHistory),
-          const SizedBox(height: 16),
-        ],
-        _buildDossierOverdueRecoveryCard(tokens, recoveryHistory),
-      ],
-    );
-  }
-
-  Widget _buildPrimaryRiskRatingCard(
-      IcareSurfaceTokens tokens, Map<String, dynamic> riskRating) {
-
-    final tier = riskRating['rating_tier']?.toString() ?? 'D';
-    final label = riskRating['rating_label']?.toString() ?? 'Unrated';
-    final scoreBand = riskRating['rating_score']?.toString() ?? 'NEW';
-    final compPct = (riskRating['compliance_pct'] as num?)?.toDouble() ?? 0.0;
-    final adjScore = (riskRating['adjusted_score'] as num?)?.toDouble() ?? 0.0;
-    final paidM = (riskRating['paid_meetings'] as num?)?.toInt() ?? 0;
-    final partM = (riskRating['part_payment_meetings'] as num?)?.toInt() ?? 0;
-    final missedM = (riskRating['missed_meetings'] as num?)?.toInt() ?? 0;
-    final consecMissed = (riskRating['consecutive_missed'] as num?)?.toInt() ?? 0;
-    final totExp = (riskRating['total_expected'] as num?)?.toDouble() ?? 0.0;
-    final totPaid = (riskRating['total_paid'] as num?)?.toDouble() ?? 0.0;
-    final completed = (riskRating['loans_completed'] as num?)?.toInt() ?? 0;
-    final overdueBal = (riskRating['overdue_balance'] as num?)?.toDouble() ?? 0.0;
-    final recMax = (riskRating['recommended_max_loan'] as num?)?.toDouble() ?? 0.0;
-    final upgradeOk = riskRating['eligible_for_upgrade'] == true;
-
-    Color tierColor = tokens.brandPrimary;
-    Color tierBg = tokens.brandSoftBg;
-    if (tier == 'B') {
-      tierColor = tokens.warningText;
-      tierBg = tokens.warningBg;
-    } else if (tier == 'C' || tier == 'D') {
-      tierColor = tokens.dangerText;
-      tierBg = tokens.dangerBg;
-    }
-
-    final payRatio = totExp > 0 ? (totPaid / totExp).clamp(0.0, 1.0) : 0.0;
-
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: tokens.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: tokens.borderSubtle),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  color: tierBg,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: tierColor.withValues(alpha: 0.35)),
-                ),
-                child: Center(
-                  child: Text(
-                    tier,
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: tierColor),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '$label ($scoreBand)',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: tokens.textPrimary),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Adjusted Score: ${adjScore.toStringAsFixed(1)} · Raw Compliance: ${compPct.toStringAsFixed(1)}%',
-                      style: TextStyle(fontSize: 12, color: tokens.textMuted),
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                  color: upgradeOk ? tokens.successBg : tokens.warningBg,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: upgradeOk ? tokens.successBorder : tokens.warningBorder),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      upgradeOk ? Icons.check_circle_outline : Icons.pause_circle_outline,
-                      size: 14,
-                      color: upgradeOk ? tokens.successText : tokens.warningText,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      upgradeOk ? 'Eligible for Loan Upgrade' : 'Upgrade Hold',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: upgradeOk ? tokens.successText : tokens.warningText,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Divider(color: tokens.borderSubtle),
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              SizedBox(width: 185, child: _buildKpiCard('Recommended Cap', CurrencyFormatter.formatNaira(recMax), 'Based on credit behavior', tokens.brandPrimary, icon: Icons.workspace_premium_outlined)),
-              SizedBox(width: 155, child: _buildSmallMetricCard('Paid Meetings', '$paidM Full', tokens.brandPrimary)),
-              SizedBox(width: 155, child: _buildSmallMetricCard('Part Payments', '$partM Partial', tokens.warningDot)),
-              SizedBox(width: 155, child: _buildSmallMetricCard('Missed Meetings', '$missedM Missed', missedM > 0 ? tokens.dangerDot : tokens.brandPrimary)),
-              SizedBox(width: 165, child: _buildSmallMetricCard('Consecutive Missed', '$consecMissed Streak', consecMissed > 0 ? tokens.dangerDot : tokens.textMuted)),
-              SizedBox(width: 155, child: _buildSmallMetricCard('Loans Completed', '$completed Settled', tokens.infoDot)),
-              SizedBox(width: 175, child: _buildSmallMetricCard('Overdue Balance', CurrencyFormatter.formatNaira(overdueBal), overdueBal > 0 ? tokens.dangerDot : tokens.brandPrimary)),
-            ],
-          ),
-          const SizedBox(height: 18),
-          Text(
-            'Cumulative Collection Progress (${CurrencyFormatter.formatNaira(totPaid)} / ${CurrencyFormatter.formatNaira(totExp)})',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textSecondary),
-          ),
-          const SizedBox(height: 8),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: LinearProgressIndicator(
-              value: payRatio,
-              minHeight: 10,
-              backgroundColor: tokens.borderSubtle,
-              color: tierColor,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCreditHistoryCard(
-      IcareSurfaceTokens tokens, Map<String, dynamic> ch) {
-    final qAction = (ch['qualification_action'] ?? 'REPEAT').toString().toUpperCase();
-    final grade = (ch['risk_grade'] ?? 'A').toString();
-    final mult = (ch['eligibility_multiplier'] as num?)?.toDouble() ?? 1.0;
-    final missedCnt = (ch['historical_missed_count'] as num?)?.toInt() ?? 0;
-    final defFlags = (ch['past_defaulter_flags'] as num?)?.toInt() ?? 0;
-    final recCnt = (ch['historical_recovered_count'] as num?)?.toInt() ?? 0;
-    final recAmt = (ch['historical_recovered_amount'] as num?)?.toDouble() ?? 0.0;
-    final completed = (ch['loans_completed'] as num?)?.toInt() ?? 0;
-    final onTimePct = (ch['on_time_pct'] as num?)?.toDouble() ?? 100.0;
-    final recommendation = ch['recommendation']?.toString() ?? '';
-
-    final variant = qAction == 'UPGRADE'
-        ? IcareBadgeVariant.success
-        : (qAction == 'DOWNGRADE'
-            ? IcareBadgeVariant.warning
-            : (qAction == 'NOT_QUALIFIED'
-                ? IcareBadgeVariant.danger
-                : IcareBadgeVariant.info));
-    final actionLabel = qAction == 'NOT_QUALIFIED'
-        ? 'Not Qualified'
-        : '${qAction[0]}${qAction.substring(1).toLowerCase()} (${mult.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}x)';
-
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: tokens.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: tokens.borderSubtle),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 10,
-            runSpacing: 6,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Permanent Borrower Credit History',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: tokens.textPrimary),
-                  ),
-                  if (!IcareSpacing.isMobile(context))
-                    Text(
-                      'Cumulative repayment track record across all prior and current loans',
-                      style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
-                    ),
-                ],
-              ),
-              IcareStatusBadge(
-                label: '$actionLabel • Grade $grade',
-                variant: variant,
-                showDot: false,
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              SizedBox(
-                width: 155,
-                child: _buildSmallMetricCard('On-Time Rate', '${onTimePct.toStringAsFixed(1)}%', tokens.brandPrimary),
-              ),
-              SizedBox(
-                width: 155,
-                child: _buildSmallMetricCard('Loans Completed', '$completed Settled', tokens.infoDot),
-              ),
-              SizedBox(
-                width: 155,
-                child: _buildSmallMetricCard(
-                  'Past Missed',
-                  '$missedCnt Meetings',
-                  missedCnt > 0 ? tokens.warningDot : tokens.successDot,
-                ),
-              ),
-              SizedBox(
-                width: 175,
-                child: _buildSmallMetricCard(
-                  'Recovered Arrears',
-                  '$recCnt (${CurrencyFormatter.formatNaira(recAmt)})',
-                  tokens.infoText,
-                ),
-              ),
-              SizedBox(
-                width: 165,
-                child: _buildSmallMetricCard(
-                  'Past Default Flags',
-                  '$defFlags Flags',
-                  defFlags > 0 ? tokens.dangerDot : tokens.successDot,
-                ),
-              ),
-            ],
-          ),
-          if (recommendation.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text(
-              'Underwriting Guidance: $recommendation',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textSecondary),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDossierOverdueRecoveryCard(
-      IcareSurfaceTokens tokens, List<dynamic> recoveryHistory) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: tokens.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: tokens.borderSubtle),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.restore_outlined, size: 18, color: tokens.brandPrimary),
-              const SizedBox(width: 8),
-              Text(
-                'Overdue Recovery History (${recoveryHistory.length})',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: tokens.textPrimary),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          if (recoveryHistory.isEmpty)
-            Text(
-              'No overdue recovery events recorded for this borrower.',
-              style: TextStyle(fontSize: 12, color: tokens.textMuted),
-            )
-          else
-            Column(
-              children: recoveryHistory.map((raw) {
-                final rec = raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
-                final dt = rec['recovery_date']?.toString() ?? '';
-                final rType = rec['recovery_type']?.toString().toUpperCase() ?? 'PARTIAL_RECOVERY';
-                final isFull = rType == 'FULL_RECOVERY';
-                final recAmt = (rec['recovered_amount'] as num?)?.toDouble() ?? 0.0;
-                final ovBefore = (rec['overdue_before'] as num?)?.toDouble() ?? 0.0;
-                final ovAfter = (rec['overdue_after'] as num?)?.toDouble() ?? 0.0;
-                final notes = rec['notes']?.toString() ?? '';
-
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: tokens.surfaceSubtle,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: tokens.borderSubtle),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(
-                            dt.isNotEmpty ? dt.substring(0, dt.length > 10 ? 10 : dt.length) : '-',
-                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
-                          ),
-                          IcareStatusBadge(
-                            label: isFull ? 'Full Recovery' : 'Partial Recovery',
-                            variant: isFull ? IcareBadgeVariant.success : IcareBadgeVariant.warning,
-                            showDot: false,
-                          ),
-                          Text(
-                            CurrencyFormatter.formatNaira(recAmt),
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800,
-                              color: tokens.brandPrimary,
-                              fontFeatures: const [FontFeature.tabularFigures()],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Arrears Reduced: ${CurrencyFormatter.formatNaira(ovBefore)} -> ${CurrencyFormatter.formatNaira(ovAfter)}${notes.isNotEmpty ? ' • $notes' : ''}',
-                        style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
-                      ),
-                    ],
-                  ),
-                );
-              }).toList(),
-            ),
-        ],
-      ),
-    );
-  }
 }
 

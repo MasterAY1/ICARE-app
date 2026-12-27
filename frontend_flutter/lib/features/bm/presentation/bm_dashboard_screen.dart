@@ -25,6 +25,7 @@ import '../../../core/widgets/icare_grouped_list_card.dart';
 import '../../../core/widgets/icare_metric_card.dart';
 import '../../../core/widgets/icare_sheet_container.dart';
 import '../../../core/widgets/icare_status_badge.dart';
+import '../../shared/presentation/widgets/client_dossier_eligibility_sheet.dart';
 
 TextStyle bmTabularStyle({
   double fontSize = 13,
@@ -2167,14 +2168,52 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                pl.clientName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 13.5,
-                                  color: tokens.textPrimary,
+                              InkWell(
+                                key: Key('bm_loan_client_btn_${pl.loanId}'),
+                                onTap: pl.clientCode.isEmpty
+                                    ? null
+                                    : () {
+                                        IcareFluidMotion.selectionHaptic(!IcareFluidMotion.isReduced(context));
+                                        showClientDossierEligibilitySheet(
+                                          context: context,
+                                          ref: ref,
+                                          clientCode: pl.clientCode,
+                                          clientName: pl.clientName,
+                                          requestedAmount: pl.loanAmount,
+                                          requestedProduct: pl.loanProduct,
+                                          showFullDossierButton: true,
+                                        );
+                                      },
+                                borderRadius: BorderRadius.circular(6),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 1),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          pl.clientName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 13.5,
+                                            color: pl.clientCode.isNotEmpty
+                                                ? tokens.brandPrimary
+                                                : tokens.textPrimary,
+                                          ),
+                                        ),
+                                      ),
+                                      if (pl.clientCode.isNotEmpty) ...[
+                                        const SizedBox(width: 4),
+                                        Icon(
+                                          Icons.arrow_outward_rounded,
+                                          size: 13,
+                                          color: tokens.brandPrimary,
+                                        ),
+                                      ],
+                                    ],
+                                  ),
                                 ),
                               ),
                               const SizedBox(height: 1.5),
@@ -2322,7 +2361,60 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
                           Row(
                             children: [
                               Flexible(
-                                child: Text(pl.clientName, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: tokens.textPrimary)),
+                                child: Tooltip(
+                                  message: pl.clientCode.isNotEmpty ? 'View eligibility dossier' : '',
+                                  child: InkWell(
+                                    key: Key('bm_loan_client_btn_${pl.loanId}'),
+                                    onTap: pl.clientCode.isEmpty
+                                        ? null
+                                        : () {
+                                            IcareFluidMotion.selectionHaptic(!IcareFluidMotion.isReduced(context));
+                                            showClientDossierEligibilitySheet(
+                                              context: context,
+                                              ref: ref,
+                                              clientCode: pl.clientCode,
+                                              clientName: pl.clientName,
+                                              requestedAmount: pl.loanAmount,
+                                              requestedProduct: pl.loanProduct,
+                                              showFullDossierButton: true,
+                                            );
+                                          },
+                                    borderRadius: BorderRadius.circular(6),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Flexible(
+                                            child: Text(
+                                              pl.clientName,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontWeight: FontWeight.w700,
+                                                fontSize: 14,
+                                                color: pl.clientCode.isNotEmpty
+                                                    ? tokens.brandPrimary
+                                                    : tokens.textPrimary,
+                                                decoration: pl.clientCode.isNotEmpty
+                                                    ? TextDecoration.underline
+                                                    : TextDecoration.none,
+                                                decorationColor: tokens.brandPrimary.withValues(alpha: 0.4),
+                                              ),
+                                            ),
+                                          ),
+                                          if (pl.clientCode.isNotEmpty) ...[
+                                            const SizedBox(width: 4),
+                                            Icon(
+                                              Icons.arrow_outward_rounded,
+                                              size: 13,
+                                              color: tokens.brandPrimary,
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ),
                               const SizedBox(width: 8),
                               Container(

@@ -204,7 +204,6 @@ class CoCashbookProjectionBuilder:
             CONTINGENCY_RESERVE_CODE,
         )
         savings_withdrawal = laps_returns = bank_deposit = bank_withdrawal = product_withdrawal = 0.0
-        contingency_out = 0.0
         weekly_active = weekly_24_active = daily_active_60d = daily_active_120d = monthly_active = 0.0
         finance_loan_principal = asset_loan_principal = 0.0
         office_expenses = 0.0
@@ -483,8 +482,6 @@ class CoCashbookProjectionBuilder:
                     CoCashbookProjectionBuilder.apply_fee_bucket(fee_buckets, b_key, amount)
                 elif event_type == "ContingencyCollectedCash":
                     contingency += amount
-                elif event_type in ("ContingencyRemittedReversed", "ContingencyRemitted_Reversed"):
-                    contingency_out -= amount
 
                 elif event_type == "BankWithdrawn":
                     bank_withdrawal += amount
@@ -540,8 +537,6 @@ class CoCashbookProjectionBuilder:
                     CoCashbookProjectionBuilder.apply_fee_bucket(fee_buckets, b_key, -amount)
                 elif event_type in ("ContingencyCollectedCash_Reversed", "ContingencyCollectedReversed"):
                     contingency -= amount
-                elif event_type == "ContingencyRemitted":
-                    contingency_out += amount
                 elif event_type == "ExpenseRecorded":
                     if ("ExpenseRecorded", ev_id) not in processed_exp_events:
                         sub_c = str(ev_payload.get("sub_account_code") or "")
@@ -624,7 +619,7 @@ class CoCashbookProjectionBuilder:
         total_outflows = (
             product_withdrawal +
             weekly_active + weekly_24_active + daily_active + monthly_active +
-            contingency_out + staff_salaries + office_expenses + bank_deposit + laps_returns
+            staff_salaries + office_expenses + bank_deposit + laps_returns
         )
         closing_balance = total_inflows - total_outflows
 
@@ -683,7 +678,6 @@ class CoCashbookProjectionBuilder:
             "bank_deposit": bank_deposit,
             "bank_withdrawal": bank_withdrawal,
             "product_withdrawal": product_withdrawal,
-            "contingency_out": contingency_out,
             "total_inflows": total_inflows,
             "total_outflows": total_outflows,
             "closing_balance": closing_balance,

@@ -183,7 +183,7 @@ def get_co_cashbook(
                 pass
 
     bf_cash = t_sav = t_r12w = t_r24w = t_r60d = t_r120d = t_rmth = t_cont = t_bwd = t_asale = t_app = t_pb = t_bon = t_cfd = 0.0
-    t_d11 = t_d20 = t_w11 = t_w20 = t_mm = t_misc = t_pwd = t_cont_out = t_exp = t_bdep = t_lres = t_ltrans = t_cc = 0.0
+    t_d11 = t_d20 = t_w11 = t_w20 = t_mm = t_misc = t_pwd = t_exp = t_bdep = t_lres = t_ltrans = t_cc = 0.0
     d_act = d_act_120d = w_act_12 = w_act_24 = m_act = 0.0
 
     if c:
@@ -215,7 +215,6 @@ def get_co_cashbook(
         w_act_24 = float(c.get("disb_24w") or 0)
         m_act = float(c.get("disb_mth") or 0)
         t_pwd = float(c.get("product_withdrawal") or 0)
-        t_cont_out = float(c.get("contingency_out") or 0)
         t_exp = float(c.get("office_expenses") or 0)
         t_bdep = float(c.get("bank_deposit") or 0)
         t_ltrans = float(c.get("laps_returns") or 0)
@@ -232,7 +231,7 @@ def get_co_cashbook(
     )
     right_total = (
         d_act + d_act_120d + w_act_12 + w_act_24 + m_act +
-        t_pwd + t_cont_out + t_exp + t_ltrans + t_bdep
+        t_pwd + t_exp + t_ltrans + t_bdep
     )
     closing_bal = left_total - right_total
 
@@ -269,7 +268,6 @@ def get_co_cashbook(
         active_loan_24w=w_act_24,
         active_loan_monthly=m_act,
         product_withdrawal=t_pwd,
-        contingency_out=t_cont_out,
         office_expenses=t_exp,
         bank_deposit=t_bdep,
         laps_returns=t_ltrans

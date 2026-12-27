@@ -23,6 +23,7 @@ import '../../co/presentation/loan_origination_screen.dart';
 import '../../co/presentation/daily_collections_screen.dart';
 import '../../co/presentation/withdrawal_operations_screen.dart';
 import '../../co/presentation/portfolio_overview_screen.dart';
+import '../../co/presentation/client_dossier_screen.dart';
 import '../../co/presentation/daily_cashbook_screen.dart';
 import '../../bm/presentation/bm_dashboard_screen.dart';
 import '../../bm/presentation/branch_stock_screen.dart';
@@ -221,6 +222,13 @@ class CoAppScaffold extends ConsumerWidget {
         ref.invalidate(lapsOptionsProvider);
         break;
       case 'Portfolio':
+        ref.invalidate(portfolioDataProvider);
+        break;
+      case 'Client Dossier':
+        final selectedCode = ref.read(selectedClientCodeProvider);
+        if (selectedCode != null && selectedCode.isNotEmpty) {
+          ref.invalidate(clientDossierDataProvider(selectedCode));
+        }
         ref.invalidate(portfolioDataProvider);
         break;
       case 'Overdues & Recoveries':
@@ -563,7 +571,7 @@ class CoAppScaffold extends ConsumerWidget {
 
     List<String> navItems;
     if (isBm) {
-      navItems = ['Dashboard', 'Withdrawal Operations', 'Portfolio', 'Overdues & Recoveries', 'Groups & Members', 'Stock Inventory', 'Master Cashbook', 'User Management', 'Audit Ledger', 'Reports & Export'];
+      navItems = ['Dashboard', 'Withdrawal Operations', 'Portfolio', 'Client Dossier', 'Overdues & Recoveries', 'Groups & Members', 'Stock Inventory', 'Master Cashbook', 'User Management', 'Audit Ledger', 'Reports & Export'];
     } else if (isDirector) {
       navItems = [
         'Dashboard',
@@ -635,7 +643,7 @@ class CoAppScaffold extends ConsumerWidget {
         'Reports & Export',
       ];
     } else {
-      navItems = ['Dashboard', 'Loan Origination', 'Collections', 'Withdrawal Operations', 'Portfolio', 'Overdues & Recoveries', 'CO Cashbook'];
+      navItems = ['Dashboard', 'Loan Origination', 'Collections', 'Withdrawal Operations', 'Portfolio', 'Client Dossier', 'Overdues & Recoveries', 'CO Cashbook'];
     }
 
     const knownModulePages = <String>{
@@ -647,6 +655,7 @@ class CoAppScaffold extends ConsumerWidget {
       'Collections',
       'Withdrawal Operations',
       'Portfolio',
+      'Client Dossier',
       'Overdues & Recoveries',
       'Groups & Members',
       'CO Cashbook',
@@ -1332,6 +1341,8 @@ class CoAppScaffold extends ConsumerWidget {
         return 'Withdrawals';
       case 'Portfolio':
         return 'Portfolio';
+      case 'Client Dossier':
+        return 'Client Dossier';
       case 'Overdues & Recoveries':
         return 'Overdues';
       case 'Stock Inventory':
@@ -2352,6 +2363,8 @@ class CoAppScaffold extends ConsumerWidget {
         return active ? Icons.person_add_alt_1 : Icons.person_add_alt_1_outlined;
       case 'Portfolio':
         return active ? Icons.folder_shared : Icons.folder_shared_outlined;
+      case 'Client Dossier':
+        return active ? Icons.badge : Icons.badge_outlined;
       case 'Overdues & Recoveries':
         return active ? Icons.assignment_late : Icons.assignment_late_outlined;
       case 'Groups & Members':
@@ -2561,6 +2574,30 @@ class CoAppScaffold extends ConsumerWidget {
         if (isAdmin || isDirector || isAuditor) return const AdminPortfolioScreen();
         if (isAm) return const AmPortfolioScreen();
         return const PortfolioOverviewScreen();
+      case 'Client Dossier':
+        if (!isBm && (isAm || isAdmin || isDirector || isAuditor || isHr || isAccountManager || isProcurement)) {
+          return Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: tokens.dangerBg,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: tokens.dangerBorder),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.gpp_bad_outlined, color: tokens.dangerDot, size: 22),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Client Dossier is restricted to Credit Officers and Branch Managers. Use the approval queue popup for borrower review.',
+                    style: TextStyle(color: tokens.dangerText, fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+        return const ClientDossierScreen();
       case 'Overdues & Recoveries':
         return const OverdueMonitorView();
       case 'Groups & Members':

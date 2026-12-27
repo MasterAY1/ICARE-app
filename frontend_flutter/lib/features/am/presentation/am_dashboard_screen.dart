@@ -1,4 +1,4 @@
-﻿// lib/features/am/presentation/am_dashboard_screen.dart
+// lib/features/am/presentation/am_dashboard_screen.dart
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -32,6 +32,7 @@ import '../../bm/presentation/master_cashbook_screen.dart';
 import '../../bm/data/datasources/master_cashbook_api_service.dart';
 import 'branch_inspection_screen.dart';
 import 'officer_productivity_sheet.dart';
+import '../../shared/presentation/widgets/client_dossier_eligibility_sheet.dart';
 
 /// Provider for selected business date in AM dashboard
 final amSelectedDateProvider = StateProvider<DateTime>((ref) => DateTime.now());
@@ -2693,12 +2694,13 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
       return _buildEmptyQueueCard(
         icon: Icons.verified_outlined,
         title: 'Zero High-Value Loans Awaiting Confirmation',
-        subtitle: 'All disbursements over â‚¦300k have been reviewed or none are pending.',
+        subtitle: 'All disbursements over ₦300k have been reviewed or none are pending.',
       );
     }
 
     return Column(
       children: loans.map((l) {
+        final lookupCode = l.clientCode.isNotEmpty ? l.clientCode : l.clientId;
         if (isMobile) {
           return Container(
             margin: const EdgeInsets.only(bottom: 12),
@@ -2723,10 +2725,47 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                           ),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: Text(
-                              l.clientName,
-                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: tokens.textPrimary),
-                              overflow: TextOverflow.ellipsis,
+                            child: InkWell(
+                              key: Key('am_loan_client_btn_${l.loanId}'),
+                              onTap: lookupCode.isEmpty
+                                  ? null
+                                  : () {
+                                      IcareFluidMotion.selectionHaptic(!IcareFluidMotion.isReduced(context));
+                                      showClientDossierEligibilitySheet(
+                                        context: context,
+                                        ref: ref,
+                                        clientCode: lookupCode,
+                                        clientName: l.clientName,
+                                        requestedAmount: l.loanAmount,
+                                        requestedProduct: l.loanProduct,
+                                        branchName: l.branchName,
+                                        showFullDossierButton: false,
+                                      );
+                                    },
+                              borderRadius: BorderRadius.circular(6),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 1),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        l.clientName,
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 14,
+                                          color: lookupCode.isNotEmpty ? tokens.brandPrimary : tokens.textPrimary,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    if (lookupCode.isNotEmpty) ...[
+                                      const SizedBox(width: 4),
+                                      Icon(Icons.arrow_outward_rounded, size: 13, color: tokens.brandPrimary),
+                                    ],
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
                         ],
@@ -2748,7 +2787,7 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Officer: ${l.officer} â€¢ Product: ${l.loanProduct}',
+                  'Officer: ${l.officer} · Product: ${l.loanProduct}',
                   style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
                 ),
                 const SizedBox(height: 4),
@@ -2829,8 +2868,51 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
                       runSpacing: 2,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Text(l.clientName, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: tokens.textPrimary)),
-                        Text('(${l.branchName} â€” ${l.officer})', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
+                        Tooltip(
+                          message: lookupCode.isNotEmpty ? 'View eligibility dossier' : '',
+                          child: InkWell(
+                            key: Key('am_loan_client_btn_${l.loanId}'),
+                            onTap: lookupCode.isEmpty
+                                ? null
+                                : () {
+                                    IcareFluidMotion.selectionHaptic(!IcareFluidMotion.isReduced(context));
+                                    showClientDossierEligibilitySheet(
+                                      context: context,
+                                      ref: ref,
+                                      clientCode: lookupCode,
+                                      clientName: l.clientName,
+                                      requestedAmount: l.loanAmount,
+                                      requestedProduct: l.loanProduct,
+                                      branchName: l.branchName,
+                                      showFullDossierButton: false,
+                                    );
+                                  },
+                            borderRadius: BorderRadius.circular(6),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    l.clientName,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 14,
+                                      color: lookupCode.isNotEmpty ? tokens.brandPrimary : tokens.textPrimary,
+                                      decoration: lookupCode.isNotEmpty ? TextDecoration.underline : TextDecoration.none,
+                                      decorationColor: tokens.brandPrimary.withValues(alpha: 0.4),
+                                    ),
+                                  ),
+                                  if (lookupCode.isNotEmpty) ...[
+                                    const SizedBox(width: 4),
+                                    Icon(Icons.arrow_outward_rounded, size: 13, color: tokens.brandPrimary),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        Text('(${l.branchName} — ${l.officer})', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
                       ],
                     ),
                     const SizedBox(height: 4),

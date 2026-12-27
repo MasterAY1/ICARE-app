@@ -21,6 +21,7 @@ import 'package:frontend_flutter/core/widgets/icare_data_table.dart';
 import 'package:frontend_flutter/core/widgets/icare_metric_card.dart';
 import 'package:frontend_flutter/features/co/data/datasources/co_api_service.dart';
 import 'package:frontend_flutter/features/co/data/models/co_dashboard_models.dart';
+import 'package:frontend_flutter/features/co/presentation/client_dossier_screen.dart';
 import 'package:frontend_flutter/features/co/presentation/co_dashboard_screen.dart';
 import 'package:frontend_flutter/features/co/presentation/daily_cashbook_screen.dart';
 import 'package:frontend_flutter/features/co/presentation/daily_collections_screen.dart';
@@ -753,10 +754,9 @@ void main() {
 
     await _pump(
       tester,
-      child: const PortfolioOverviewScreen(),
+      child: const ClientDossierScreen(),
       size: const Size(390, 844),
       extraOverrides: [
-        portfolioMainTabProvider.overrideWith((_) => 'Client Dossier & Inquiry'),
         selectedClientCodeProvider.overrideWith((_) => 'CL-001'),
         clientDossierSubTabProvider.overrideWith((_) => 'Loan Schedule'),
       ],

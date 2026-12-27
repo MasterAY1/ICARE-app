@@ -40,10 +40,10 @@ class RBACScopeService:
     ROLE_NAVIGATION = {
         "CO": [
             "Dashboard", "Loan Origination", "Collections", "Withdrawal Operations",
-            "Portfolio", "Overdues & Recoveries", "CO Cashbook"
+            "Portfolio", "Client Dossier", "Overdues & Recoveries", "CO Cashbook"
         ],
         "Branch Manager": [
-            "Dashboard", "Withdrawal Operations", "Portfolio", "Overdues & Recoveries",
+            "Dashboard", "Withdrawal Operations", "Portfolio", "Client Dossier", "Overdues & Recoveries",
             "Groups & Members", "Stock Inventory", "Master Cashbook", "User Management",
             "Audit Ledger", "Reports & Export"
         ],

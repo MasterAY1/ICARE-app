@@ -118,6 +118,9 @@ def test_rbac_navigation_exact_parity_with_flutter_scaffold():
         "Reports & Export",
     ]
     assert "Overdues & Recoveries" in RBACScopeService.ROLE_NAVIGATION["CO"]
+    assert "Client Dossier" in RBACScopeService.ROLE_NAVIGATION["CO"]
+    assert "Client Dossier" in RBACScopeService.ROLE_NAVIGATION["Branch Manager"]
+    assert "Client Dossier" not in RBACScopeService.ROLE_NAVIGATION["Area Manager"]
     assert "Withdrawal Operations" in RBACScopeService.ROLE_NAVIGATION["Branch Manager"]
     assert "B/F Cutover Workbench" in RBACScopeService.ROLE_NAVIGATION["Area Manager"]
     assert "System Control" in RBACScopeService.ROLE_NAVIGATION["Admin"]

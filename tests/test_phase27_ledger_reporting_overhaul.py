@@ -1064,7 +1064,7 @@ def test_07_contingency_remittance_nov26_pairing_and_cross_month_rp():
     mb_10 = MasterCashbookProjectionBuilder.rebuild_master_projection(uow_a, b_a, date(2026, 11, 10))
     assert co_10["contingency"] == 193_960.0
     assert co_10["product_withdrawal"] == 193_960.0
-    assert co_10["contingency_out"] == 0.0
+    assert "contingency_out" not in co_10
     assert co_10["closing_balance"] == 0.0
     assert mb_10["contingency"] == 193_960.0
     assert mb_10["product_withdrawal"] == 193_960.0
@@ -1076,18 +1076,23 @@ def test_07_contingency_remittance_nov26_pairing_and_cross_month_rp():
     co_11_pre = CoCashbookProjectionBuilder.rebuild_co_projection(uow_a, b_a, o_a, date(2026, 11, 11))
     assert co_11_pre["contingency"] == 5_000.0
     assert co_11_pre["product_withdrawal"] == 5_000.0
-    assert co_11_pre["contingency_out"] == 0.0
+    assert "contingency_out" not in co_11_pre
     assert co_11_pre["closing_balance"] == 0.0
     _post(uow_a, b_a, o_a, "ContingencyReservedReversed", 5_000.0, "2026-11-11")
     co_11_post = CoCashbookProjectionBuilder.rebuild_co_projection(uow_a, b_a, o_a, date(2026, 11, 11))
     assert co_11_post["contingency"] == 0.0
     assert co_11_post["product_withdrawal"] == 0.0
-    assert co_11_post["contingency_out"] == 0.0
+    assert "contingency_out" not in co_11_post
     assert co_11_post["closing_balance"] == 0.0
 
     # --- Subtest B: Exact Nov 26 Paper Cashbook Pairing (193,960 + 826,980 = 1,020,940) ---
     _post(uow_a, b_a, o_a, "ContingencyRemitted", 193_960.0, "2026-11-26", {"bank_account_code": "1051"})
     _post(uow_a, b_a, o_a, "SalaryPaid", 826_980.0, "2026-11-26", {"sub_account_code": "4103", "bank_account_code": "1051"})
+    co_26 = CoCashbookProjectionBuilder.rebuild_co_projection(uow_a, b_a, o_a, date(2026, 11, 26))
+    assert "contingency_out" not in co_26
+    assert co_26["closing_balance"] == 0.0
+    from api.schemas.cashbook import CashbookOutflows
+    assert "contingency_out" not in CashbookOutflows.model_fields
     mb_26 = MasterCashbookProjectionBuilder.rebuild_master_projection(uow_a, b_a, date(2026, 11, 26))
     assert mb_26["bank_withdrawal"] == 1_020_940.0
     assert mb_26["contingency_out"] == 193_960.0

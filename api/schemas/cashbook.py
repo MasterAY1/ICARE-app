@@ -38,7 +38,6 @@ class CashbookOutflows(BaseModel):
     active_loan_24w: float = 0.0
     active_loan_monthly: float = 0.0
     product_withdrawal: float = 0.0
-    contingency_out: float = 0.0
     office_expenses: float = 0.0
     bank_deposit: float = 0.0
     laps_returns: float = 0.0

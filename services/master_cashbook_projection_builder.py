@@ -170,11 +170,12 @@ class MasterCashbookProjectionBuilder:
             "fund_transferred_other_branch", "fund_transferred_ho", "fund_to_other_area",
             "fund_to_asset_program", "fund_to_product_finance", "savings_withdrawal",
             "staff_salaries", "office_expenses", "laps_returns", "bank_deposit",
-            "product_withdrawal", "contingency_out",
+            "product_withdrawal",
             "disb_60d", "disb_120d", "disb_12w", "disb_24w", "disb_mth"
         ]
 
         totals = {field: 0.0 for field in numeric_fields}
+        totals["contingency_out"] = 0.0
         totals["bank_withdrawal"] = 0.0
         co_bank_wd = 0.0
         co_asset_credit_total = 0.0
@@ -376,8 +377,7 @@ class MasterCashbookProjectionBuilder:
                         if tx_officer_id not in co_officer_ids:
                             totals["contingency"] += amt
                     elif event_type in ("ContingencyRemittedReversed", "ContingencyRemitted_Reversed"):
-                        if tx_officer_id not in co_officer_ids:
-                            totals["contingency_out"] -= amt
+                        totals["contingency_out"] -= amt
                     elif event_type in ("StaffWarrantyDeposited", "SundryReceipt"):
                         sub_c = str(payload.get("sub_account_code") or "")
                         if sub_c == "3041":
@@ -464,8 +464,7 @@ class MasterCashbookProjectionBuilder:
                         if tx_officer_id not in co_officer_ids:
                             totals["contingency"] -= amt
                     elif event_type == "ContingencyRemitted":
-                        if tx_officer_id not in co_officer_ids:
-                            totals["contingency_out"] += amt
+                        totals["contingency_out"] += amt
                     elif event_type in ("StaffWarrantyDeposited_Reversed", "SundryReceipt_Reversed"):
                         sub_c = str(payload.get("sub_account_code") or "")
                         if sub_c == "3041":
