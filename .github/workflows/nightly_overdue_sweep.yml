@@ -1,0 +1,140 @@
+name: ICARE Nightly Overdue Failsafe Sweep
+
+on:
+  schedule:
+    # 23:15 UTC = 00:15 WAT (Africa/Lagos) daily post-close failsafe
+    - cron: '15 23 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Preview changes without writing to the database'
+        required: false
+        default: false
+        type: boolean
+      branch_id:
+        description: 'Optional branch UUID (leave blank for all active branches)'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: icare-nightly-overdue-sweep
+  cancel-in-progress: false
+
+jobs:
+  nightly-overdue-sweep:
+    name: Wake Render & Run Overdue Failsafe Sweep
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ICARE_API_BASE_URL: ${{ secrets.ICARE_API_BASE_URL }}
+      ICARE_CRON_SECRET: ${{ secrets.ICARE_CRON_SECRET }}
+      INPUT_DRY_RUN: ${{ inputs.dry_run || 'false' }}
+      INPUT_BRANCH_ID: ${{ inputs.branch_id || '' }}
+
+    steps:
+      - name: Validate Required Secrets
+        id: check_secrets
+        run: |
+          if [ -z "${ICARE_API_BASE_URL}" ] || [ -z "${ICARE_CRON_SECRET}" ]; then
+            echo "::notice::ICARE_API_BASE_URL or ICARE_CRON_SECRET is not configured yet. Add both in GitHub repository secrets and Render environment variables to enable the nightly failsafe."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Wake Render Service (Cold-Start Ready Check)
+        if: steps.check_secrets.outputs.configured == 'true'
+        run: |
+          BASE_URL="${ICARE_API_BASE_URL%/}"
+          READY=false
+          for i in $(seq 1 12); do
+            HTTP_CODE=$(curl -sS -o /tmp/health.json -w "%{http_code}" --max-time 30 "${BASE_URL}/api/health/ready" || echo "000")
+            echo "Readiness attempt ${i}/12 -> HTTP ${HTTP_CODE}"
+            if [ "${HTTP_CODE}" = "200" ]; then
+              READY=true
+              break
+            fi
+            sleep 15
+          done
+          if [ "${READY}" != "true" ]; then
+            echo "::error::Render backend did not reach HTTP 200 readiness within 3 minutes."
+            cat /tmp/health.json 2>/dev/null || true
+            exit 1
+          fi
+
+      - name: Execute Idempotent Overdue Failsafe Sweep
+        if: steps.check_secrets.outputs.configured == 'true'
+        run: |
+          BASE_URL="${ICARE_API_BASE_URL%/}"
+          SWEEP_URL="${BASE_URL}/api/v1/overdues/cron/daily-sweep?dry_run=${INPUT_DRY_RUN}"
+          if [ -n "${INPUT_BRANCH_ID}" ]; then
+            SWEEP_URL="${SWEEP_URL}&branch_id=${INPUT_BRANCH_ID}"
+          fi
+
+          OK=false
+          for attempt in 1 2 3; do
+            HTTP_CODE=$(curl -sS -X POST \
+              -H "X-ICARE-Cron-Secret: ${ICARE_CRON_SECRET}" \
+              -o /tmp/sweep_result.json \
+              -w "%{http_code}" \
+              --max-time 120 \
+              "${SWEEP_URL}" || echo "000")
+            echo "Overdue sweep attempt ${attempt}/3 -> HTTP ${HTTP_CODE}"
+            if [ "${HTTP_CODE}" -ge 200 ] && [ "${HTTP_CODE}" -lt 300 ]; then
+              OK=true
+              break
+            fi
+            case "${HTTP_CODE}" in
+              000|502|503|504)
+                echo "Transient status ${HTTP_CODE}; retrying in 15s..."
+                sleep 15
+                ;;
+              *)
+                break
+                ;;
+            esac
+          done
+
+          if [ -f /tmp/sweep_result.json ]; then
+            python3 - <<'PY'
+          import json
+          with open("/tmp/sweep_result.json", "r", encoding="utf-8") as fh:
+              raw = fh.read()
+          try:
+              data = json.loads(raw)
+              if isinstance(data, dict):
+                  safe = {
+                      k: data.get(k)
+                      for k in (
+                          "success",
+                          "dry_run",
+                          "trigger_source",
+                          "scope",
+                          "evaluation_date",
+                          "branches_evaluated",
+                          "loans_evaluated",
+                          "overdue_schedules_marked",
+                          "new_defaulters_count",
+                          "collection_performance_logged",
+                          "loans_without_schedule_count",
+                          "gl_reclassified_branches",
+                          "gl_reclassified_net_delta",
+                          "gl_warnings_count",
+                          "message",
+                          "detail",
+                      )
+                      if k in data
+                  }
+                  print(json.dumps(safe, indent=2))
+              else:
+                  print(raw[:1000])
+          except Exception:
+              print(raw[:1000])
+          PY
+          fi
+
+          if [ "${OK}" != "true" ]; then
+            echo "::error::Overdue failsafe sweep failed with HTTP ${HTTP_CODE}."
+            exit 1
+          fi

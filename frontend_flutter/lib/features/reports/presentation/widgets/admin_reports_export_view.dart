@@ -102,6 +102,7 @@ class _AdminReportsExportViewState
   static const Set<String> _amSignedStatuses = {
     'DRAFT',
     'RETURNED',
+    'RETURNED_FOR_CORRECTION',
     'BM_SUBMITTED',
     'AM_VERIFIED',
     'AREA_SEALED',

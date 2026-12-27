@@ -82,7 +82,66 @@ class _FakeAuthController extends AuthController {
 
 class _FakeSystemAdminApi extends SystemAdminApiService {
   final bool isSuperAdmin;
+  int sweepExecuteCount = 0;
+  int sweepPreviewCount = 0;
   _FakeSystemAdminApi(super.client, {required this.isSuperAdmin});
+
+  @override
+  Future<Map<String, dynamic>> runOverdueSweep({
+    String? branchId,
+    bool dryRun = false,
+    bool includeGlReclassification = true,
+  }) async {
+    if (dryRun) {
+      sweepPreviewCount++;
+      return {
+        'success': true,
+        'dry_run': true,
+        'scope': branchId ?? 'All Branches',
+        'loans_evaluated': 8,
+        'overdue_schedules_marked': 5,
+        'new_defaulters_count': 1,
+        'collection_performance_logged': 5,
+        'gl_reclassified_net_delta': 82000.0,
+        'warnings': [
+          {
+            'branch_name': 'Sagamu 1',
+            'message': 'Sagamu 1: Post branch opening loan balance cutover before reclassifying.',
+          },
+        ],
+        'message': 'Preview ready for 8 open loans.',
+      };
+    }
+    sweepExecuteCount++;
+    return {
+      'success': true,
+      'dry_run': false,
+      'scope': branchId ?? 'All Branches',
+      'loans_evaluated': 8,
+      'overdue_schedules_marked': 5,
+      'new_defaulters_count': 1,
+      'collection_performance_logged': 5,
+      'gl_reclassified_net_delta': 82000.0,
+      'warnings': const [],
+      'message': 'Evaluated 8 open loan(s) across 2 branch(es): 5 overdue installment(s) marked.',
+    };
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getOverdueSweepHistory({int limit = 5}) async {
+    if (sweepExecuteCount == 0) {
+      return const [];
+    }
+    return [
+      {
+        'id': 'audit-1',
+        'ran_at': '2026-12-27T00:15:00+00:00',
+        'trigger_source': 'SUPER_ADMIN_MANUAL',
+        'scope': 'ALL_BRANCHES',
+        'summary': 'Evaluated 8 open loan(s) across 2 branch(es).',
+      },
+    ];
+  }
 
   @override
   Future<Map<String, dynamic>> getOverview() async {
@@ -521,5 +580,46 @@ void main() {
     await _tapTab(tester, 'Branches & System');
     expect(find.text('Super Admin Technical Controls Locked'), findsOneWidget);
     expect(find.text('Super Admin Technical Zone'), findsNothing);
+
+    await _tapTab(tester, 'Loans & Schedules');
+    expect(find.byKey(const ValueKey<String>('sc_btn_preview_overdue_sweep')), findsNothing);
+    expect(find.byKey(const ValueKey<String>('sc_btn_run_overdue_sweep')), findsNothing);
+  });
+
+  testWidgets('Super Admin can preview and confirm Overdue & Ledger Sync Sweep with clean corporate copy', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    await tester.pumpWidget(_wrapScreen(role: 'Super Admin', isSuperAdmin: true));
+    await tester.pumpAndSettle();
+
+    await _tapTab(tester, 'Loans & Schedules');
+    expect(find.text('Overdue & Ledger Sync Sweep'), findsOneWidget);
+    expect(find.text('No automated overdue sweeps recorded yet.'), findsOneWidget);
+
+    // Zero internal codes leaked into user-facing UI
+    expect(find.textContaining('1200'), findsNothing);
+    expect(find.textContaining('1210'), findsNothing);
+    expect(find.textContaining('BIA-'), findsNothing);
+    expect(find.textContaining('BR-'), findsNothing);
+
+    final previewBtn = find.byKey(const ValueKey<String>('sc_btn_preview_overdue_sweep'));
+    await tester.ensureVisible(previewBtn);
+    await tester.tap(previewBtn);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Preview Summary'), findsOneWidget);
+    expect(find.textContaining('Sagamu 1: Post branch opening loan balance cutover'), findsOneWidget);
+
+    final runBtn = find.byKey(const ValueKey<String>('sc_btn_run_overdue_sweep'));
+    await tester.ensureVisible(runBtn);
+    await tester.tap(runBtn);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Confirm Overdue & Ledger Sync'), findsOneWidget);
+    final confirmBtn = find.byKey(const ValueKey<String>('sc_btn_confirm_overdue_sweep'));
+    await tester.tap(confirmBtn);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Preview Summary'), findsNothing);
+    expect(find.textContaining('Super Admin: Evaluated 8 open loan(s)'), findsOneWidget);
   });
 }

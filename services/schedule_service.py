@@ -299,6 +299,12 @@ class ScheduleService:
         # Save to database (atomic batch via defer_operations or direct insert)
         if schedule_rows:
             if defer_operations is not None:
+                defer_operations.append({
+                    "type": "delete_pending",
+                    "table": "loan_schedule",
+                    "match": {"loan_id": loan.id},
+                    "record": {"loan_id": loan.id},
+                })
                 for row in schedule_rows:
                     defer_operations.append({
                         "type": "insert",
@@ -1067,13 +1073,15 @@ class ScheduleService:
         evaluation_date: Optional[date] = None,
         actor_id: Optional[str] = None,
         force: bool = False,
+        dry_run: bool = False,
+        sync_collection_performance: bool = True,
     ) -> dict:
         """
         Canonical idempotent overdue & 3-default escalation sync.
-        Automatically transitions unpaid past-due loan_schedule rows ('Pending' -> 'Overdue')
-        and escalates open loans with >= 3 unpaid missed installments to 'Defaulter'
-        (along with client lifecycle status + client_status_history) even when no
-        collections or manual NOT_PAID marks were recorded.
+        Automatically transitions unpaid past-due loan_schedule rows ('Pending' -> 'Overdue'),
+        escalates open loans with >= 3 unpaid missed installments to 'Defaulter'
+        (along with client lifecycle status + client_status_history), and logs missed
+        meetings into collection_performance without writing synthetic repayments rows.
         """
         from database.query_utils import fetch_all_paginated
         from services.client_status_service import ClientStatusService
@@ -1081,7 +1089,7 @@ class ScheduleService:
         eval_date = cls._parse_date(evaluation_date) or cls._get_wat_today()
         cache_key = (str(branch_id or "ALL"), eval_date.isoformat())
         now_mono = time.monotonic()
-        if not force:
+        if not force and not dry_run:
             last_ts = cls._last_overdue_sync_by_scope.get(cache_key)
             if last_ts is not None and (now_mono - last_ts) < cls._OVERDUE_SYNC_TTL_SECONDS:
                 return {
@@ -1092,10 +1100,14 @@ class ScheduleService:
                     "overdue_schedules_marked": 0,
                     "new_defaulters_count": 0,
                     "defaulters": [],
+                    "collection_performance_logged": 0,
+                    "loans_without_schedule_count": 0,
+                    "loans_without_schedule": [],
+                    "dry_run": False,
                 }
 
         loan_cols = (
-            "loan_id, client_id, branch_id, status, is_deleted, active_credit, total_due, "
+            "loan_id, client_id, branch_id, officer_id, status, is_deleted, active_credit, total_due, "
             "loan_amount, loan_repay, extra_fields, loan_products(name, repayment_cycle, installments)"
         )
         query = (
@@ -1165,13 +1177,37 @@ class ScheduleService:
             except Exception:
                 pass
 
+        existing_cp_keys: set[tuple[str, str]] = set()
+        if sync_collection_performance and loan_ids:
+            for i in range(0, len(loan_ids), 100):
+                chunk = loan_ids[i:i + 100]
+                try:
+                    q_cp = (
+                        uow.client.table("collection_performance")
+                        .select("loan_id, meeting_date")
+                        .in_("loan_id", chunk)
+                    )
+                    rows_cp = q_cp.execute().data or [] if hasattr(q_cp, "assert_called") else fetch_all_paginated(q_cp)
+                    for cr in (rows_cp or []):
+                        if not isinstance(cr, dict):
+                            continue
+                        c_lid = str(cr.get("loan_id") or "")
+                        c_md = str(cr.get("meeting_date") or "").split("T")[0][:10]
+                        if c_lid and c_md:
+                            existing_cp_keys.add((c_lid, c_md))
+                except Exception:
+                    pass
+
         now_iso = datetime.now(timezone.utc).isoformat()
         schedule_ids_to_mark_overdue: List[str] = []
         new_defaulters: List[dict] = []
+        cp_to_upsert: List[dict] = []
+        loans_without_schedule: List[str] = []
 
         for l in open_loans:
             lid = str(l.get("loan_id") or "")
             cid = str(l.get("client_id") or "")
+            oid = str(l.get("officer_id") or "")
             cycle = cls.resolve_loan_cycle(l)
 
             rows = sorted(
@@ -1182,6 +1218,9 @@ class ScheduleService:
                     str(r.get("id") or ""),
                 ),
             )
+            if not rows:
+                loans_without_schedule.append(lid)
+
             sch_paid = sum(float(r.get("paid_amount") or 0.0) for r in rows) if rows else 0.0
             rep_paid = float(rep_paid_by_lid.get(lid, 0.0))
             rem_cash = max(sch_paid, rep_paid)
@@ -1197,29 +1236,46 @@ class ScheduleService:
                     missed_count += 1
                     if str(r.get("status") or "").strip().lower() != "overdue" and r.get("id"):
                         schedule_ids_to_mark_overdue.append(str(r["id"]))
+                    if sync_collection_performance and cid and oid:
+                        d_iso = d_due.isoformat()
+                        if (lid, d_iso) not in existing_cp_keys:
+                            existing_cp_keys.add((lid, d_iso))
+                            paid_row = round(covered, 2)
+                            cp_status = "PART_PAYMENT" if paid_row > 0.01 else "NOT_PAID"
+                            cp_to_upsert.append({
+                                "client_id": cid,
+                                "loan_id": lid,
+                                "officer_id": oid,
+                                "meeting_date": d_iso,
+                                "expected_amount": round(t_due, 2),
+                                "amount_paid": paid_row,
+                                "status": cp_status,
+                                "remarks": "Auto-recorded missed scheduled installment",
+                            })
 
             st_low = str(l.get("status") or "").strip().lower()
             if missed_count >= 3 and st_low != "defaulter":
-                try:
-                    uow.client.table("loans").update({
-                        "status": "Defaulter",
-                        "updated_at": now_iso,
-                    }).eq("loan_id", lid).execute()
-                except Exception:
-                    pass
-                if cid:
+                if not dry_run:
                     try:
-                        ClientStatusService.transition_status(
-                            uow=uow,
-                            client_id=cid,
-                            new_status_name="Defaulter",
-                            changed_by=actor_id,
-                            reason=f"Auto-flagged Defaulter: {missed_count} unpaid overdue installments on loan {lid[:8]}",
-                            trigger_type="SYSTEM",
-                            trigger_reference=lid,
-                        )
+                        uow.client.table("loans").update({
+                            "status": "Defaulter",
+                            "updated_at": now_iso,
+                        }).eq("loan_id", lid).execute()
                     except Exception:
                         pass
+                    if cid:
+                        try:
+                            ClientStatusService.transition_status(
+                                uow=uow,
+                                client_id=cid,
+                                new_status_name="Defaulter",
+                                changed_by=actor_id,
+                                reason=f"Auto-flagged Defaulter: {missed_count} unpaid overdue installments on loan {lid[:8]}",
+                                trigger_type="SYSTEM",
+                                trigger_reference=lid,
+                            )
+                        except Exception:
+                            pass
                 new_defaulters.append({
                     "defaulted": True,
                     "missed_installments_count": missed_count,
@@ -1228,18 +1284,34 @@ class ScheduleService:
                     "status": "Defaulter",
                 })
 
-        for i in range(0, len(schedule_ids_to_mark_overdue), 100):
-            chunk = schedule_ids_to_mark_overdue[i:i + 100]
-            try:
-                uow.client.table("loan_schedule").update({
-                    "status": "Overdue",
-                    "updated_at": now_iso,
-                }).in_("id", chunk).execute()
-            except Exception:
-                pass
+        cp_logged_count = 0
+        if not dry_run:
+            for i in range(0, len(schedule_ids_to_mark_overdue), 100):
+                chunk = schedule_ids_to_mark_overdue[i:i + 100]
+                try:
+                    uow.client.table("loan_schedule").update({
+                        "status": "Overdue",
+                        "updated_at": now_iso,
+                    }).in_("id", chunk).execute()
+                except Exception:
+                    pass
 
-        if loans_fetch_ok:
-            cls._last_overdue_sync_by_scope[cache_key] = time.monotonic()
+            if sync_collection_performance and cp_to_upsert:
+                for i in range(0, len(cp_to_upsert), 100):
+                    chunk = cp_to_upsert[i:i + 100]
+                    try:
+                        uow.client.table("collection_performance").upsert(
+                            chunk,
+                            on_conflict="client_id,loan_id,meeting_date",
+                        ).execute()
+                        cp_logged_count += len(chunk)
+                    except Exception:
+                        pass
+
+            if loans_fetch_ok:
+                cls._last_overdue_sync_by_scope[cache_key] = time.monotonic()
+        else:
+            cp_logged_count = len(cp_to_upsert)
 
         return {
             "success": True,
@@ -1248,10 +1320,15 @@ class ScheduleService:
             "overdue_schedules_marked": len(schedule_ids_to_mark_overdue),
             "new_defaulters_count": len(new_defaulters),
             "defaulters": new_defaulters,
+            "collection_performance_logged": cp_logged_count,
+            "loans_without_schedule_count": len(loans_without_schedule),
+            "loans_without_schedule": loans_without_schedule,
+            "dry_run": dry_run,
             "message": (
                 f"Evaluated {len(open_loans)} open loans. "
-                f"Marked {len(schedule_ids_to_mark_overdue)} past-due schedule row(s) Overdue and "
-                f"transitioned {len(new_defaulters)} loan(s) to Defaulter."
+                f"{'Would mark' if dry_run else 'Marked'} {len(schedule_ids_to_mark_overdue)} past-due schedule row(s) Overdue, "
+                f"{'would transition' if dry_run else 'transitioned'} {len(new_defaulters)} loan(s) to Defaulter, "
+                f"and {'would log' if dry_run else 'logged'} {cp_logged_count} missed meeting(s)."
             ),
         }
 

@@ -15,6 +15,7 @@ Strict Governance:
 - Zero hardcoded or simulated financial metrics.
 - Zero emojis or raw GL codes in user-facing labels.
 """
+import calendar
 from collections import defaultdict
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -235,13 +236,17 @@ class FinanceDashboardService:
         bank1_raw_by_b: Dict[str, float] = defaultdict(float)
         legacy_bank_by_b: Dict[str, float] = defaultdict(float)
         bank2_by_b: Dict[str, float] = defaultdict(float)
+        month_end_bank_by_b: Dict[str, float] = defaultdict(float)
+
+        month_end_str = f"{close_year:04d}-{close_month:02d}-{calendar.monthrange(close_year, close_month)[1]:02d}"
+        query_upper = max(e_date, month_end_str)
 
         try:
             q_liq = (
                 uow.client.table("financial_ledger_entries")
                 .select("branch_id, account_code, side, amount, financial_transactions!inner(posting_date)")
                 .in_("account_code", ["1000", *BANK_ACCOUNT_CODES])
-                .lte("financial_transactions.posting_date", e_date)
+                .lte("financial_transactions.posting_date", query_upper)
             )
             for row in fetch_all_paginated(q_liq):
                 if not isinstance(row, dict):
@@ -249,18 +254,27 @@ class FinanceDashboardService:
                 bid = str(row.get("branch_id") or "")
                 if not bid or (branch_id_set and bid not in branch_id_set):
                     continue
+                tx = row.get("financial_transactions")
+                if isinstance(tx, list):
+                    tx = tx[0] if tx and isinstance(tx[0], dict) else {}
+                elif not isinstance(tx, dict):
+                    tx = {}
+                p_date = str(tx.get("posting_date") or "")[:10]
                 code = str(row.get("account_code") or "").strip()
                 side_l = str(row.get("side") or "").strip().lower()
                 amt = float(row.get("amount") or 0.0)
                 signed = amt if side_l == "debit" else -amt
-                if code == "1000":
-                    vault_by_b[bid] += signed
-                elif code == "1051":
-                    bank1_raw_by_b[bid] += signed
-                elif code == "1050":
-                    legacy_bank_by_b[bid] += signed
-                elif code == "1052":
-                    bank2_by_b[bid] += signed
+                if (not p_date) or (p_date <= e_date):
+                    if code == "1000":
+                        vault_by_b[bid] += signed
+                    elif code == "1051":
+                        bank1_raw_by_b[bid] += signed
+                    elif code == "1050":
+                        legacy_bank_by_b[bid] += signed
+                    elif code == "1052":
+                        bank2_by_b[bid] += signed
+                if code in BANK_ACCOUNT_CODES and ((not p_date) or (p_date <= month_end_str)):
+                    month_end_bank_by_b[bid] += signed
         except Exception:
             pass
 
@@ -368,7 +382,8 @@ class FinanceDashboardService:
                 if has_stmt_amount or ref_text:
                     stmt_entered = True
                     stmt_closing = entered_sum
-                    stmt_variance = round(entered_sum - b_tot, 2)
+                    month_end_b_tot = round(month_end_bank_by_b.get(bid, 0.0), 2)
+                    stmt_variance = round(entered_sum - month_end_b_tot, 2)
 
             has_cash_var = abs(cb_var) > 0.01
             has_bank_var = bool(stmt_entered and stmt_variance is not None and abs(stmt_variance) > 0.01)

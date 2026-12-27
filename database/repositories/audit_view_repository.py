@@ -998,8 +998,141 @@ class SupabaseAuditViewRepository(BaseRepository):
             except Exception:
                 pass
 
+        self._append_elapsed_schedule_misses(
+            cp_records=cp_records,
+            branch_id=branch_id,
+            officer_id=officer_id,
+            client_id=client_id,
+            d_from_iso=d_from_iso,
+            d_to_iso=d_to_iso,
+        )
+
         cp_records.sort(key=lambda x: str(x.get("meeting_date") or x.get("date") or x.get("created_at") or ""), reverse=True)
         return cp_records[:limit]
+
+    def _append_elapsed_schedule_misses(
+        self,
+        cp_records: List[Dict[str, Any]],
+        branch_id: Optional[Any] = None,
+        officer_id: Optional[str] = None,
+        client_id: Optional[str] = None,
+        d_from_iso: Optional[str] = None,
+        d_to_iso: Optional[str] = None,
+    ) -> None:
+        """
+        Merges unlogged overdue/missed loan_schedule installments into collection performance
+        read results so Audit Center matches Portfolio, Risk Rating, and Overdue Monitor
+        even before or between automated sweeps. Never modifies DB or includes future dates.
+        """
+        try:
+            from services.business_date_service import BusinessDateService
+            from services.schedule_service import ScheduleService
+
+            eval_date = BusinessDateService.get_nigeria_today()
+            eval_iso = eval_date.isoformat()
+            upper_iso = min(d_to_iso, eval_iso) if d_to_iso else eval_iso
+
+            statuses = list(ScheduleService.OPEN_LOAN_STATUSES) + ["Completed", "COMPLETED", "Closed", "CLOSED"]
+            q_loans = (
+                self.client.table("loans")
+                .select(
+                    "loan_id, client_id, branch_id, officer_id, status, is_deleted, "
+                    "extra_fields, loan_products(name, repayment_cycle)"
+                )
+                .in_("status", statuses)
+            )
+            if branch_id and branch_id not in ["All", "All Branches", "All Assigned Branches"]:
+                if isinstance(branch_id, list):
+                    valid_bids = [b for b in branch_id if b and b not in ["All", "All Branches", "All Assigned Branches"]]
+                    if valid_bids:
+                        q_loans = q_loans.in_("branch_id", valid_bids)
+                else:
+                    q_loans = q_loans.eq("branch_id", branch_id)
+            if officer_id and officer_id not in ["All", "All Officers"]:
+                q_loans = q_loans.eq("officer_id", officer_id)
+            if client_id:
+                q_loans = q_loans.eq("client_id", client_id)
+
+            res_loans = q_loans.execute()
+            raw_loans = getattr(res_loans, "data", None)
+            if not isinstance(raw_loans, list) or not raw_loans:
+                return
+
+            loans_by_id: Dict[str, Dict[str, Any]] = {}
+            for l in raw_loans:
+                if not isinstance(l, dict) or l.get("is_deleted"):
+                    continue
+                lid = str(l.get("loan_id") or "")
+                if lid:
+                    loans_by_id[lid] = l
+            if not loans_by_id:
+                return
+
+            seen_keys = {
+                (str(r.get("loan_id") or ""), str(r.get("meeting_date") or r.get("date") or "")[:10])
+                for r in cp_records
+                if isinstance(r, dict) and r.get("loan_id")
+            }
+
+            loan_ids = list(loans_by_id.keys())
+            for i in range(0, len(loan_ids), 100):
+                chunk = loan_ids[i:i + 100]
+                q_sch = (
+                    self.client.table("loan_schedule")
+                    .select("id, loan_id, due_date, total_due, paid_amount, status")
+                    .in_("loan_id", chunk)
+                    .lte("due_date", upper_iso)
+                )
+                if d_from_iso:
+                    q_sch = q_sch.gte("due_date", d_from_iso)
+                res_sch = q_sch.execute()
+                for s in (getattr(res_sch, "data", None) or []):
+                    if not isinstance(s, dict):
+                        continue
+                    s_lid = str(s.get("loan_id") or "")
+                    d_due = ScheduleService._parse_date(s.get("due_date"))
+                    if not s_lid or not d_due:
+                        continue
+                    d_iso = d_due.isoformat()
+                    if d_from_iso and d_iso < d_from_iso:
+                        continue
+                    if d_iso > upper_iso:
+                        continue
+                    if (s_lid, d_iso) in seen_keys:
+                        continue
+
+                    l_meta = loans_by_id.get(s_lid)
+                    if not l_meta:
+                        continue
+                    cycle = ScheduleService.resolve_loan_cycle(l_meta)
+                    if not ScheduleService.is_installment_overdue(d_due, eval_date, cycle):
+                        continue
+
+                    total_due = float(s.get("total_due") or 0.0)
+                    paid_amt = float(s.get("paid_amount") or 0.0)
+                    if total_due <= 0.0 or paid_amt >= (total_due - 0.01):
+                        continue
+
+                    seen_keys.add((s_lid, d_iso))
+                    status = "PART_PAYMENT" if paid_amt > 0.01 else "NOT_PAID"
+                    cp_records.append({
+                        "id": f"sched-{s.get('id') or f'{s_lid}-{d_iso}'}",
+                        "client_id": l_meta.get("client_id"),
+                        "loan_id": s_lid,
+                        "officer_id": l_meta.get("officer_id"),
+                        "branch_id": l_meta.get("branch_id"),
+                        "meeting_date": d_iso,
+                        "date": d_iso,
+                        "expected_amount": round(total_due, 2),
+                        "amount_paid": round(paid_amt, 2),
+                        "collected_amount": round(paid_amt, 2),
+                        "status": status,
+                        "remarks": "Missed scheduled installment",
+                        "created_at": None,
+                    })
+        except Exception:
+            pass
+
 
     # -------------------------------------------------------------------------
     # Read-only mutation safeguards

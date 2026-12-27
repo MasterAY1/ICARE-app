@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/auth/auth_controller.dart';
 import '../../../../core/auth/auth_state.dart';
 import '../../../../core/auth/role_utils.dart';
+import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../shared/presentation/co_app_scaffold.dart';
@@ -158,20 +159,25 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
       _activeTab = tabs.first;
     }
 
-    final width = MediaQuery.sizeOf(context).width;
-    final isMobile = width < 720;
+    final isMobile = IcareSpacing.isMobile(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          isBm
-              ? 'Branch User Management'
-              : (isAm
-                  ? 'Area Staff & Closures'
-                  : (isHr
-                      ? 'Human Resources Staff Governance'
-                      : 'Enterprise User & Security Control')),
+          isMobile
+              ? (isBm
+                  ? 'Branch Staff'
+                  : (isAm
+                      ? 'Area Staff'
+                      : (isHr ? 'HR Governance' : 'User Control')))
+              : (isBm
+                  ? 'Branch User Management'
+                  : (isAm
+                      ? 'Area Staff & Closures'
+                      : (isHr
+                          ? 'Human Resources Staff Governance'
+                          : 'Enterprise User & Security Control'))),
           style: TextStyle(
             fontSize: isMobile ? 20 : 25,
             fontWeight: FontWeight.w800,
@@ -179,18 +185,20 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
             letterSpacing: -0.4,
           ),
         ),
-        const SizedBox(height: 4),
-        Text(
-          isBm
-              ? 'Manage Credit Officers, product access, and closure schedules for ${user.branch}.'
-              : (isAm
-                  ? 'Supervise branch personnel, product permissions, and custom closures across assigned branches.'
-                  : (isHr
-                      ? 'Provision operational and Head Office personnel, manage branch closures, and monitor activity logs.'
-                      : 'Full institutional directory, role provisioning, supervisory branch spans, and authentication logs.')),
-          style: TextStyle(fontSize: 13, color: tokens.textMuted),
-        ),
-        const SizedBox(height: 16),
+        if (!isMobile) ...[
+          const SizedBox(height: 4),
+          Text(
+            isBm
+                ? 'Manage Credit Officers, product access, and closure schedules for ${user.branch}.'
+                : (isAm
+                    ? 'Supervise branch personnel, product permissions, and custom closures across assigned branches.'
+                    : (isHr
+                        ? 'Provision operational and Head Office personnel, manage branch closures, and monitor activity logs.'
+                        : 'Full institutional directory, role provisioning, supervisory branch spans, and authentication logs.')),
+            style: TextStyle(fontSize: 13, color: tokens.textMuted),
+          ),
+        ],
+        SizedBox(height: isMobile ? 12 : 16),
 
         if (_flashMessage != null) ...[
           Container(

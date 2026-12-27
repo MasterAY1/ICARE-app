@@ -730,8 +730,9 @@ def test_5_overdue_monitor_active_credit_outstanding_and_clients_count():
     assert kol_mon["clients"][0]["days_overdue"] == 15
 
 
-def test_6_dashboard_payment_breakdown_includes_defaulter_and_disbursed():
+def test_6_dashboard_payment_breakdown_includes_defaulter_and_disbursed(monkeypatch):
     """DashboardService._calculate_payment_breakdown computes schedule metrics for Defaulter and Disbursed loans too."""
+    monkeypatch.setattr(BusinessDateService, "get_nigeria_today", staticmethod(lambda: date(2026, 12, 15)))
     tables = _base_tables()
     tables["loans"].extend(
         [

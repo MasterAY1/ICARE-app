@@ -8,6 +8,7 @@ import 'package:frontend_flutter/core/theme/icare_motion.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_section_header.dart';
+import '../../../../core/widgets/icare_sheet_container.dart';
 import '../../../../core/widgets/icare_skeleton_loader.dart';
 import '../../data/datasources/user_management_api_service.dart';
 import '../providers/user_management_providers.dart';
@@ -616,24 +617,36 @@ class _UmPasswordResetTabState extends ConsumerState<UmPasswordResetTab> {
 
   Future<void> _submitOtpReset(dynamic target) async {
     final uname = target.username.toString();
-    final confirm = await showIcareDialog<bool>(
+    final confirm = await showIcareAdaptiveSheet<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Send Password Reset Code'),
-        content: Text(
-          'Send a 6-digit password reset OTP to the verified email on record for @$uname?',
-        ),
-        actions: [
-          TextButton(
+      fitContent: true,
+      desktopConstraints: const BoxConstraints(maxWidth: 440, maxHeight: 360),
+      builder: (ctx, isDialog) {
+        final tokens = IcareSurfaceTokens.of(ctx);
+        return IcareSheetContainer(
+          isDialog: isDialog,
+          title: isDialog ? 'Send Password Reset Code' : 'Send Reset Code',
+          metaLabel: isDialog ? null : '@$uname',
+          icon: Icons.mark_email_read_outlined,
+          onClose: () => Navigator.of(ctx).pop(false),
+          body: Text(
+            isDialog
+                ? 'Send a 6-digit password reset OTP to the verified email on record for @$uname?'
+                : 'Email a 6-digit reset code to @$uname?',
+            style: TextStyle(fontSize: 13.5, color: tokens.textSecondary),
+          ),
+          secondaryAction: OutlinedButton(
             onPressed: () => Navigator.of(ctx).pop(false),
+            style: IcareSheetContainer.secondaryButtonStyle(tokens, isDialog: isDialog),
             child: const Text('Cancel'),
           ),
-          ElevatedButton(
+          primaryAction: ElevatedButton(
             onPressed: () => Navigator.of(ctx).pop(true),
+            style: IcareSheetContainer.primaryButtonStyle(tokens, isDialog: isDialog),
             child: const Text('Send Reset Code'),
           ),
-        ],
-      ),
+        );
+      },
     );
     if (confirm != true) return;
     setState(() => _submitting = true);
@@ -662,24 +675,36 @@ class _UmPasswordResetTabState extends ConsumerState<UmPasswordResetTab> {
       );
       return;
     }
-    final confirm = await showIcareDialog<bool>(
+    final confirm = await showIcareAdaptiveSheet<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Confirm Temporary Password'),
-        content: Text(
-          'Set a temporary password for @$uname? Active sessions will be signed out immediately.',
-        ),
-        actions: [
-          TextButton(
+      fitContent: true,
+      desktopConstraints: const BoxConstraints(maxWidth: 440, maxHeight: 360),
+      builder: (ctx, isDialog) {
+        final tokens = IcareSurfaceTokens.of(ctx);
+        return IcareSheetContainer(
+          isDialog: isDialog,
+          title: isDialog ? 'Confirm Temporary Password' : 'Reset Password',
+          metaLabel: isDialog ? null : '@$uname',
+          icon: Icons.lock_reset_rounded,
+          onClose: () => Navigator.of(ctx).pop(false),
+          body: Text(
+            isDialog
+                ? 'Set a temporary password for @$uname? Active sessions will be signed out immediately.'
+                : 'Set temporary password and sign out active sessions.',
+            style: TextStyle(fontSize: 13.5, color: tokens.textSecondary),
+          ),
+          secondaryAction: OutlinedButton(
             onPressed: () => Navigator.of(ctx).pop(false),
+            style: IcareSheetContainer.secondaryButtonStyle(tokens, isDialog: isDialog),
             child: const Text('Cancel'),
           ),
-          ElevatedButton(
+          primaryAction: ElevatedButton(
             onPressed: () => Navigator.of(ctx).pop(true),
+            style: IcareSheetContainer.primaryButtonStyle(tokens, isDialog: isDialog),
             child: const Text('Confirm Reset'),
           ),
-        ],
-      ),
+        );
+      },
     );
     if (confirm != true) return;
 

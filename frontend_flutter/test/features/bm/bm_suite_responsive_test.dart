@@ -456,8 +456,8 @@ void main() {
             expect(tester.takeException(), isNull);
             expect(find.byType(IcareCard), findsAtLeastNWidgets(1));
 
-            if (width < 768) {
-              await tester.tap(find.text('KPI & Vault'));
+            if (width < 680) {
+              await tester.tap(find.text('KPI'));
               await tester.pumpAndSettle();
               expect(tester.takeException(), isNull);
             }
@@ -469,7 +469,7 @@ void main() {
             expect(find.byType(BarChart), findsNothing);
             expect(find.byType(PieChart), findsNothing);
 
-            if (width < 768) {
+            if (width < 680) {
               await tester.tap(find.text('Officers'));
               await tester.pumpAndSettle();
               expect(tester.takeException(), isNull);
@@ -537,8 +537,13 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(tester.takeException(), isNull);
-          expect(find.byType(BarChart), findsAtLeastNWidgets(1));
-          expect(find.byType(PieChart), findsAtLeastNWidgets(1));
+          if (width < 680) {
+            expect(find.byType(BarChart), findsNothing);
+            expect(find.byType(PieChart), findsNothing);
+          } else {
+            expect(find.byType(BarChart), findsAtLeastNWidgets(1));
+            expect(find.byType(PieChart), findsAtLeastNWidgets(1));
+          }
 
           // Switch to Tab 2 (CO Cashbooks)
           final coTab = find.text('CO Cashbooks');
@@ -557,10 +562,11 @@ void main() {
           await tester.tap(monthlyTab);
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
-          expect(find.byType(BarChart), findsAtLeastNWidgets(1));
           if (width >= 680) {
+            expect(find.byType(BarChart), findsAtLeastNWidgets(1));
             expect(find.byType(IcareDataTable), findsAtLeastNWidgets(1));
           } else {
+            expect(find.byType(BarChart), findsNothing);
             expect(find.textContaining('Monthly Ledger Parameters'), findsOneWidget);
           }
 
@@ -649,10 +655,15 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(tester.takeException(), isNull);
-        expect(find.textContaining('Pending Prior-Day Close (1 Day)'), findsOneWidget);
-        expect(find.text('Review & Close'), findsOneWidget);
+        expect(find.text('1 unclosed day · Tap to close'), findsOneWidget);
+        expect(find.text('Review & Close'), findsNothing);
         _assertCleanUiGovernance(tester);
 
+        await tester.ensureVisible(find.text('1 unclosed day · Tap to close'));
+        await tester.tap(find.text('1 unclosed day · Tap to close'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Review & Close'), findsOneWidget);
         await tester.ensureVisible(find.text('Review & Close'));
         await tester.tap(find.text('Review & Close'));
         await tester.pumpAndSettle();

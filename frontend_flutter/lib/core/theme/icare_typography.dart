@@ -45,6 +45,25 @@ class IcareTypography {
     fontFeatures: [FontFeature.tabularFigures()],
   );
 
+  /// Flagship mobile hero balance display (high-contrast tabular figures)
+  static const TextStyle heroBalanceMobile = TextStyle(
+    fontSize: 30,
+    fontWeight: FontWeight.w800,
+    color: IcareColors.textPrimary,
+    letterSpacing: -0.9,
+    height: 1.1,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+
+  /// Compact fintech mobile modal/sheet header title
+  static const TextStyle sheetTitleMobile = TextStyle(
+    fontSize: 17,
+    fontWeight: FontWeight.w800,
+    color: IcareColors.textPrimary,
+    letterSpacing: -0.3,
+    height: 1.2,
+  );
+
   static const TextStyle metricValue = TextStyle(
     fontSize: 18,
     fontWeight: FontWeight.w700,

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_data_table.dart';
@@ -52,15 +53,17 @@ class _UmTransferHistoryTabState extends ConsumerState<UmTransferHistoryTab> {
         return LayoutBuilder(
           builder: (context, constraints) {
             final width = constraints.maxWidth;
-            final isMobile = width < 720;
+            final isMobile = IcareSpacing.isMobile(context);
+            final useMobileCards = isMobile || width < 720;
 
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 IcareSectionHeader(
-                  title: 'Branch & Role Transfer History',
-                  subtitle:
-                      'Immutable workforce posting and role movement ledger.',
+                  title: isMobile ? 'Transfer History' : 'Branch & Role Transfer History',
+                  subtitle: isMobile
+                      ? null
+                      : 'Immutable workforce posting and role movement ledger.',
                   action: IconButton(
                     tooltip: 'Refresh transfers',
                     onPressed: () => ref.invalidate(hrTransfersProvider),
@@ -80,11 +83,13 @@ class _UmTransferHistoryTabState extends ConsumerState<UmTransferHistoryTab> {
                 if (filtered.isEmpty)
                   buildUmInfoCard(
                     context,
-                    items.isEmpty
-                        ? 'No branch postings or role transfers have been recorded yet.'
-                        : 'No transfer records match your current search.',
+                    isMobile
+                        ? 'No transfer records.'
+                        : (items.isEmpty
+                            ? 'No branch postings or role transfers have been recorded yet.'
+                            : 'No transfer records match your current search.'),
                   )
-                else if (isMobile)
+                else if (useMobileCards)
                   Column(
                     children: filtered.map((t) {
                       return Padding(

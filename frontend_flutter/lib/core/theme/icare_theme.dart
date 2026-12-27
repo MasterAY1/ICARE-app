@@ -11,6 +11,71 @@ class IcareTheme {
   static ThemeData get lightTheme => buildTheme(brightness: Brightness.light);
   static ThemeData get darkTheme => buildTheme(brightness: Brightness.dark);
 
+  /// Reusable soft-filled 12px input decoration matching the fintech mobile input theme.
+  static InputDecoration softInputDecoration(
+    BuildContext context, {
+    String? labelText,
+    String? hintText,
+    Widget? prefixIcon,
+    Widget? suffixIcon,
+    String? prefixText,
+    bool isDense = false,
+  }) {
+    final tokens = IcareSurfaceTokens.of(context);
+    return InputDecoration(
+      labelText: labelText,
+      hintText: hintText,
+      prefixIcon: prefixIcon,
+      suffixIcon: suffixIcon,
+      prefixText: prefixText,
+      isDense: isDense,
+      filled: true,
+      fillColor: tokens.surfaceHover,
+      contentPadding: isDense
+          ? const EdgeInsets.symmetric(horizontal: 12, vertical: 10)
+          : const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+      border: OutlineInputBorder(
+        borderRadius: IcareSpacing.roundedInputMobile,
+        borderSide: BorderSide(
+          color: tokens.borderSubtle.withValues(alpha: 0.9),
+          width: 0.8,
+        ),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: IcareSpacing.roundedInputMobile,
+        borderSide: BorderSide(
+          color: tokens.borderSubtle.withValues(alpha: 0.9),
+          width: 0.8,
+        ),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: IcareSpacing.roundedInputMobile,
+        borderSide: BorderSide(color: tokens.brandPrimary, width: 1.5),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: IcareSpacing.roundedInputMobile,
+        borderSide: BorderSide(color: tokens.dangerDot, width: 1.2),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: IcareSpacing.roundedInputMobile,
+        borderSide: BorderSide(color: tokens.dangerDot, width: 1.5),
+      ),
+      disabledBorder: OutlineInputBorder(
+        borderRadius: IcareSpacing.roundedInputMobile,
+        borderSide: BorderSide(
+          color: tokens.borderSubtle.withValues(alpha: 0.5),
+          width: 0.8,
+        ),
+      ),
+      labelStyle: TextStyle(
+        fontSize: 12.5,
+        color: tokens.textMuted,
+        fontWeight: FontWeight.w500,
+      ),
+      hintStyle: TextStyle(fontSize: 12.5, color: tokens.textLight),
+    );
+  }
+
   static ThemeData buildTheme({
     required Brightness brightness,
     IcareAccentPreset accent = IcareAccentPreset.emerald,
@@ -91,7 +156,7 @@ class IcareTheme {
         backgroundColor: tokens.surfaceElevated,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(16),
           side: BorderSide(color: tokens.borderSubtle, width: 1),
         ),
         titleTextStyle: TextStyle(
@@ -110,7 +175,7 @@ class IcareTheme {
         surfaceTintColor: Colors.transparent,
         modalBackgroundColor: tokens.surfaceElevated,
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(
@@ -130,26 +195,43 @@ class IcareTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: tokens.surfaceSubtle,
+        fillColor: tokens.surfaceHover,
         isDense: compactDensity,
         contentPadding: compactDensity
             ? const EdgeInsets.symmetric(horizontal: 12, vertical: 10)
-            : const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            : const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
         border: OutlineInputBorder(
-          borderRadius: IcareSpacing.roundedSm,
-          borderSide: BorderSide(color: tokens.borderStrong),
+          borderRadius: IcareSpacing.roundedInputMobile,
+          borderSide: BorderSide(
+            color: tokens.borderSubtle.withValues(alpha: 0.9),
+            width: 0.8,
+          ),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: IcareSpacing.roundedSm,
-          borderSide: BorderSide(color: tokens.borderStrong),
+          borderRadius: IcareSpacing.roundedInputMobile,
+          borderSide: BorderSide(
+            color: tokens.borderSubtle.withValues(alpha: 0.9),
+            width: 0.8,
+          ),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: IcareSpacing.roundedSm,
-          borderSide: BorderSide(color: tokens.brandPrimary, width: 1.6),
+          borderRadius: IcareSpacing.roundedInputMobile,
+          borderSide: BorderSide(color: tokens.brandPrimary, width: 1.5),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: IcareSpacing.roundedSm,
-          borderSide: BorderSide(color: tokens.dangerBorder, width: 1.5),
+          borderRadius: IcareSpacing.roundedInputMobile,
+          borderSide: BorderSide(color: tokens.dangerDot, width: 1.2),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: IcareSpacing.roundedInputMobile,
+          borderSide: BorderSide(color: tokens.dangerDot, width: 1.5),
+        ),
+        disabledBorder: OutlineInputBorder(
+          borderRadius: IcareSpacing.roundedInputMobile,
+          borderSide: BorderSide(
+            color: tokens.borderSubtle.withValues(alpha: 0.5),
+            width: 0.8,
+          ),
         ),
         labelStyle: TextStyle(
           fontSize: 12.5,

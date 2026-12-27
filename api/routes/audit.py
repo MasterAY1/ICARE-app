@@ -256,6 +256,16 @@ def _get_resilient_collection_records(
         except Exception:
             pass
 
+    if audit_views and hasattr(audit_views, "_append_elapsed_schedule_misses"):
+        audit_views._append_elapsed_schedule_misses(
+            cp_records=cp_records,
+            branch_id=b_id,
+            officer_id=off_id,
+            client_id=c_id,
+            d_from_iso=d_from_iso,
+            d_to_iso=d_to_iso,
+        )
+
     cp_records.sort(key=lambda x: str(x.get("meeting_date") or x.get("date") or x.get("created_at") or ""), reverse=True)
     return cp_records[:limit]
 

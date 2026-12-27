@@ -9,8 +9,10 @@ import '../../shared/utils/file_picker_helper.dart';
 import '../../../core/widgets/icare_card.dart';
 import '../../../core/widgets/icare_data_table.dart';
 import '../../../core/widgets/icare_section_header.dart';
+import '../../../core/widgets/icare_sheet_container.dart';
 import '../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../core/widgets/icare_status_badge.dart';
+import '../../../core/theme/icare_spacing.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
 import '../../../core/errors/app_error_formatter.dart';
 import '../../../core/offline/offline_database_service.dart';
@@ -397,25 +399,32 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
   Future<double?> _promptCustomUnitPrice(String itemName) async {
     final priceCtrl = TextEditingController();
     double? confirmed;
-    await showIcareDialog(
+    await showIcareAdaptiveSheet<void>(
       context: context,
-      builder: (ctx) {
+      fitContent: true,
+      desktopConstraints: const BoxConstraints(maxWidth: 440, maxHeight: 380),
+      builder: (ctx, isDialog) {
         final tokens = IcareSurfaceTokens.of(ctx);
-        return AlertDialog(
-          backgroundColor: tokens.surfaceElevated,
-          title: Text('Enter Approved Price', style: TextStyle(fontWeight: FontWeight.w800, color: tokens.textPrimary)),
-          content: Column(
+        return IcareSheetContainer(
+          isDialog: isDialog,
+          title: isDialog ? 'Enter Approved Price' : 'Unit Price',
+          metaLabel: isDialog ? null : itemName,
+          icon: Icons.payments_outlined,
+          onClose: () => Navigator.of(ctx).pop(),
+          body: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                '$itemName is a branch-specific stock item without a fixed catalog sheet price. Enter the Cash & Carry price (₦):',
-                style: TextStyle(fontSize: 13, color: tokens.textSecondary),
-              ),
-              const SizedBox(height: 12),
+              if (isDialog) ...[
+                Text(
+                  '$itemName is a branch-specific stock item without a fixed catalog sheet price. Enter the Cash & Carry price (₦):',
+                  style: TextStyle(fontSize: 13, color: tokens.textSecondary),
+                ),
+                const SizedBox(height: 12),
+              ],
               TextField(
                 controller: priceCtrl,
-                keyboardType: TextInputType.number,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 autofocus: true,
                 decoration: const InputDecoration(
                   labelText: 'Cash & Carry Price (₦)',
@@ -425,19 +434,22 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
               ),
             ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () {
-                final val = double.tryParse(priceCtrl.text.replaceAll(',', '').trim());
-                if (val != null && val > 0) {
-                  confirmed = val;
-                  Navigator.of(ctx).pop();
-                }
-              },
-              child: const Text('Apply Price'),
-            ),
-          ],
+          secondaryAction: OutlinedButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            style: IcareSheetContainer.secondaryButtonStyle(tokens, isDialog: isDialog),
+            child: const Text('Cancel'),
+          ),
+          primaryAction: ElevatedButton(
+            onPressed: () {
+              final val = double.tryParse(priceCtrl.text.replaceAll(',', '').trim());
+              if (val != null && val > 0) {
+                confirmed = val;
+                Navigator.of(ctx).pop();
+              }
+            },
+            style: IcareSheetContainer.primaryButtonStyle(tokens, isDialog: isDialog),
+            child: const Text('Apply Price'),
+          ),
         );
       },
     );
@@ -1031,43 +1043,59 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
 
     final reasonCtrl = TextEditingController();
     String? confirmedReason;
-    await showIcareDialog(
+    await showIcareAdaptiveSheet<void>(
       context: context,
-      builder: (ctx) {
+      fitContent: true,
+      desktopConstraints: const BoxConstraints(maxWidth: 460, maxHeight: 400),
+      builder: (ctx, isDialog) {
         final tokens = IcareSurfaceTokens.of(ctx);
-        return AlertDialog(
-          backgroundColor: tokens.surfaceElevated,
-          title: Text('Reject Loan Application', style: TextStyle(fontWeight: FontWeight.w800, color: tokens.textPrimary)),
-          content: Column(
+        return IcareSheetContainer(
+          isDialog: isDialog,
+          title: isDialog ? 'Reject Loan Application' : 'Reject Loan',
+          icon: Icons.cancel_outlined,
+          iconColor: tokens.dangerDot,
+          iconBg: tokens.dangerBg,
+          onClose: () => Navigator.of(ctx).pop(),
+          body: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Rejecting this application returns the client status to prior state and immediately releases any reserved asset stock back into available branch inventory.',
-                style: TextStyle(fontSize: 13, color: tokens.textSecondary),
-              ),
-              const SizedBox(height: 12),
+              if (isDialog) ...[
+                Text(
+                  'Rejecting this application returns the client status to prior state and immediately releases any reserved asset stock back into available branch inventory.',
+                  style: TextStyle(fontSize: 13, color: tokens.textSecondary),
+                ),
+                const SizedBox(height: 12),
+              ],
               TextField(
                 controller: reasonCtrl,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Rejection Reason',
-                  hintText: 'e.g. Client requested change / incomplete verification',
-                  border: OutlineInputBorder(),
+                  hintText: isDialog
+                      ? 'e.g. Client requested change / incomplete verification'
+                      : 'Reason for rejection',
+                  border: const OutlineInputBorder(),
                 ),
               ),
             ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626), foregroundColor: Colors.white),
-              onPressed: () {
-                confirmedReason = reasonCtrl.text.trim().isEmpty ? 'Not approved' : reasonCtrl.text.trim();
-                Navigator.of(ctx).pop();
-              },
-              child: const Text('Confirm Reject'),
+          secondaryAction: OutlinedButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            style: IcareSheetContainer.secondaryButtonStyle(tokens, isDialog: isDialog),
+            child: const Text('Cancel'),
+          ),
+          primaryAction: ElevatedButton(
+            style: IcareSheetContainer.primaryButtonStyle(
+              tokens,
+              backgroundColor: const Color(0xFFDC2626),
+              isDialog: isDialog,
             ),
-          ],
+            onPressed: () {
+              confirmedReason = reasonCtrl.text.trim().isEmpty ? 'Not approved' : reasonCtrl.text.trim();
+              Navigator.of(ctx).pop();
+            },
+            child: const Text('Confirm Reject'),
+          ),
         );
       },
     );
@@ -1196,30 +1224,31 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
 
       final statusStr = res['status']?.toString();
       if (statusStr == 'PENDING_APPROVAL') {
-        showIcareDialog(
+        showIcareAdaptiveSheet<void>(
           context: context,
-          builder: (ctx) {
+          fitContent: true,
+          desktopConstraints: const BoxConstraints(maxWidth: 440, maxHeight: 340),
+          builder: (ctx, isDialog) {
             final dialogTokens = IcareSurfaceTokens.of(ctx);
-            return AlertDialog(
-              backgroundColor: dialogTokens.surfaceElevated,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              title: Row(
-                children: [
-                  Icon(Icons.hourglass_top_rounded, color: dialogTokens.warningDot, size: 24),
-                  const SizedBox(width: 8),
-                  Text('Pending BM Review', style: TextStyle(fontWeight: FontWeight.bold, color: dialogTokens.textPrimary)),
-                ],
+            return IcareSheetContainer(
+              isDialog: isDialog,
+              title: 'Pending BM Review',
+              icon: Icons.hourglass_top_rounded,
+              iconColor: dialogTokens.warningDot,
+              iconBg: dialogTokens.warningBg,
+              onClose: () => Navigator.of(ctx).pop(),
+              body: Text(
+                res['message'] ??
+                    (isDialog
+                        ? 'Client profile update request has been submitted and is awaiting Branch Manager approval.'
+                        : 'Update submitted for BM approval.'),
+                style: TextStyle(fontSize: 13.5, color: dialogTokens.textSecondary),
               ),
-              content: Text(
-                res['message'] ?? 'Client profile update request has been submitted and is awaiting Branch Manager approval.',
-                style: TextStyle(fontSize: 14, color: dialogTokens.textSecondary),
+              primaryAction: ElevatedButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                style: IcareSheetContainer.primaryButtonStyle(dialogTokens, isDialog: isDialog),
+                child: const Text('OK'),
               ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  child: const Text('OK'),
-                ),
-              ],
             );
           },
         );
@@ -1455,7 +1484,9 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          'Upload the standard ICARE Group and Member Onboarding Template.',
+                          IcareSpacing.isMobile(context)
+                              ? 'Upload onboarding Excel template'
+                              : 'Upload the standard ICARE Group and Member Onboarding Template.',
                           style: TextStyle(fontSize: 13, color: tokens.infoText, fontWeight: FontWeight.w500),
                         ),
                       ),
@@ -1767,11 +1798,13 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
                     '1. Personal Info & Registration Date',
                     style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16, color: tokens.textPrimary),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Provide client legal identification and contact details.',
-                    style: TextStyle(fontSize: 12.5, color: tokens.textMuted),
-                  ),
+                  if (!IcareSpacing.isMobile(context)) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'Provide client legal identification and contact details.',
+                      style: TextStyle(fontSize: 12.5, color: tokens.textMuted),
+                    ),
+                  ],
                   const SizedBox(height: 16),
 
                   // Registration Date Picker
@@ -1791,11 +1824,13 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
                       });
                     },
                     child: InputDecorator(
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'Registration Date',
-                        helperText: 'Set backdated registration date if registering historical clients.',
-                        border: OutlineInputBorder(),
-                        suffixIcon: Icon(Icons.calendar_today, size: 18),
+                        helperText: IcareSpacing.isMobile(context)
+                            ? null
+                            : 'Set backdated registration date if registering historical clients.',
+                        border: const OutlineInputBorder(),
+                        suffixIcon: const Icon(Icons.calendar_today, size: 18),
                       ),
                       child: Text(_regDate.toIsoformatDate(), style: TextStyle(color: tokens.textPrimary)),
                     ),
@@ -1921,11 +1956,13 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
                     '2. Business Profile & Financials',
                     style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16, color: tokens.textPrimary),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Document client commercial activities, estimated income, and liabilities.',
-                    style: TextStyle(fontSize: 12.5, color: tokens.textMuted),
-                  ),
+                  if (!IcareSpacing.isMobile(context)) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'Document client commercial activities, estimated income, and liabilities.',
+                      style: TextStyle(fontSize: 12.5, color: tokens.textMuted),
+                    ),
+                  ],
                   const SizedBox(height: 16),
 
                   _buildResponsiveInputRow(
@@ -2030,11 +2067,13 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
                     '3. Guarantor Due Diligence',
                     style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16, color: tokens.textPrimary),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Provide details of the guarantor vouching for this client.',
-                    style: TextStyle(fontSize: 12.5, color: tokens.textMuted),
-                  ),
+                  if (!IcareSpacing.isMobile(context)) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'Provide details of the guarantor vouching for this client.',
+                      style: TextStyle(fontSize: 12.5, color: tokens.textMuted),
+                    ),
+                  ],
                   const SizedBox(height: 16),
 
                   _buildResponsiveInputRow(
@@ -2156,11 +2195,13 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
                     '4. Identity & KYC Documents',
                     style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16, color: tokens.textPrimary),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Upload client and guarantor identification documents and passport photographs.',
-                    style: TextStyle(fontSize: 12.5, color: tokens.textMuted),
-                  ),
+                  if (!IcareSpacing.isMobile(context)) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'Upload client and guarantor identification documents and passport photographs.',
+                      style: TextStyle(fontSize: 12.5, color: tokens.textMuted),
+                    ),
+                  ],
                   const SizedBox(height: 16),
 
                   // Client Identification Card Container
@@ -2650,7 +2691,7 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
 
   Widget _buildApplicationTab() {
     final tokens = IcareSurfaceTokens.of(context);
-    final isMobile = MediaQuery.of(context).size.width < 600;
+    final isMobile = IcareSpacing.isMobile(context);
     final authState = ref.watch(authControllerProvider);
     final user = authState is AuthStateAuthenticated ? authState.user : null;
 
@@ -3438,7 +3479,7 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
                     isHero: true,
                   );
 
-                  if (constraints.maxWidth < 600) {
+                  if (IcareSpacing.isMobile(context)) {
                     return Column(
                       children: [
                         Row(
@@ -3547,7 +3588,7 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
                     isHero: true,
                   );
 
-                  if (constraints.maxWidth < 600) {
+                  if (IcareSpacing.isMobile(context)) {
                     return Column(
                       children: [
                         Row(
@@ -3726,7 +3767,7 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
     final tokens = IcareSurfaceTokens.of(context);
     final pendingAsync = ref.watch(pendingDisbursementsProvider);
 
-    final isMobile = MediaQuery.of(context).size.width < 600;
+    final isMobile = IcareSpacing.isMobile(context);
 
     return IcareCard(
       padding: EdgeInsets.all(isMobile ? 14 : 20),
@@ -3735,7 +3776,7 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
         children: [
           IcareSectionHeader(
             title: 'Pending Disbursements',
-            subtitle: 'Queued loan applications awaiting checker verification & activation',
+            subtitle: isMobile ? null : 'Queued loan applications awaiting checker verification & activation',
             action: IconButton(
               icon: Icon(Icons.refresh, size: 20, color: tokens.textSecondary),
               onPressed: () => ref.refresh(pendingDisbursementsProvider),
@@ -3784,21 +3825,25 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
                         border: Border.all(color: tokens.infoBorder),
                         padding: const EdgeInsets.all(12),
                         child: Text(
-                          'Credit Officer view: Branch Managers or Area Managers authorize and activate disbursements.',
+                          isMobile
+                              ? 'BM or AM authorizes disbursements.'
+                              : 'Credit Officer view: Branch Managers or Area Managers authorize and activate disbursements.',
                           style: TextStyle(color: tokens.infoText, fontSize: 12.5, fontWeight: FontWeight.w600),
                         ),
                       ),
                     ),
 
-                  if (loans.isNotEmpty) ...[
+                  if (!isMobile && loans.isNotEmpty) ...[
                     CoPendingDisbursementAnalyticsCard(pendingLoans: loans),
                     const SizedBox(height: 16),
                   ],
 
                   if (loans.isEmpty)
-                    const CoEmptyStateCard(
+                    CoEmptyStateCard(
                       title: 'Zero Pending Disbursements',
-                      message: 'No pending loans are currently queued for disbursement.',
+                      message: isMobile
+                          ? 'No pending loans.'
+                          : 'No pending loans are currently queued for disbursement.',
                       icon: Icons.check_circle_outline_rounded,
                     )
                   else if (isMobile)
@@ -4043,7 +4088,7 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
   // ==========================================
   Widget _buildEditClientTab() {
     final tokens = IcareSurfaceTokens.of(context);
-    final isMobile = MediaQuery.of(context).size.width < 600;
+    final isMobile = IcareSpacing.isMobile(context);
     return Container(
       padding: EdgeInsets.all(isMobile ? 14 : 20),
       decoration: BoxDecoration(
@@ -4062,8 +4107,10 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('Edit Client & Guarantor Details', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18, color: tokens.textPrimary)),
-          const SizedBox(height: 4),
-          Text('Search for a registered client to update their personal details and their guarantor information.', style: TextStyle(color: tokens.textMuted, fontSize: 13)),
+          if (!isMobile) ...[
+            const SizedBox(height: 4),
+            Text('Search for a registered client to update their personal details and their guarantor information.', style: TextStyle(color: tokens.textMuted, fontSize: 13)),
+          ],
           const SizedBox(height: 16),
 
           Row(
@@ -4325,7 +4372,8 @@ class _LoanOriginationScreenState extends ConsumerState<LoanOriginationScreen> {
             ],
           ),
           if (installments.isNotEmpty) ...[
-            CoScheduleAmortizationChart(installments: installments),
+            if (!IcareSpacing.isMobile(context))
+              CoScheduleAmortizationChart(installments: installments),
             const SizedBox(height: 8),
             ExpansionTile(
               tilePadding: EdgeInsets.zero,

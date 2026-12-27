@@ -4,6 +4,7 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/auth_state.dart';
 import '../../../core/auth/role_utils.dart';
 import '../../../core/errors/app_error_formatter.dart';
+import '../../../core/theme/icare_spacing.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
 import '../../../core/widgets/icare_card.dart';
 import '../../../core/widgets/icare_status_badge.dart';
@@ -121,39 +122,59 @@ class _BranchStockScreenState extends ConsumerState<BranchStockScreen> {
             ? (selectedBranch ?? overview?.branchId)
             : (branches.isNotEmpty ? branches.first.branchId : (isHoOrAm ? 'ALL_HO' : null)));
 
+    final isMobile = IcareSpacing.isMobile(context);
+
+    final tabStripChildren = [
+      _subTab(0, 'Branch Stock', Icons.inventory_2_outlined, tokens),
+      _subTab(
+        1,
+        'Dispatches & Transfers',
+        Icons.local_shipping_outlined,
+        tokens,
+        badgeCount: pending.incomingDispatches + pending.pendingTransfersOut,
+      ),
+      _subTab(2, 'Requisitions', Icons.add_shopping_cart_outlined, tokens, badgeCount: pending.openRequisitions),
+      _subTab(3, 'Count & Write-Offs', Icons.fact_check_outlined, tokens, badgeCount: pending.pendingAdjustments),
+      _subTab(4, 'Monthly Report', Icons.assessment_outlined, tokens),
+      _subTab(5, 'Movement Audit Log', Icons.history_edu_outlined, tokens),
+    ];
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         IcareCard(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.all(isMobile ? 12 : 16),
           child: Wrap(
             spacing: 12,
-            runSpacing: 12,
+            runSpacing: isMobile ? 8 : 12,
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(
-                        'Branch Stock Inventory Control',
-                        style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: tokens.textPrimary),
+                        isMobile ? 'Branch Stock' : 'Branch Stock Inventory Control',
+                        style: TextStyle(fontSize: isMobile ? 17 : 19, fontWeight: FontWeight.w800, color: tokens.textPrimary),
                       ),
-                      const SizedBox(width: 10),
                       if (isReadOnly)
                         const IcareStatusBadge(label: 'Read-Only Oversight', variant: IcareBadgeVariant.info),
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    isReadOnly
-                        ? 'Inspect branch physical inventory, incoming waybills, transfer approvals, write-offs, and monthly stock reports.'
-                        : 'Confirm incoming dispatches, track reorder alerts, request restocks and transfers, submit write-offs, and certify monthly stock reports.',
-                    style: TextStyle(fontSize: 12.5, color: tokens.textMuted),
-                  ),
+                  if (!isMobile) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      isReadOnly
+                          ? 'Inspect branch physical inventory, incoming waybills, transfer approvals, write-offs, and monthly stock reports.'
+                          : 'Confirm incoming dispatches, track reorder alerts, request restocks and transfers, submit write-offs, and certify monthly stock reports.',
+                      style: TextStyle(fontSize: 12.5, color: tokens.textMuted),
+                    ),
+                  ],
                 ],
               ),
               Wrap(
@@ -163,7 +184,7 @@ class _BranchStockScreenState extends ConsumerState<BranchStockScreen> {
                 children: [
                   if (showBranchSelector && effectiveDropdownValue != null)
                     SizedBox(
-                      width: 230,
+                      width: isMobile ? double.infinity : 230,
                       child: DropdownButtonFormField<String>(
                         key: ValueKey('bs_br_$effectiveDropdownValue'),
                         initialValue: effectiveDropdownValue,
@@ -246,24 +267,21 @@ class _BranchStockScreenState extends ConsumerState<BranchStockScreen> {
           const SizedBox(height: 12),
         ],
 
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            _subTab(0, 'Branch Stock', Icons.inventory_2_outlined, tokens),
-            _subTab(
-              1,
-              'Dispatches & Transfers',
-              Icons.local_shipping_outlined,
-              tokens,
-              badgeCount: pending.incomingDispatches + pending.pendingTransfersOut,
+        if (isMobile)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: tabStripChildren
+                  .map((w) => Padding(padding: const EdgeInsets.only(right: 8), child: w))
+                  .toList(),
             ),
-            _subTab(2, 'Requisitions', Icons.add_shopping_cart_outlined, tokens, badgeCount: pending.openRequisitions),
-            _subTab(3, 'Count & Write-Offs', Icons.fact_check_outlined, tokens, badgeCount: pending.pendingAdjustments),
-            _subTab(4, 'Monthly Report', Icons.assessment_outlined, tokens),
-            _subTab(5, 'Movement Audit Log', Icons.history_edu_outlined, tokens),
-          ],
-        ),
+          )
+        else
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: tabStripChildren,
+          ),
         const SizedBox(height: 14),
 
         if (_activeTab == 0)

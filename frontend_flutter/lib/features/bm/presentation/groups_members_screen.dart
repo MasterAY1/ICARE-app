@@ -4,6 +4,7 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/auth_state.dart';
 import '../../../core/auth/role_utils.dart';
 import '../../../core/errors/app_error_formatter.dart';
+import '../../../core/theme/icare_spacing.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
 import '../../../core/widgets/icare_card.dart';
 import '../../../core/widgets/icare_status_badge.dart';
@@ -127,13 +128,14 @@ class _GroupsMembersScreenState extends ConsumerState<GroupsMembersScreen> {
     final availableOfficers = groupsSnap?.availableOfficers ?? const <DirectoryOfficerOptionModel>[];
     final activeBranchForWrite = isBm ? user?.branchId : (selectedBranch ?? (availableBranches.isNotEmpty ? availableBranches.first.branchId : null));
 
-    final isMobile = MediaQuery.sizeOf(context).width < 760;
+    final isMobile = IcareSpacing.isMobile(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // Header Row
         IcareCard(
+          padding: EdgeInsets.all(isMobile ? 12 : 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -148,7 +150,7 @@ class _GroupsMembersScreenState extends ConsumerState<GroupsMembersScreen> {
                           children: [
                             Expanded(
                               child: Text(
-                                'Branch Groups & Members Directory',
+                                isMobile ? 'Groups & Members' : 'Branch Groups & Members Directory',
                                 style: TextStyle(
                                   fontSize: isMobile ? 18 : 22,
                                   fontWeight: FontWeight.w800,
@@ -169,13 +171,15 @@ class _GroupsMembersScreenState extends ConsumerState<GroupsMembersScreen> {
                               ),
                           ],
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          (isBm || isAm)
-                              ? 'Manage branch groups, officer portfolios, member movements, and profile approvals.'
-                              : 'Inspect operational groups, member lifecycle balances, and pending profile updates.',
-                          style: TextStyle(fontSize: 12.5, color: tokens.textSecondary),
-                        ),
+                        if (!isMobile) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            (isBm || isAm)
+                                ? 'Manage branch groups, officer portfolios, member movements, and profile approvals.'
+                                : 'Inspect operational groups, member lifecycle balances, and pending profile updates.',
+                            style: TextStyle(fontSize: 12.5, color: tokens.textSecondary),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -313,31 +317,61 @@ class _GroupsMembersScreenState extends ConsumerState<GroupsMembersScreen> {
         const SizedBox(height: 14),
 
         // Pill Sub-Tabs
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            _DirectoryTabPill(
-              label: 'Groups',
-              icon: Icons.groups_outlined,
-              selected: _activeTab == 0,
-              onTap: () => setState(() => _activeTab = 0),
+        if (isMobile)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _DirectoryTabPill(
+                  label: 'Groups',
+                  icon: Icons.groups_outlined,
+                  selected: _activeTab == 0,
+                  onTap: () => setState(() => _activeTab = 0),
+                ),
+                const SizedBox(width: 8),
+                _DirectoryTabPill(
+                  label: 'Members',
+                  icon: Icons.people_outline,
+                  selected: _activeTab == 1,
+                  onTap: () => setState(() => _activeTab = 1),
+                ),
+                const SizedBox(width: 8),
+                _DirectoryTabPill(
+                  label: 'Profile Requests',
+                  icon: Icons.verified_user_outlined,
+                  badgeCount: pendingCount,
+                  selected: _activeTab == 2,
+                  onTap: () => setState(() => _activeTab = 2),
+                ),
+              ],
             ),
-            _DirectoryTabPill(
-              label: 'Members',
-              icon: Icons.people_outline,
-              selected: _activeTab == 1,
-              onTap: () => setState(() => _activeTab = 1),
-            ),
-            _DirectoryTabPill(
-              label: 'Profile Requests',
-              icon: Icons.verified_user_outlined,
-              badgeCount: pendingCount,
-              selected: _activeTab == 2,
-              onTap: () => setState(() => _activeTab = 2),
-            ),
-          ],
-        ),
+          )
+        else
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _DirectoryTabPill(
+                label: 'Groups',
+                icon: Icons.groups_outlined,
+                selected: _activeTab == 0,
+                onTap: () => setState(() => _activeTab = 0),
+              ),
+              _DirectoryTabPill(
+                label: 'Members',
+                icon: Icons.people_outline,
+                selected: _activeTab == 1,
+                onTap: () => setState(() => _activeTab = 1),
+              ),
+              _DirectoryTabPill(
+                label: 'Profile Requests',
+                icon: Icons.verified_user_outlined,
+                badgeCount: pendingCount,
+                selected: _activeTab == 2,
+                onTap: () => setState(() => _activeTab = 2),
+              ),
+            ],
+          ),
 
         const SizedBox(height: 14),
 

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/errors/app_error_formatter.dart';
 import '../../../../core/theme/icare_motion.dart';
+import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_data_table.dart';
@@ -492,16 +493,19 @@ class _UmBranchClosuresTabState extends ConsumerState<UmBranchClosuresTab> {
 
         return LayoutBuilder(
           builder: (context, constraints) {
-            final isMobile = constraints.maxWidth < 820;
+            final isMobile = IcareSpacing.isMobile(context);
+            final isStacked = isMobile || constraints.maxWidth < 820;
 
             final formCard = IcareCard(
-              padding: const EdgeInsets.all(18),
+              padding: EdgeInsets.all(isMobile ? 14 : 18),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const IcareSectionHeader(
+                  IcareSectionHeader(
                     title: 'Schedule Branch Closure',
-                    subtitle: 'Automatically shifts scheduled loan repayments around non-operational dates.',
+                    subtitle: isMobile
+                        ? null
+                        : 'Automatically shifts scheduled loan repayments around non-operational dates.',
                   ),
                   const SizedBox(height: 14),
                   _dateField(
@@ -585,7 +589,7 @@ class _UmBranchClosuresTabState extends ConsumerState<UmBranchClosuresTab> {
             );
 
             final listCard = IcareCard(
-              padding: const EdgeInsets.all(18),
+              padding: EdgeInsets.all(isMobile ? 14 : 18),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -595,8 +599,8 @@ class _UmBranchClosuresTabState extends ConsumerState<UmBranchClosuresTab> {
                   ),
                   const SizedBox(height: 14),
                   if (closures.isEmpty)
-                    buildUmInfoCard(context, 'No branch closures recorded.')
-                  else if (isMobile)
+                    buildUmInfoCard(context, isMobile ? 'No closures recorded.' : 'No branch closures recorded.')
+                  else if (isStacked)
                     Column(
                       children: closures.map((c) {
                         return Padding(
@@ -684,7 +688,7 @@ class _UmBranchClosuresTabState extends ConsumerState<UmBranchClosuresTab> {
               ),
             );
 
-            if (isMobile) {
+            if (isStacked) {
               return Column(
                 children: [
                   formCard,
@@ -899,18 +903,23 @@ class _UmAuditLogsTabState extends ConsumerState<UmAuditLogsTab> {
 
         return LayoutBuilder(
           builder: (context, constraints) {
-            final isMobile = constraints.maxWidth < 740;
+            final isMobile = IcareSpacing.isMobile(context);
+            final useMobileCards = isMobile || constraints.maxWidth < 740;
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 IcareSectionHeader(
-                  title: widget.isBm
-                      ? '${widget.branchName} Activity Audit Logs'
-                      : 'System Activity Audit Logs',
-                  subtitle: '${logs.length} scoped event record${logs.length == 1 ? '' : 's'}',
+                  title: isMobile
+                      ? 'Activity Logs'
+                      : widget.isBm
+                          ? '${widget.branchName} Activity Audit Logs'
+                          : 'System Activity Audit Logs',
+                  subtitle: isMobile
+                      ? null
+                      : '${logs.length} scoped event record${logs.length == 1 ? '' : 's'}',
                 ),
                 const SizedBox(height: 12),
-                if (displayModules.isNotEmpty) ...[
+                if (displayModules.isNotEmpty && !isMobile) ...[
                   IcareCard(
                     padding: const EdgeInsets.all(16),
                     child: Column(
@@ -1029,7 +1038,7 @@ class _UmAuditLogsTabState extends ConsumerState<UmAuditLogsTab> {
                 const SizedBox(height: 12),
                 if (logs.isEmpty)
                   buildUmInfoCard(context, 'No activity audit logs recorded.')
-                else if (isMobile)
+                else if (useMobileCards)
                   Column(
                     children: logs.map((l) {
                       return Padding(
@@ -1145,13 +1154,16 @@ class UmLoginHistoryTab extends ConsumerWidget {
         return LayoutBuilder(
           builder: (context, constraints) {
             final width = constraints.maxWidth;
-            final isMobile = width < 740;
+            final isMobile = IcareSpacing.isMobile(context);
+            final useMobileCards = isMobile || width < 740;
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const IcareSectionHeader(
-                  title: 'Authentication & Login History',
-                  subtitle: 'System-wide sign-in telemetry, failures, and active session audits.',
+                IcareSectionHeader(
+                  title: isMobile ? 'Login History' : 'Authentication & Login History',
+                  subtitle: isMobile
+                      ? null
+                      : 'System-wide sign-in telemetry, failures, and active session audits.',
                 ),
                 const SizedBox(height: 12),
                 Wrap(
@@ -1159,7 +1171,7 @@ class UmLoginHistoryTab extends ConsumerWidget {
                   runSpacing: 12,
                   children: [
                     SizedBox(
-                      width: isMobile ? width : (width - 24) / 3,
+                      width: useMobileCards ? width : (width - 24) / 3,
                       child: IcareMetricCard(
                         label: 'Total Auth Events',
                         value: '${history.length}',
@@ -1168,7 +1180,7 @@ class UmLoginHistoryTab extends ConsumerWidget {
                       ),
                     ),
                     SizedBox(
-                      width: isMobile ? (width - 12) / 2 : (width - 24) / 3,
+                      width: useMobileCards ? (width - 12) / 2 : (width - 24) / 3,
                       child: IcareMetricCard(
                         label: 'Successful Logins',
                         value: '$successCount',
@@ -1178,7 +1190,7 @@ class UmLoginHistoryTab extends ConsumerWidget {
                       ),
                     ),
                     SizedBox(
-                      width: isMobile ? (width - 12) / 2 : (width - 24) / 3,
+                      width: useMobileCards ? (width - 12) / 2 : (width - 24) / 3,
                       child: IcareMetricCard(
                         label: 'Failed Attempts',
                         value: '$failedCount',
@@ -1192,7 +1204,7 @@ class UmLoginHistoryTab extends ConsumerWidget {
                   ],
                 ),
                 const SizedBox(height: 14),
-                if (history.isNotEmpty) ...[
+                if (history.isNotEmpty && !isMobile) ...[
                   IcareCard(
                     padding: const EdgeInsets.all(16),
                     child: Column(
@@ -1304,7 +1316,7 @@ class UmLoginHistoryTab extends ConsumerWidget {
                 ],
                 if (history.isEmpty)
                   buildUmInfoCard(context, 'No login history recorded yet.')
-                else if (isMobile)
+                else if (useMobileCards)
                   Column(
                     children: history.map((h) {
                       return Padding(

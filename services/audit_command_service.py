@@ -19,6 +19,7 @@ Strict Governance:
 """
 from __future__ import annotations
 
+import calendar
 from collections import defaultdict
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -206,6 +207,48 @@ class AuditCommandService:
                     recon_by_b[str(row["branch_id"])] = row["data"]
         except Exception:
             pass
+
+        month_end_str = f"{close_year:04d}-{close_month:02d}-{calendar.monthrange(close_year, close_month)[1]:02d}"
+        entered_bids: List[str] = []
+        for r_bid, r_data in recon_by_b.items():
+            if branch_id_set and r_bid not in branch_id_set:
+                continue
+            b_list = [x for x in (r_data.get("banks") or []) if isinstance(x, dict)]
+            has_amt = any(abs(float(x.get("closing_balance") or 0.0)) > 0.001 for x in b_list)
+            if has_amt or str(r_data.get("statement_reference") or "").strip():
+                entered_bids.append(r_bid)
+
+        month_end_gl_bank_by_b: Dict[str, float] = defaultdict(float)
+        has_period_gl_by_b: Set[str] = set()
+        if entered_bids:
+            try:
+                q_mb = (
+                    uow.client.table("financial_ledger_entries")
+                    .select("branch_id, account_code, side, amount, financial_transactions!inner(posting_date)")
+                    .in_("branch_id", entered_bids)
+                    .in_("account_code", ["1050", "1051", "1052"])
+                    .lte("financial_transactions.posting_date", month_end_str)
+                )
+                for row in fetch_all_paginated(q_mb):
+                    if not isinstance(row, dict):
+                        continue
+                    bid_m = str(row.get("branch_id") or "")
+                    if not bid_m:
+                        continue
+                    tx = row.get("financial_transactions")
+                    if isinstance(tx, list):
+                        tx = tx[0] if tx and isinstance(tx[0], dict) else {}
+                    elif not isinstance(tx, dict):
+                        tx = {}
+                    p_date = str(tx.get("posting_date") or "")[:10]
+                    if p_date and p_date > month_end_str:
+                        continue
+                    side_l = str(row.get("side") or "").strip().lower()
+                    amt = float(row.get("amount") or 0.0)
+                    has_period_gl_by_b.add(bid_m)
+                    month_end_gl_bank_by_b[bid_m] += amt if side_l == "debit" else -amt
+            except Exception:
+                pass
 
         # 4. Loan subledger (Active/Defaulter non-deleted principal minus repayments) + approved-not-disbursed + defaulters
         loan_principal_by_b: Dict[str, float] = defaultdict(float)
@@ -531,7 +574,12 @@ class AuditCommandService:
                 has_amt = any(abs(float(x.get("closing_balance") or 0.0)) > 0.001 for x in banks_list)
                 if has_amt or str(rec_data.get("statement_reference") or "").strip():
                     bank_stmt_entered = True
-                    bank_stmt_var = round(entered_sum - gl_bank, 2)
+                    period_gl_bank = (
+                        round(month_end_gl_bank_by_b[bid], 2)
+                        if bid in has_period_gl_by_b
+                        else gl_bank
+                    )
+                    bank_stmt_var = round(entered_sum - period_gl_bank, 2)
 
             ops_loan = round(loan_principal_by_b.get(bid, 0.0), 2)
             ops_sav = round(sav_net_by_b.get(bid, 0.0), 2)

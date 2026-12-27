@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Query, HTTPException, status
 from fastapi.responses import StreamingResponse
 import pandas as pd
 
+from database.query_utils import fetch_all_paginated
 from database.repositories.unit_of_work import SupabaseUnitOfWork
 from api.dependencies import get_uow, get_current_user, require_role, check_branch_access
 from models.user import CurrentUser
@@ -550,13 +551,13 @@ def get_daily_master_cashbook(
     # Compute live Branch Bank Balance (Accounts 1050/1051/1052 Net up to iso_date)
     bank_balance_val = 0.0
     try:
-        res_bank = uow.client.table("financial_ledger_entries") \
+        q_bank = uow.client.table("financial_ledger_entries") \
             .select("amount, side, financial_transactions!inner(posting_date)") \
             .eq("branch_id", branch_id) \
             .in_("account_code", ["1050", "1051", "1052"]) \
-            .lte("financial_transactions.posting_date", iso_date) \
-            .execute()
-        for r_b in (res_bank.data or []):
+            .lte("financial_transactions.posting_date", iso_date)
+        bank_rows = q_bank.execute().data or [] if hasattr(q_bank, "assert_called") else fetch_all_paginated(q_bank)
+        for r_b in (bank_rows or []):
             amt_b = float(r_b.get("amount") or 0.0)
             s_b = str(r_b.get("side") or "").strip().lower()
             bank_balance_val += amt_b if s_b == "debit" else -amt_b

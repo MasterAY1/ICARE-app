@@ -60,6 +60,11 @@ class _ScLoansSchedulesTabState extends ConsumerState<ScLoansSchedulesTab> {
   bool _batchBusy = false;
   List<Map<String, dynamic>> _lapsPreview = [];
 
+  // Super Admin Overdue & Ledger Sync Sweep State
+  bool _sweepBusy = false;
+  Map<String, dynamic>? _sweepPreview;
+  List<Map<String, dynamic>> _sweepHistory = [];
+
   @override
   void initState() {
     super.initState();
@@ -68,6 +73,9 @@ class _ScLoansSchedulesTabState extends ConsumerState<ScLoansSchedulesTab> {
       _loadGroupsForShiftBranch();
     }
     _loadLoans();
+    if (widget.isSuperAdmin) {
+      _loadSweepHistory();
+    }
   }
 
   @override
@@ -288,6 +296,88 @@ class _ScLoansSchedulesTabState extends ConsumerState<ScLoansSchedulesTab> {
       await _loadLoans();
     } catch (e) {
       if (mounted) setState(() => _batchBusy = false);
+      widget.onFlash(AppErrorDetails.from(e).message, isError: true);
+    }
+  }
+
+  Future<void> _loadSweepHistory() async {
+    try {
+      final rows = await ref.read(systemAdminApiServiceProvider).getOverdueSweepHistory(limit: 5);
+      if (!mounted) return;
+      setState(() => _sweepHistory = rows);
+    } catch (_) {
+      // Non-blocking history read; keep empty list on transient error.
+    }
+  }
+
+  String _formatSweepTrigger(String raw) {
+    switch (raw.toUpperCase()) {
+      case 'NIGHTLY_CRON_FAILSAFE':
+        return 'Nightly Failsafe';
+      case 'SUPER_ADMIN_MANUAL':
+        return 'Super Admin';
+      default:
+        return raw.replaceAll('_', ' ').trim();
+    }
+  }
+
+  String _selectedBatchBranchLabel() {
+    if (_batchBranchId == 'ALL') return 'All Branches';
+    final match = widget.branches.where((b) => b['branch_id'].toString() == _batchBranchId);
+    if (match.isNotEmpty) return match.first['name'].toString();
+    return 'Selected Branch';
+  }
+
+  Future<void> _runOverdueSweep({required bool dryRun}) async {
+    if (!dryRun) {
+      final scopeLabel = _selectedBatchBranchLabel();
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Confirm Overdue & Ledger Sync'),
+          content: Text(
+            'Scope: $scopeLabel\n\n'
+            'This will mark past-due unpaid installments as overdue, update defaulter statuses '
+            '(3 or more missed installments), log missed meetings, and reclassify overdue loan '
+            'balances without changing Vault Cash.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              key: const ValueKey<String>('sc_btn_confirm_overdue_sweep'),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Run Sync'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+
+    setState(() => _sweepBusy = true);
+    try {
+      final res = await ref.read(systemAdminApiServiceProvider).runOverdueSweep(
+            branchId: _batchBranchId,
+            dryRun: dryRun,
+            includeGlReclassification: true,
+          );
+      if (!mounted) return;
+      setState(() {
+        _sweepBusy = false;
+        _sweepPreview = dryRun ? res : null;
+      });
+      final msg = res['message']?.toString() ??
+          (dryRun ? 'Overdue sweep preview ready.' : 'Overdue and ledger sync completed.');
+      widget.onFlash(msg);
+      if (!dryRun) {
+        await _loadLoans();
+        await _loadSweepHistory();
+      }
+    } catch (e) {
+      if (mounted) setState(() => _sweepBusy = false);
       widget.onFlash(AppErrorDetails.from(e).message, isError: true);
     }
   }
@@ -560,10 +650,179 @@ class _ScLoansSchedulesTabState extends ConsumerState<ScLoansSchedulesTab> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 16),
+                Divider(height: 1, color: tokens.borderSubtle),
+                const SizedBox(height: 14),
+                Text(
+                  'Overdue & Ledger Sync Sweep',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: tokens.textPrimary),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Marks past-due unpaid installments, updates defaulter flags, logs missed meetings, and reclassifies overdue loan balances without altering Vault Cash.',
+                  style: TextStyle(fontSize: 12, color: tokens.textMuted),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    OutlinedButton.icon(
+                      key: const ValueKey<String>('sc_btn_preview_overdue_sweep'),
+                      onPressed: _sweepBusy ? null : () => _runOverdueSweep(dryRun: true),
+                      icon: const Icon(Icons.preview_outlined, size: 17),
+                      label: const Text('Preview Overdue Sweep'),
+                    ),
+                    ElevatedButton.icon(
+                      key: const ValueKey<String>('sc_btn_run_overdue_sweep'),
+                      onPressed: _sweepBusy ? null : () => _runOverdueSweep(dryRun: false),
+                      icon: const Icon(Icons.sync_outlined, size: 17),
+                      label: Text(_sweepBusy ? 'Syncing...' : 'Run Overdue Sweep'),
+                    ),
+                  ],
+                ),
+                if (_sweepPreview != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: tokens.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: tokens.borderSubtle),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Preview Summary (${_sweepPreview!['scope'] ?? 'All Branches'})',
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 18,
+                          runSpacing: 8,
+                          children: [
+                            _SweepStatItem(label: 'Loans Evaluated', value: '${_sweepPreview!['loans_evaluated'] ?? 0}', tokens: tokens),
+                            _SweepStatItem(label: 'Overdue to Mark', value: '${_sweepPreview!['overdue_schedules_marked'] ?? 0}', tokens: tokens),
+                            _SweepStatItem(label: 'New Defaulters', value: '${_sweepPreview!['new_defaulters_count'] ?? 0}', tokens: tokens),
+                            _SweepStatItem(label: 'Missed Meetings', value: '${_sweepPreview!['collection_performance_logged'] ?? 0}', tokens: tokens),
+                            _SweepStatItem(
+                              label: 'Ledger Adjustment',
+                              value: CurrencyFormatter.formatNaira((_sweepPreview!['gl_reclassified_net_delta'] as num?) ?? 0),
+                              tokens: tokens,
+                            ),
+                          ],
+                        ),
+                        if ((_sweepPreview!['warnings'] as List<dynamic>? ?? const []).isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          ...((_sweepPreview!['warnings'] as List<dynamic>).whereType<Map>()).map(
+                            (w) => Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Icon(Icons.warning_amber_rounded, size: 15, color: Color(0xFFB45309)),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      w['message']?.toString() ?? 'Branch requires attention.',
+                                      softWrap: true,
+                                      style: const TextStyle(fontSize: 12, color: Color(0xFFB45309), fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                Text(
+                  'Recent Overdue Sweep Runs',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: tokens.textSecondary),
+                ),
+                const SizedBox(height: 6),
+                if (_sweepHistory.isEmpty)
+                  Text(
+                    'No automated overdue sweeps recorded yet.',
+                    style: TextStyle(fontSize: 12, color: tokens.textMuted),
+                  )
+                else
+                  Column(
+                    children: _sweepHistory.take(5).map((item) {
+                      final ranAt = item['ran_at']?.toString() ?? '';
+                      final tsShort = ranAt.length >= 16 ? ranAt.substring(0, 16).replaceAll('T', ' ') : ranAt;
+                      final trigLabel = _formatSweepTrigger(item['trigger_source']?.toString() ?? '');
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              width: 6,
+                              height: 6,
+                              margin: const EdgeInsets.only(top: 6, right: 8),
+                              decoration: BoxDecoration(
+                                color: tokens.brandPrimary,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            Expanded(
+                              child: Text(
+                                '$tsShort | $trigLabel: ${item['summary'] ?? ''}',
+                                softWrap: true,
+                                style: TextStyle(fontSize: 12, color: tokens.textPrimary),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  ),
               ],
             ),
           ),
         ],
+      ],
+    );
+  }
+}
+
+class _SweepStatItem extends StatelessWidget {
+  final String label;
+  final String value;
+  final IcareSurfaceTokens tokens;
+
+  const _SweepStatItem({
+    required this.label,
+    required this.value,
+    required this.tokens,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(label, style: TextStyle(fontSize: 11, color: tokens.textMuted, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          softWrap: false,
+          maxLines: 1,
+          style: TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w800,
+            color: tokens.textPrimary,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
       ],
     );
   }

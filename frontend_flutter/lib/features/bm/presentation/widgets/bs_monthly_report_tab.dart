@@ -5,6 +5,7 @@ import '../../../../core/auth/auth_state.dart';
 import '../../../../core/auth/role_utils.dart';
 import '../../../../core/errors/app_error_formatter.dart';
 import '../../../../core/theme/icare_motion.dart';
+import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/icare_card.dart';
@@ -62,7 +63,7 @@ class BsMonthlyReportTab extends ConsumerWidget {
 
     final year = ref.watch(bsReportYearProvider);
     final month = ref.watch(bsReportMonthProvider);
-    final isMobile = MediaQuery.sizeOf(context).width < 760;
+    final isMobile = IcareSpacing.isMobile(context);
 
     final now = DateTime.now();
     final years = List<int>.generate(5, (i) => now.year - 2 + i);
@@ -245,48 +246,119 @@ class BsMonthlyReportTab extends ConsumerWidget {
               ],
             ),
             const SizedBox(height: 14),
-            IcareDataTable(
-              minWidth: 1080,
-              emptyMessage: 'No operational branches found for ${sum.periodLabel}.',
-              columns: const [
-                DataColumn(label: Text('Branch')),
-                DataColumn(label: Text('Status')),
-                DataColumn(label: Text('Opening'), numeric: true),
-                DataColumn(label: Text('Received'), numeric: true),
-                DataColumn(label: Text('Trf Out'), numeric: true),
-                DataColumn(label: Text('Asset Loan Sales'), numeric: true),
-                DataColumn(label: Text('Cash & Carry'), numeric: true),
-                DataColumn(label: Text('Losses / Surplus'), numeric: true),
-                DataColumn(label: Text('Closing Units'), numeric: true),
-                DataColumn(label: Text('Closing Retail'), numeric: true),
-                DataColumn(label: Text('Action')),
-              ],
-              rows: sum.branches.map((b) {
-                return DataRow(
-                  cells: [
-                    DataCell(Text(b.branchName, style: TextStyle(fontWeight: FontWeight.w700, color: tokens.textPrimary))),
-                    DataCell(IcareStatusBadge.fromStatus(b.status.replaceAll('_', ' '))),
-                    DataCell(Text('${b.openingUnits}')),
-                    DataCell(Text('${b.receivedHoUnits + b.receivedBranchUnits}')),
-                    DataCell(Text('${b.transferredOutUnits}')),
-                    DataCell(Text('${b.soldAssetLoanUnits} (${CurrencyFormatter.formatNaira(b.soldAssetLoanRetailValue)})')),
-                    DataCell(Text('${b.soldCashAndCarryUnits} (${CurrencyFormatter.formatNaira(b.soldCashAndCarryRetailValue)})')),
-                    DataCell(Text('-${b.writeOffAndLossUnits} / +${b.countSurplusUnits}')),
-                    DataCell(Text('${b.closingUnitsOnHand}', style: const TextStyle(fontWeight: FontWeight.w800))),
-                    DataCell(Text(CurrencyFormatter.formatNaira(b.closingRetailValue))),
-                    DataCell(
-                      TextButton(
-                        onPressed: () {
-                          ref.read(bsShowConsolidatedReportProvider.notifier).state = false;
-                          ref.read(bsSelectedBranchProvider.notifier).state = b.branchId;
-                        },
-                        child: const Text('Inspect SKU Lines'),
+            if (isMobile)
+              sum.branches.isEmpty
+                  ? IcareCard(
+                      padding: const EdgeInsets.all(14),
+                      child: Text('No branch reports.', style: TextStyle(color: tokens.textMuted)),
+                    )
+                  : Column(
+                      children: sum.branches.map((b) {
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: IcareCard(
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        b.branchName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    IcareStatusBadge.fromStatus(b.status.replaceAll('_', ' ')),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  'Open ${b.openingUnits} · In ${b.receivedHoUnits + b.receivedBranchUnits} · Out ${b.transferredOutUnits} · Close ${b.closingUnitsOnHand}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11.5, color: tokens.textSecondary),
+                                ),
+                                const SizedBox(height: 3),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        'Asset ${b.soldAssetLoanUnits} · Cash ${b.soldCashAndCarryUnits}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(fontSize: 11, color: tokens.textMuted),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      CurrencyFormatter.formatNaira(b.closingRetailValue),
+                                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: tokens.textPrimary),
+                                    ),
+                                  ],
+                                ),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: TextButton(
+                                    onPressed: () {
+                                      ref.read(bsShowConsolidatedReportProvider.notifier).state = false;
+                                      ref.read(bsSelectedBranchProvider.notifier).state = b.branchId;
+                                    },
+                                    child: const Text('Inspect SKU Lines'),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    )
+            else
+              IcareDataTable(
+                minWidth: 1080,
+                emptyMessage: 'No operational branches found for ${sum.periodLabel}.',
+                columns: const [
+                  DataColumn(label: Text('Branch')),
+                  DataColumn(label: Text('Status')),
+                  DataColumn(label: Text('Opening'), numeric: true),
+                  DataColumn(label: Text('Received'), numeric: true),
+                  DataColumn(label: Text('Trf Out'), numeric: true),
+                  DataColumn(label: Text('Asset Loan Sales'), numeric: true),
+                  DataColumn(label: Text('Cash & Carry'), numeric: true),
+                  DataColumn(label: Text('Losses / Surplus'), numeric: true),
+                  DataColumn(label: Text('Closing Units'), numeric: true),
+                  DataColumn(label: Text('Closing Retail'), numeric: true),
+                  DataColumn(label: Text('Action')),
+                ],
+                rows: sum.branches.map((b) {
+                  return DataRow(
+                    cells: [
+                      DataCell(Text(b.branchName, style: TextStyle(fontWeight: FontWeight.w700, color: tokens.textPrimary))),
+                      DataCell(IcareStatusBadge.fromStatus(b.status.replaceAll('_', ' '))),
+                      DataCell(Text('${b.openingUnits}')),
+                      DataCell(Text('${b.receivedHoUnits + b.receivedBranchUnits}')),
+                      DataCell(Text('${b.transferredOutUnits}')),
+                      DataCell(Text('${b.soldAssetLoanUnits} (${CurrencyFormatter.formatNaira(b.soldAssetLoanRetailValue)})')),
+                      DataCell(Text('${b.soldCashAndCarryUnits} (${CurrencyFormatter.formatNaira(b.soldCashAndCarryRetailValue)})')),
+                      DataCell(Text('-${b.writeOffAndLossUnits} / +${b.countSurplusUnits}')),
+                      DataCell(Text('${b.closingUnitsOnHand}', style: const TextStyle(fontWeight: FontWeight.w800))),
+                      DataCell(Text(CurrencyFormatter.formatNaira(b.closingRetailValue))),
+                      DataCell(
+                        TextButton(
+                          onPressed: () {
+                            ref.read(bsShowConsolidatedReportProvider.notifier).state = false;
+                            ref.read(bsSelectedBranchProvider.notifier).state = b.branchId;
+                          },
+                          child: const Text('Inspect SKU Lines'),
+                        ),
                       ),
-                    ),
-                  ],
-                );
-              }).toList(),
-            ),
+                    ],
+                  );
+                }).toList(),
+              ),
           ],
         );
       },
@@ -309,7 +381,7 @@ class BsMonthlyReportTab extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             IcareCard(
-              padding: const EdgeInsets.all(14),
+              padding: EdgeInsets.all(isMobile ? 12 : 14),
               child: Wrap(
                 spacing: 12,
                 runSpacing: 10,
@@ -321,16 +393,18 @@ class BsMonthlyReportTab extends ConsumerWidget {
                     children: [
                       Text(
                         '${rep.branchName} — ${rep.periodLabel}',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: tokens.textPrimary),
+                        style: TextStyle(fontSize: isMobile ? 15 : 16, fontWeight: FontWeight.w800, color: tokens.textPrimary),
                       ),
-                      Text(
-                        'Opening + Received + Surplus - Transferred Out - Asset Loan Sales - Cash & Carry Sales - Losses = Closing Stock',
-                        style: TextStyle(fontSize: 12, color: tokens.textMuted),
-                      ),
+                      if (!isMobile)
+                        Text(
+                          'Opening + Received + Surplus - Transferred Out - Asset Loan Sales - Cash & Carry Sales - Losses = Closing Stock',
+                          style: TextStyle(fontSize: 12, color: tokens.textMuted),
+                        ),
                     ],
                   ),
                   Wrap(
                     spacing: 10,
+                    runSpacing: 8,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       statusBadge,
@@ -400,55 +474,119 @@ class BsMonthlyReportTab extends ConsumerWidget {
             ),
             const SizedBox(height: 14),
 
-            IcareDataTable(
-              minWidth: 1080,
-              emptyMessage: 'No stock balances or movements recorded for ${rep.periodLabel}.',
-              columns: const [
-                DataColumn(label: Text('SKU & Item')),
-                DataColumn(label: Text('Opening'), numeric: true),
-                DataColumn(label: Text('HO In'), numeric: true),
-                DataColumn(label: Text('Branch In'), numeric: true),
-                DataColumn(label: Text('Trf Out'), numeric: true),
-                DataColumn(label: Text('Asset Loan Sales'), numeric: true),
-                DataColumn(label: Text('Cash & Carry Sales'), numeric: true),
-                DataColumn(label: Text('Losses / Surplus'), numeric: true),
-                DataColumn(label: Text('Closing Units'), numeric: true),
-                DataColumn(label: Text('Closing Retail'), numeric: true),
-              ],
-              rows: rep.lines.map((ln) {
-                return DataRow(
-                  cells: [
-                    DataCell(
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(ln.itemName, style: TextStyle(fontWeight: FontWeight.w700, color: tokens.textPrimary)),
-                          Text('${ln.skuCode} • ${ln.category}', style: TextStyle(fontSize: 11, color: tokens.textMuted)),
-                        ],
+            if (isMobile)
+              rep.lines.isEmpty
+                  ? IcareCard(
+                      padding: const EdgeInsets.all(14),
+                      child: Text('No stock report lines.', style: TextStyle(color: tokens.textMuted)),
+                    )
+                  : Column(
+                      children: rep.lines.map((ln) {
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: IcareCard(
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        ln.itemName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '${ln.closingUnits} units',
+                                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: tokens.successText),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  '${ln.skuCode} · Open ${ln.openingUnits} · In ${ln.receivedHoUnits + ln.receivedBranchUnits} · Out ${ln.transferredOutUnits}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                                ),
+                                const SizedBox(height: 3),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        'Asset ${ln.soldAssetLoanUnits} · Cash ${ln.soldCashAndCarryUnits}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(fontSize: 11.5, color: tokens.textSecondary),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      CurrencyFormatter.formatNaira(ln.closingRetailValue),
+                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    )
+            else
+              IcareDataTable(
+                minWidth: 1080,
+                emptyMessage: 'No stock balances or movements recorded for ${rep.periodLabel}.',
+                columns: const [
+                  DataColumn(label: Text('SKU & Item')),
+                  DataColumn(label: Text('Opening'), numeric: true),
+                  DataColumn(label: Text('HO In'), numeric: true),
+                  DataColumn(label: Text('Branch In'), numeric: true),
+                  DataColumn(label: Text('Trf Out'), numeric: true),
+                  DataColumn(label: Text('Asset Loan Sales'), numeric: true),
+                  DataColumn(label: Text('Cash & Carry Sales'), numeric: true),
+                  DataColumn(label: Text('Losses / Surplus'), numeric: true),
+                  DataColumn(label: Text('Closing Units'), numeric: true),
+                  DataColumn(label: Text('Closing Retail'), numeric: true),
+                ],
+                rows: rep.lines.map((ln) {
+                  return DataRow(
+                    cells: [
+                      DataCell(
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(ln.itemName, style: TextStyle(fontWeight: FontWeight.w700, color: tokens.textPrimary)),
+                            Text('${ln.skuCode} • ${ln.category}', style: TextStyle(fontSize: 11, color: tokens.textMuted)),
+                          ],
+                        ),
                       ),
-                    ),
-                    DataCell(Text('${ln.openingUnits}')),
-                    DataCell(Text('${ln.receivedHoUnits}')),
-                    DataCell(Text('${ln.receivedBranchUnits}')),
-                    DataCell(Text('${ln.transferredOutUnits}')),
-                    DataCell(
-                      Text(
-                        '${ln.soldAssetLoanUnits} (${CurrencyFormatter.formatNaira(ln.soldAssetLoanRetailValue)})',
+                      DataCell(Text('${ln.openingUnits}')),
+                      DataCell(Text('${ln.receivedHoUnits}')),
+                      DataCell(Text('${ln.receivedBranchUnits}')),
+                      DataCell(Text('${ln.transferredOutUnits}')),
+                      DataCell(
+                        Text(
+                          '${ln.soldAssetLoanUnits} (${CurrencyFormatter.formatNaira(ln.soldAssetLoanRetailValue)})',
+                        ),
                       ),
-                    ),
-                    DataCell(
-                      Text(
-                        '${ln.soldCashAndCarryUnits} (${CurrencyFormatter.formatNaira(ln.soldCashAndCarryRetailValue)})',
+                      DataCell(
+                        Text(
+                          '${ln.soldCashAndCarryUnits} (${CurrencyFormatter.formatNaira(ln.soldCashAndCarryRetailValue)})',
+                        ),
                       ),
-                    ),
-                    DataCell(Text('-${ln.writeOffAndLossUnits} / +${ln.countSurplusUnits}')),
-                    DataCell(Text('${ln.closingUnits}', style: const TextStyle(fontWeight: FontWeight.w800))),
-                    DataCell(Text(CurrencyFormatter.formatNaira(ln.closingRetailValue))),
-                  ],
-                );
-              }).toList(),
-            ),
+                      DataCell(Text('-${ln.writeOffAndLossUnits} / +${ln.countSurplusUnits}')),
+                      DataCell(Text('${ln.closingUnits}', style: const TextStyle(fontWeight: FontWeight.w800))),
+                      DataCell(Text(CurrencyFormatter.formatNaira(ln.closingRetailValue))),
+                    ],
+                  );
+                }).toList(),
+              ),
           ],
         );
       },

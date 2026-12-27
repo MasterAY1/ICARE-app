@@ -880,8 +880,13 @@ void main() {
         await tester.tap(find.textContaining('Pending Disbursements').first);
         await tester.pumpAndSettle();
         _assertNoException(tester);
-        expect(find.byType(PieChart), findsOneWidget);
-        expect(find.byType(BarChart), findsOneWidget);
+        if (width < 680) {
+          expect(find.byType(PieChart), findsNothing);
+          expect(find.byType(BarChart), findsNothing);
+        } else {
+          expect(find.byType(PieChart), findsOneWidget);
+          expect(find.byType(BarChart), findsOneWidget);
+        }
         if (width >= 800) {
           expect(find.byType(IcareDataTable), findsOneWidget);
         }
@@ -901,8 +906,13 @@ void main() {
         await tester.tap(find.text('Collection History & Audit').first);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        expect(find.byType(BarChart), findsOneWidget);
-        expect(find.byType(PieChart), findsOneWidget);
+        if (width < 680) {
+          expect(find.byType(BarChart), findsNothing);
+          expect(find.byType(PieChart), findsNothing);
+        } else {
+          expect(find.byType(BarChart), findsOneWidget);
+          expect(find.byType(PieChart), findsOneWidget);
+        }
         _assertNoForbiddenText(tester);
       });
 
@@ -919,8 +929,13 @@ void main() {
         await tester.tap(find.text('Daily Withdrawals').first);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        expect(find.byType(BarChart), findsOneWidget);
-        expect(find.byType(PieChart), findsOneWidget);
+        if (width < 680) {
+          expect(find.byType(BarChart), findsNothing);
+          expect(find.byType(PieChart), findsNothing);
+        } else {
+          expect(find.byType(BarChart), findsOneWidget);
+          expect(find.byType(PieChart), findsOneWidget);
+        }
         if (width >= 800) {
           expect(find.byType(IcareDataTable), findsOneWidget);
         }
@@ -942,8 +957,13 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
         }
-        expect(find.byType(BarChart), findsAtLeastNWidgets(1));
-        expect(find.byType(PieChart), findsAtLeastNWidgets(1));
+        if (width < 680) {
+          expect(find.byType(BarChart), findsNothing);
+          expect(find.byType(PieChart), findsNothing);
+        } else {
+          expect(find.byType(BarChart), findsAtLeastNWidgets(1));
+          expect(find.byType(PieChart), findsAtLeastNWidgets(1));
+        }
       });
 
       testWidgets('DailyCashbookScreen renders T-Ledger, Bridge Chart, and Record Client Fee cleanly at ${width.toInt()}px', (tester) async {
@@ -954,8 +974,13 @@ void main() {
           themeMode: width == 1280 ? ThemeMode.dark : ThemeMode.light,
         );
         expect(find.textContaining('Cashbook Flow'), findsNothing);
-        expect(find.byType(BarChart), findsOneWidget);
-        expect(find.byType(PieChart), findsOneWidget);
+        if (width < 680) {
+          expect(find.byType(BarChart), findsNothing);
+          expect(find.byType(PieChart), findsNothing);
+        } else {
+          expect(find.byType(BarChart), findsOneWidget);
+          expect(find.byType(PieChart), findsOneWidget);
+        }
         if (width < 900) {
           await tester.ensureVisible(find.text('Deposits & Expenses').first);
           await tester.tap(find.text('Deposits & Expenses').first);

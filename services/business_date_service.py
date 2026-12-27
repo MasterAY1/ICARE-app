@@ -668,6 +668,7 @@ class BusinessDateService:
                     posting_date=posting_date,
                     actor_id=user_uuid,
                     is_month_end_guard=True,
+                    evaluation_date=posting_date + timedelta(days=1),
                 )
             except Exception as ex_reclass:
                 print(f"[EOD CLOSE] Overdue GL reclassification notice: {ex_reclass}")

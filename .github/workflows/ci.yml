@@ -87,6 +87,8 @@ jobs:
                  tests/test_am_bm_user_management_rbac.py \
                  tests/test_bia_sys_overdue_001.py \
                  tests/test_bia_sys_overdue_002.py \
+                 tests/test_bia_sys_overdue_003.py \
+                 tests/test_foundation_parity_and_return_unlock.py \
                  tests/test_off_meeting_recovery_and_offset.py \
                  tests/test_phase27_ledger_reporting_overhaul.py \
                  tests/test_phase28_admin_dashboard_redesign.py \

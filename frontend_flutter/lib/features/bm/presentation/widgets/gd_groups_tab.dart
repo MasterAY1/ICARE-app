@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/icare_card.dart';
@@ -66,7 +67,7 @@ class _GdGroupsTabState extends ConsumerState<GdGroupsTab> {
         onRetry: () => ref.invalidate(groupsDirectoryListProvider),
       ),
       data: (data) {
-        final isMobile = MediaQuery.sizeOf(context).width < 760;
+        final isMobile = IcareSpacing.isMobile(context);
         final officers = data.availableOfficers;
         final meetingDays = data.meetingDays.isNotEmpty ? data.meetingDays : gdMeetingDays;
 

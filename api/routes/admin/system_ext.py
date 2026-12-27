@@ -18,6 +18,7 @@ from services import system_admin_operations as ops
 from services.client_service import ClientService
 from services.correction_service import CorrectionService
 from services.monthly_report_workflow_service import MonthlyReportWorkflowService
+from services.overdue_automation_service import OverdueAutomationService
 from services.savings_service import SavingsService
 from services.schedule_service import ScheduleService
 
@@ -561,6 +562,39 @@ def evaluate_defaulters_admin(
 ) -> Dict[str, Any]:
     target_b = None if (not branch_id or branch_id == "ALL") else branch_id
     return ScheduleService.evaluate_branch_defaults(uow=uow, branch_id=target_b, actor_id=current_user.id or current_user.username)
+
+
+@ext_router.post("/technical/batch/overdue-sweep")
+def run_overdue_sweep_admin(
+    branch_id: Optional[str] = Query(None),
+    dry_run: bool = Query(False),
+    include_gl_reclassification: bool = Query(True),
+    evaluation_date: Optional[str] = Query(None),
+    current_user: CurrentUser = Depends(require_super_admin()),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+) -> Dict[str, Any]:
+    target_b = None if (not branch_id or branch_id == "ALL") else branch_id
+    try:
+        return OverdueAutomationService.run_daily_overdue_sweep(
+            uow=uow,
+            branch_id=target_b,
+            evaluation_date=evaluation_date,
+            actor_id=current_user.id or current_user.username,
+            trigger_source="SUPER_ADMIN_MANUAL",
+            dry_run=dry_run,
+            include_gl_reclassification=include_gl_reclassification,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+
+
+@ext_router.get("/technical/batch/overdue-sweep/history")
+def get_overdue_sweep_history_admin(
+    limit: int = Query(10, ge=1, le=50),
+    current_user: CurrentUser = Depends(require_super_admin()),
+    uow: SupabaseUnitOfWork = Depends(get_uow),
+) -> Dict[str, Any]:
+    return {"items": OverdueAutomationService.get_recent_sweep_runs(uow, limit=limit)}
 
 
 @ext_router.delete("/technical/storage/object")

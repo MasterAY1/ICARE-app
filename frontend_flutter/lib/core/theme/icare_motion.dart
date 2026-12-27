@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:motor/motor.dart';
 import 'package:smooth_sheets/smooth_sheets.dart';
+import 'icare_spacing.dart';
 
 /// Physics-based spring tokens, tactile wrappers, and adaptive sheet/dialog helpers for ICARE.
 /// Complements [IcareMotion] in `icare_theme_tokens.dart` and honors reduced motion settings.
@@ -191,11 +192,12 @@ Future<T?> showIcareModalSheet<T>({
 Future<T?> showIcareAdaptiveSheet<T>({
   required BuildContext context,
   required Widget Function(BuildContext dialogContext, bool isDialog) builder,
-  double mobileBreakpoint = 768,
+  double mobileBreakpoint = IcareSpacing.breakpointMobile,
   double mobileHeightFactor = 0.88,
   double peekHeightFactor = 0.56,
   bool enablePeekSnap = true,
   bool fitContent = false,
+  bool barrierDismissible = true,
   BoxConstraints desktopConstraints = const BoxConstraints(
     maxWidth: 680,
     maxHeight: 720,
@@ -225,8 +227,8 @@ Future<T?> showIcareAdaptiveSheet<T>({
 
     return Navigator.of(context).push<T>(
       ModalSheetRoute<T>(
-        swipeDismissible: true,
-        barrierDismissible: true,
+        swipeDismissible: barrierDismissible,
+        barrierDismissible: barrierDismissible,
         transitionDuration: sheetDuration,
         builder: (sheetCtx) => Sheet(
           initialOffset: const SheetOffset(1),
@@ -238,7 +240,7 @@ Future<T?> showIcareAdaptiveSheet<T>({
           decoration: const MaterialSheetDecoration(
             size: SheetSize.fit,
             color: Colors.transparent,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
             clipBehavior: Clip.antiAlias,
           ),
           child: Builder(
@@ -263,16 +265,17 @@ Future<T?> showIcareAdaptiveSheet<T>({
 
   return showIcareDialog<T>(
     context: context,
+    barrierDismissible: barrierDismissible,
     useSafeArea: false,
     builder: (dialogCtx) => Dialog(
       backgroundColor: Colors.transparent,
       elevation: 0,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       insetPadding: desktopInsetPadding,
       child: ConstrainedBox(
         constraints: desktopConstraints,
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(16),
           child: builder(dialogCtx, true),
         ),
       ),

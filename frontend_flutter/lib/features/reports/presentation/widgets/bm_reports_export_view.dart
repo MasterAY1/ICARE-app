@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 
 import '../../../../core/errors/app_error_formatter.dart';
 import '../../../../core/theme/icare_motion.dart';
+import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_metric_card.dart';
@@ -278,7 +279,8 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final bool isCompact = constraints.maxWidth < 680;
+          final bool isMobile = IcareSpacing.isMobile(context);
+          final bool isCompact = isMobile || constraints.maxWidth < 680;
           final Widget scopeChip = Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
@@ -319,7 +321,7 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
               Text(
                 hasSidebarNav
                     ? '${widget.branchName} — $sectionLabel'
-                    : 'Branch Operational Reports — ${widget.branchName}',
+                    : (isMobile ? widget.branchName : 'Branch Operational Reports — ${widget.branchName}'),
                 softWrap: true,
                 style: TextStyle(
                   fontSize: compactStatementMode ? 17 : 19,
@@ -328,18 +330,20 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
                   letterSpacing: -0.3,
                 ),
               ),
-              const SizedBox(height: 4),
-              Text(
-                compactStatementMode
-                    ? 'Single-branch audited statement view. Switch sections from the left menu.'
-                    : 'Single-branch double-entry statements, treasury reconciliation, and month-end certification.',
-                softWrap: true,
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  color: Color(0xFFBFDBFE),
-                  height: 1.4,
+              if (!isMobile) ...[
+                const SizedBox(height: 4),
+                Text(
+                  compactStatementMode
+                      ? 'Single-branch audited statement view. Switch sections from the left menu.'
+                      : 'Single-branch double-entry statements, treasury reconciliation, and month-end certification.',
+                  softWrap: true,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: Color(0xFFBFDBFE),
+                    height: 1.4,
+                  ),
                 ),
-              ),
+              ],
             ],
           );
 
@@ -611,6 +615,7 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
         final MonthlyWorkflowStatusModel? st = snapshot.data;
         if (st == null) return const SizedBox.shrink();
 
+        final bool isMobile = IcareSpacing.isMobile(context);
         final String status = st.status;
         late final Color accentColor;
         late final Color bgTint;
@@ -631,7 +636,9 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
             badgeVariant = IcareBadgeVariant.warning;
             pillLabel = 'SUBMITTED FOR AM SIGN-OFF';
             icon = Icons.pending_actions_rounded;
-            title = 'Submitted for Area Manager Endorsement';
+            title = isMobile
+                ? 'Awaiting AM Endorsement'
+                : 'Submitted for Area Manager Endorsement';
             description =
                 'Certified by ${st.bmName ?? "Branch Manager"} on ${_formatDateTime(st.bmSubmittedAt)}. Books are locked pending Area Manager review.';
             tierCompletedCount = 1;
@@ -643,7 +650,9 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
                 border: Border.all(color: tokens.warningBorder),
               ),
               child: Text(
-                'Awaiting Supervisory Endorsement',
+                isMobile
+                    ? 'Submitted · Awaiting AM'
+                    : 'Awaiting Supervisory Endorsement',
                 softWrap: true,
                 style: TextStyle(
                   fontSize: 11.5,
@@ -661,7 +670,9 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
             badgeVariant = IcareBadgeVariant.danger;
             pillLabel = 'RETURNED FOR CORRECTION';
             icon = Icons.assignment_return_outlined;
-            title = 'Returned with Supervisory Queries';
+            title = isMobile
+                ? 'Returned for Correction'
+                : 'Returned with Supervisory Queries';
             description =
                 'Area Manager ${st.amName != null ? "(${st.amName}) " : ""}requested adjustments before sign-off.';
             tierCompletedCount = 0;
@@ -693,7 +704,9 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
             badgeVariant = IcareBadgeVariant.success;
             pillLabel = 'ENDORSED BY AREA MANAGER';
             icon = Icons.verified_rounded;
-            title = 'Supervisory Sign-Off Granted';
+            title = isMobile
+                ? 'AM Endorsed'
+                : 'Supervisory Sign-Off Granted';
             description =
                 'Endorsed by ${st.amName ?? "Area Manager"} on ${_formatDateTime(st.amEndorsedAt)}. Awaiting regional seal and archival lock.';
             tierCompletedCount = 2;
@@ -705,7 +718,9 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
                 border: Border.all(color: tokens.successBorder),
               ),
               child: Text(
-                'Endorsed • Awaiting Regional Seal',
+                isMobile
+                    ? 'Endorsed · Awaiting Seal'
+                    : 'Endorsed • Awaiting Regional Seal',
                 softWrap: true,
                 style: TextStyle(
                   fontSize: 11.5,
@@ -723,7 +738,9 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
             badgeVariant = IcareBadgeVariant.info;
             pillLabel = 'REGIONAL PACKAGE SEALED';
             icon = Icons.folder_special_rounded;
-            title = 'Regional Month-End Package Sealed';
+            title = isMobile
+                ? 'Regional Package Sealed'
+                : 'Regional Month-End Package Sealed';
             description =
                 'Sealed by Area Manager. Forwarded to Executive Admin for permanent archival lock.';
             tierCompletedCount = 2;
@@ -735,7 +752,9 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
                 border: Border.all(color: tokens.infoBorder),
               ),
               child: Text(
-                'Sealed • Awaiting Admin Archival',
+                isMobile
+                    ? 'Sealed · Awaiting Lock'
+                    : 'Sealed • Awaiting Admin Archival',
                 softWrap: true,
                 style: TextStyle(
                   fontSize: 11.5,
@@ -753,12 +772,14 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
             badgeVariant = IcareBadgeVariant.neutral;
             pillLabel = 'LOCKED & ARCHIVED';
             icon = Icons.lock_rounded;
-            title = 'Permanent Institutional Record';
+            title = isMobile
+                ? 'Locked & Archived'
+                : 'Permanent Institutional Record';
             description =
                 'Permanently archived by ${st.adminName ?? "Administrator"} on ${_formatDateTime(st.adminLockedAt)}. Books are permanently closed.';
             tierCompletedCount = 3;
-            actionWidget = const IcareStatusBadge(
-              label: 'Permanent Audit Record',
+            actionWidget = IcareStatusBadge(
+              label: isMobile ? 'Locked' : 'Permanent Audit Record',
               variant: IcareBadgeVariant.neutral,
             );
             break;
@@ -770,7 +791,9 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
             badgeVariant = IcareBadgeVariant.info;
             pillLabel = 'DRAFT — BOOKS OPEN';
             icon = Icons.edit_note_rounded;
-            title = 'Month-End Statements in Preparation';
+            title = isMobile
+                ? 'Draft · Books Open'
+                : 'Month-End Statements in Preparation';
             description =
                 'Complete treasury reconciliation and review all 7 statements, then certify and submit to your Area Manager.';
             tierCompletedCount = 0;
@@ -812,7 +835,7 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
               const SizedBox(height: 12),
               LayoutBuilder(
                 builder: (context, constraints) {
-                  final bool isCompact = constraints.maxWidth < 840;
+                  final bool isCompact = isMobile || constraints.maxWidth < 840;
                   final Widget detailsBlock = Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -856,16 +879,18 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 8),
-                      Text(
-                        description,
-                        softWrap: true,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: tokens.textSecondary,
-                          height: 1.35,
+                      if (!isMobile) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          description,
+                          softWrap: true,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: tokens.textSecondary,
+                            height: 1.35,
+                          ),
                         ),
-                      ),
+                      ],
                       if (st.amQueryNotes != null &&
                           st.amQueryNotes!.trim().isNotEmpty &&
                           status == 'RETURNED_FOR_CORRECTION') ...[
@@ -1085,6 +1110,7 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
         final MonthlyParityData? data = snapshot.data;
         if (data == null) return const SizedBox.shrink();
         final cards = data.summaryCards;
+        final bool isMobileView = IcareSpacing.isMobile(context);
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1096,7 +1122,9 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
-                  'Executive Monthly Summary — ${data.branchName} (${data.monthLabel})',
+                  isMobileView
+                      ? 'Monthly Summary — ${data.monthLabel}'
+                      : 'Executive Monthly Summary — ${data.branchName} (${data.monthLabel})',
                   softWrap: true,
                   style: TextStyle(
                     fontSize: 14.5,
@@ -1108,26 +1136,27 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
                   spacing: 6,
                   runSpacing: 6,
                   children: [
-                    TextButton.icon(
-                      icon: Icon(
-                        _showAnalyticsCharts
-                            ? Icons.bar_chart_rounded
-                            : Icons.insert_chart_outlined_rounded,
-                        size: 16,
-                        color: tokens.brandPrimary,
-                      ),
-                      label: Text(
-                        _showAnalyticsCharts ? 'Hide Charts' : 'Show Charts',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
+                    if (!isMobileView)
+                      TextButton.icon(
+                        icon: Icon(
+                          _showAnalyticsCharts
+                              ? Icons.bar_chart_rounded
+                              : Icons.insert_chart_outlined_rounded,
+                          size: 16,
                           color: tokens.brandPrimary,
                         ),
+                        label: Text(
+                          _showAnalyticsCharts ? 'Hide Charts' : 'Show Charts',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: tokens.brandPrimary,
+                          ),
+                        ),
+                        onPressed: () => setState(
+                          () => _showAnalyticsCharts = !_showAnalyticsCharts,
+                        ),
                       ),
-                      onPressed: () => setState(
-                        () => _showAnalyticsCharts = !_showAnalyticsCharts,
-                      ),
-                    ),
                     TextButton.icon(
                       icon: Icon(
                         _showMoreMetrics
@@ -1155,7 +1184,7 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
             const SizedBox(height: 10),
             LayoutBuilder(
               builder: (context, constraints) {
-                final bool isMobile = constraints.maxWidth < 680;
+                final bool isMobile = isMobileView;
                 final double cardW = isMobile
                     ? (constraints.maxWidth - 10) / 2
                     : (constraints.maxWidth - 36) / 4;
@@ -1251,7 +1280,7 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
                 );
               },
             ),
-            if (_showAnalyticsCharts) ...[
+            if (_showAnalyticsCharts && !isMobileView) ...[
               const SizedBox(height: 16),
               BmBranchAnalyticsCharts(parityData: data),
             ],

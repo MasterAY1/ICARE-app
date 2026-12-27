@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/icare_card.dart';
@@ -30,6 +31,7 @@ class _BsMovementsTabState extends ConsumerState<BsMovementsTab> {
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
+    final isMobile = IcareSpacing.isMobile(context);
     final asyncData = ref.watch(branchStockMovementsProvider);
     final mtFilter = ref.watch(bsMovementTypeFilterProvider);
     final stFilter = ref.watch(bsMovementSaleTypeFilterProvider);
@@ -38,26 +40,26 @@ class _BsMovementsTabState extends ConsumerState<BsMovementsTab> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         IcareCard(
-          padding: const EdgeInsets.all(14),
+          padding: EdgeInsets.all(isMobile ? 12 : 14),
           child: Wrap(
             spacing: 12,
             runSpacing: 10,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               SizedBox(
-                width: 240,
+                width: isMobile ? double.infinity : 240,
                 child: TextField(
                   controller: _searchCtrl,
                   decoration: umInputDecoration(
                     context,
-                    label: 'Search SKU, waybill, actor, serial',
+                    label: isMobile ? 'Search SKU or ref' : 'Search SKU, waybill, actor, serial',
                     prefixIcon: const Icon(Icons.search, size: 18),
                   ),
                   onChanged: (v) => ref.read(bsMovementSearchProvider.notifier).state = v,
                 ),
               ),
               SizedBox(
-                width: 220,
+                width: isMobile ? double.infinity : 220,
                 child: DropdownButtonFormField<String>(
                   key: ValueKey('mv_type_$mtFilter'),
                   initialValue: mtFilter,
@@ -81,7 +83,7 @@ class _BsMovementsTabState extends ConsumerState<BsMovementsTab> {
                 ),
               ),
               SizedBox(
-                width: 190,
+                width: isMobile ? double.infinity : 190,
                 child: DropdownButtonFormField<String>(
                   key: ValueKey('mv_sale_$stFilter'),
                   initialValue: stFilter,
@@ -104,6 +106,93 @@ class _BsMovementsTabState extends ConsumerState<BsMovementsTab> {
           loading: () => const IcareTableSkeleton(rowCount: 6, hasFilterBar: false),
           error: (e, _) => buildUmErrorCard(context, e, onRetry: widget.onRefresh),
           data: (movs) {
+            if (isMobile) {
+              if (movs.isEmpty) {
+                return IcareCard(
+                  padding: const EdgeInsets.all(14),
+                  child: Text(
+                    'No stock movements found.',
+                    style: TextStyle(color: tokens.textMuted),
+                  ),
+                );
+              }
+              return Column(
+                children: movs.map((m) {
+                  final variant = m.quantityDelta > 0
+                      ? IcareBadgeVariant.success
+                      : (m.quantityDelta < 0 ? IcareBadgeVariant.warning : IcareBadgeVariant.neutral);
+                  final ts = m.createdAt.length >= 16
+                      ? m.createdAt.substring(0, 16).replaceFirst('T', ' ')
+                      : m.createdAt;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: IcareCard(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  m.itemName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              IcareStatusBadge(
+                                label: m.quantityDelta > 0 ? '+${m.quantityDelta}' : '${m.quantityDelta}',
+                                variant: variant,
+                                showDot: false,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '${m.skuCode} · ${m.movementType.replaceAll('_', ' ')}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11.5, color: tokens.textSecondary),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Bal ${m.balanceAfter}',
+                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '$ts · ${m.performedBy}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11, color: tokens.textMuted),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                CurrencyFormatter.formatNaira(m.unitSellingPrice),
+                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: tokens.textSecondary),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }).toList(),
+              );
+            }
+
             return IcareDataTable(
               minWidth: 1080,
               emptyMessage: 'No stock movements match the selected filters.',

@@ -5,8 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../../core/errors/app_error_formatter.dart';
+import '../../../../core/theme/icare_motion.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/widgets/icare_card.dart';
+import '../../../../core/widgets/icare_sheet_container.dart';
 import '../../../../core/widgets/icare_status_badge.dart';
 import '../../data/datasources/reports_api_service.dart';
 import '../../data/models/report_models.dart';
@@ -224,19 +226,28 @@ class _BankReconciliationFormWidgetState
     final postDate =
         '${widget.year.toString().padLeft(4, '0')}-${widget.month.toString().padLeft(2, '0')}-${lastDay.toString().padLeft(2, '0')}';
 
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showIcareAdaptiveSheet<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlgState) => AlertDialog(
-          title: Text(isInterest ? 'Post Bank Interest Earned' : 'Post Bank Charges'),
-          content: SizedBox(
-            width: 380,
-            child: Column(
+      fitContent: true,
+      desktopConstraints: const BoxConstraints(maxWidth: 440, maxHeight: 540),
+      builder: (ctx, isDialog) {
+        final tokens = IcareSurfaceTokens.of(ctx);
+        return StatefulBuilder(
+          builder: (ctx, setDlgState) => IcareSheetContainer(
+            isDialog: isDialog,
+            title: isDialog
+                ? (isInterest ? 'Post Bank Interest Earned' : 'Post Bank Charges')
+                : (isInterest ? 'Bank Interest' : 'Bank Charges'),
+            metaLabel: isDialog ? null : postDate,
+            icon: isInterest ? Icons.trending_up_rounded : Icons.receipt_long_outlined,
+            onClose: () => Navigator.pop(ctx, false),
+            body: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 DropdownButtonFormField<String>(
                   value: selectedBank,
                   isExpanded: true,
+                  dropdownColor: tokens.surfaceElevated,
                   decoration: const InputDecoration(
                     labelText: 'Commercial Bank Account',
                     border: OutlineInputBorder(),
@@ -250,7 +261,7 @@ class _BankReconciliationFormWidgetState
                     if (v != null) setDlgState(() => selectedBank = v);
                   },
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 TextField(
                   controller: amtCtrl,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -260,7 +271,7 @@ class _BankReconciliationFormWidgetState
                     isDense: true,
                   ),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 TextField(
                   controller: refCtrl,
                   decoration: const InputDecoration(
@@ -269,27 +280,37 @@ class _BankReconciliationFormWidgetState
                     isDense: true,
                   ),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 TextField(
                   controller: reasonCtrl,
                   decoration: InputDecoration(
                     labelText: 'Description / Narration',
                     hintText: isInterest
-                        ? 'e.g. Monthly interest credit from bank statement'
-                        : 'e.g. SMS alerts and account maintenance charge',
+                        ? (isDialog
+                            ? 'e.g. Monthly interest credit from bank statement'
+                            : 'Monthly interest credit')
+                        : (isDialog
+                            ? 'e.g. SMS alerts and account maintenance charge'
+                            : 'Bank fee or charge'),
                     border: const OutlineInputBorder(),
                     isDense: true,
                   ),
                 ),
               ],
             ),
+            secondaryAction: OutlinedButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              style: IcareSheetContainer.secondaryButtonStyle(tokens, isDialog: isDialog),
+              child: const Text('Cancel'),
+            ),
+            primaryAction: ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: IcareSheetContainer.primaryButtonStyle(tokens, isDialog: isDialog),
+              child: const Text('Post Entry'),
+            ),
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Post Entry')),
-          ],
-        ),
-      ),
+        );
+      },
     );
 
     if (confirmed != true) return;
@@ -632,6 +653,64 @@ class _BankReconciliationFormWidgetState
                   _glChip(tokens, 'Bank Withdrawals (Month)', _formatNgn(data.ledgerBankWithdrawalsMonth)),
                 ],
               ),
+              if (data.bank2BookBalance.abs() >= 0.01 && !_showSecondaryBank && isMatched) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: tokens.infoBg,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.info_outline, size: 15, color: tokens.infoText),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Unified bank view: Primary and Secondary bank balances are combined for month-end reconciliation.',
+                          softWrap: true,
+                          style: TextStyle(fontSize: 11.5, color: tokens.infoText, fontWeight: FontWeight.w500),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (_canEdit &&
+                  (((_parseNum(_b1ChgController) + (_showSecondaryBank ? _parseNum(_b2ChgController) : 0.0)) -
+                              data.ledgerBankChargesMonth)
+                          .abs() >=
+                      0.01 ||
+                      ((_parseNum(_b1IntController) + (_showSecondaryBank ? _parseNum(_b2IntController) : 0.0)) -
+                              data.ledgerBankInterestMonth)
+                          .abs() >=
+                      0.01)) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: tokens.warningBg,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: tokens.warningBorder),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.warning_amber_rounded, size: 16, color: tokens.warningText),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Entered statement bank charges or interest differ from posted ledger entries. Use Post Bank Charges or Post Bank Interest below if not yet recorded.',
+                          softWrap: true,
+                          style: TextStyle(fontSize: 11.5, color: tokens.warningText, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               if (_canEdit) ...[
                 const SizedBox(height: 12),
                 Wrap(

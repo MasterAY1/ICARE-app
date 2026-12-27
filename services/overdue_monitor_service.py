@@ -263,12 +263,6 @@ class OverdueMonitorService:
         scoped_officer_id: Optional[str] = scope["scoped_officer_id"]
         scoped_bset = set(scoped_branch_ids)
 
-        ScheduleService.maybe_sync_overdue_states(
-            uow,
-            branch_id=scoped_branch_ids[0] if len(scoped_branch_ids) == 1 else None,
-            evaluation_date=eval_date,
-        )
-
         area_map = InstitutionPerformanceService._load_branch_area_map(
             uow,
             [branches_by_id[b] for b in scoped_branch_ids if b in branches_by_id],

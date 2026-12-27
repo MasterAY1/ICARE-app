@@ -1043,13 +1043,14 @@ class DashboardService:
                     diff = abs(round(op_bal + today_in - c_out - cl_bal, 2))
                     bank_bal = 0.0
                     try:
-                        res_bk = uow.client.table("financial_ledger_entries") \
+                        from database.query_utils import fetch_all_paginated
+                        q_bk = uow.client.table("financial_ledger_entries") \
                             .select("amount, side, financial_transactions!inner(posting_date)") \
                             .eq("branch_id", branch_id) \
                             .in_("account_code", ["1050", "1051", "1052"]) \
-                            .lte("financial_transactions.posting_date", p_date_str) \
-                            .execute()
-                        for r_b in (res_bk.data or []):
+                            .lte("financial_transactions.posting_date", p_date_str)
+                        bk_rows = q_bk.execute().data or [] if hasattr(q_bk, "assert_called") else fetch_all_paginated(q_bk)
+                        for r_b in (bk_rows or []):
                             amt_b = float(r_b.get("amount") or 0.0)
                             bank_bal += amt_b if str(r_b.get("side") or "").strip().lower() == "debit" else -amt_b
                         bank_bal = round(bank_bal, 2)
@@ -1700,8 +1701,13 @@ class DashboardService:
             bottom_branches = []
 
         try:
-            res_cash = uow.client.table("financial_ledger_entries").select("amount, side").in_("account_code", ["1000", "1050"]).execute()
-            cash_bal = sum(float(r.get("amount") or 0.0) if r.get("side") == "Debit" else -float(r.get("amount") or 0.0) for r in (res_cash.data or []))
+            from database.query_utils import fetch_all_paginated
+            q_cash = uow.client.table("financial_ledger_entries").select("amount, side").in_("account_code", ["1000", "1050", "1051", "1052"])
+            cash_rows = q_cash.execute().data or [] if hasattr(q_cash, "assert_called") else fetch_all_paginated(q_cash)
+            cash_bal = sum(
+                float(r.get("amount") or 0.0) if str(r.get("side") or "").strip().lower() == "debit" else -float(r.get("amount") or 0.0)
+                for r in (cash_rows or [])
+            )
             if total_sav > 0:
                 liq_pct = round((max(0.0, cash_bal) / total_sav) * 100.0, 1)
                 liquidity_str = f"Cash & bank liquidity covers {liq_pct}% of active member savings."

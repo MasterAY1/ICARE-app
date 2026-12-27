@@ -4,10 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../core/theme/icare_colors.dart';
+import '../../../core/theme/icare_motion.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
 import '../../../core/theme/icare_typography.dart';
 import '../../../core/theme/icare_spacing.dart';
 import '../../../core/widgets/icare_card.dart';
+import '../../../core/widgets/icare_fintech_mobile_widgets.dart';
+import '../../../core/widgets/icare_grouped_list_card.dart';
 import '../../../core/widgets/icare_metric_card.dart';
 import '../../../core/widgets/icare_status_badge.dart';
 import '../../../core/widgets/icare_section_header.dart';
@@ -107,7 +110,19 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
   Timer? _pollTimer;
   bool _isAppResumed = true;
   bool _isRefreshing = false;
+  bool _hideBalance = false;
   CoDashboardData? _lastLiveData;
+
+  String _coMonogram(String raw) {
+    final parts = raw.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    if (parts.isEmpty) return 'C';
+    if (parts.length == 1) {
+      return parts[0].length >= 2
+          ? parts[0].substring(0, 2).toUpperCase()
+          : parts[0][0].toUpperCase();
+    }
+    return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
+  }
 
   @override
   void initState() {
@@ -156,6 +171,8 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
     final dashboardAsync = ref.watch(coDashboardProvider);
     final isOnline = ref.watch(isOnlineProvider);
 
+    final isMobile = IcareSpacing.isMobile(context);
+
     Widget buildDataBody(CoDashboardData data) {
       _lastLiveData = data;
       final isSnapshot = !isOnline || data.welcome['is_offline_snapshot'] == true;
@@ -178,8 +195,12 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
                   Expanded(
                     child: Text(
                       !isOnline
-                          ? 'Offline Mode Active — Displaying locally cached dashboard. Field collections and meeting sheets are available offline and will queue automatically for synchronization.'
-                          : 'Offline Snapshot — Live server unreachable. Displaying most recent cached figures.',
+                          ? (isMobile
+                              ? 'Offline mode · Queued items sync later'
+                              : 'Offline Mode Active — Displaying locally cached dashboard. Field collections and meeting sheets are available offline and will queue automatically for synchronization.')
+                          : (isMobile
+                              ? 'Showing cached figures · Tap Retry'
+                              : 'Offline Snapshot — Live server unreachable. Displaying most recent cached figures.'),
                       style: TextStyle(color: tokens.warningText, fontSize: 11.5, fontWeight: FontWeight.w600),
                     ),
                   ),
@@ -237,7 +258,9 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      isConnectionError ? 'Offline Mode — No Local Cache Available' : 'Could not load dashboard data',
+                      isConnectionError
+                          ? (isMobile ? 'Offline · No cached data' : 'Offline Mode — No Local Cache Available')
+                          : 'Could not load dashboard data',
                       style: TextStyle(
                         color: isConnectionError ? tokens.warningText : tokens.dangerText,
                         fontSize: 14,
@@ -247,7 +270,9 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
                     const SizedBox(height: 4),
                     Text(
                       isConnectionError
-                          ? 'You are currently working offline, but no cached dashboard data was found on this device. Please connect to the internet once to load and pre-cache your portfolio.'
+                          ? (isMobile
+                              ? 'Connect once to load your portfolio.'
+                              : 'You are currently working offline, but no cached dashboard data was found on this device. Please connect to the internet once to load and pre-cache your portfolio.')
                           : AppErrorDetails.from(err).message,
                       style: TextStyle(
                         color: (isConnectionError ? tokens.warningText : tokens.dangerText).withValues(alpha: 0.9),
@@ -301,117 +326,73 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // ---------------------------------------------------------------------
-        // LEVEL 1: Officer Identity & Branch Context Bar
+        // LEVEL 1: Officer Identity & Branch Context Bar (Desktop & Tablet)
         // ---------------------------------------------------------------------
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    isMobile ? 'Field Operations' : 'Credit Officer Dashboard',
-                    style: IcareTypography.pageTitle.copyWith(
-                      fontSize: isMobile ? 18 : 22,
-                      color: tokens.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '$officerName · $branchName Branch',
-                    style: IcareTypography.pageSubtitle.copyWith(
-                      fontSize: isMobile ? 12 : 13,
-                      color: tokens.textMuted,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-
-        // Welcome / Business Date Institutional Badge
-        Container(
-          width: double.infinity,
-          padding: EdgeInsets.symmetric(
-            horizontal: isMobile ? 12 : 16,
-            vertical: isMobile ? 10 : 12,
-          ),
-          decoration: BoxDecoration(
-            color: tokens.infoBg,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: tokens.infoBorder),
-          ),
-          child: Row(
+        if (!isMobile) ...[
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Icon(Icons.calendar_today_outlined, color: tokens.infoText, size: 15),
-              const SizedBox(width: 8),
               Expanded(
-                child: RichText(
-                  text: TextSpan(
-                    style: TextStyle(
-                      color: tokens.infoText,
-                      fontSize: isMobile ? 12 : 13,
-                      height: 1.35,
-                    ),
-                    children: [
-                      const TextSpan(text: 'Operational Date: '),
-                      TextSpan(
-                        text: dateStr,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Credit Officer Dashboard',
+                      style: IcareTypography.pageTitle.copyWith(
+                        fontSize: 22,
+                        color: tokens.textPrimary,
                       ),
-                      TextSpan(text: ' ($meetingDay)'),
-                      if (!isMobile && timeStr.isNotEmpty)
-                        TextSpan(text: ' · System Time: $timeStr'),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '$officerName · $branchName Branch',
+                      style: IcareTypography.pageSubtitle.copyWith(
+                        fontSize: 13,
+                        color: tokens.textMuted,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
           ),
-        ),
-        const SizedBox(height: 14),
+          const SizedBox(height: 12),
 
-        // ---------------------------------------------------------------------
-        // LEVEL 2: Operational Status / Closure Alert (Conditional)
-        // ---------------------------------------------------------------------
-        if (isClosed) ...[
+          // Welcome / Business Date Institutional Badge
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            padding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 12,
+            ),
             decoration: BoxDecoration(
-              color: tokens.warningBg,
+              color: tokens.infoBg,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: tokens.warningBorder),
+              border: Border.all(color: tokens.infoBorder),
             ),
             child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 1),
-                  child: Icon(Icons.warning_amber_rounded, color: tokens.warningDot, size: 18),
-                ),
-                const SizedBox(width: 10),
+                Icon(Icons.calendar_today_outlined, color: tokens.infoText, size: 15),
+                const SizedBox(width: 8),
                 Expanded(
                   child: RichText(
                     text: TextSpan(
                       style: TextStyle(
-                        color: tokens.warningText,
+                        color: tokens.infoText,
                         fontSize: 13,
-                        height: 1.4,
+                        height: 1.35,
                       ),
                       children: [
+                        const TextSpan(text: 'Operational Date: '),
                         TextSpan(
-                          text: 'Branch Closed / Holiday ($closureReason): ',
+                          text: dateStr,
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
-                        TextSpan(
-                          text: 'All field collections, group meetings, and loan repayments are suspended for $branchName Branch today.',
-                        ),
+                        TextSpan(text: ' ($meetingDay)'),
+                        if (timeStr.isNotEmpty)
+                          TextSpan(text: ' · System Time: $timeStr'),
                       ],
                     ),
                   ),
@@ -419,11 +400,73 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
               ],
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
         ],
 
         // ---------------------------------------------------------------------
-        // LEVEL 3: Hero Vault Cash Card (Account 1000 & Target Progress)
+        // LEVEL 2: Operational Status / Closure Alert (Conditional)
+        // ---------------------------------------------------------------------
+        if (isClosed) ...[
+          Container(
+            width: double.infinity,
+            padding: EdgeInsets.symmetric(
+              horizontal: isMobile ? 12 : 16,
+              vertical: isMobile ? 10 : 14,
+            ),
+            decoration: BoxDecoration(
+              color: tokens.warningBg,
+              borderRadius: BorderRadius.circular(isMobile ? 10 : 14),
+              border: Border.all(color: tokens.warningBorder),
+            ),
+            child: Row(
+              crossAxisAlignment: isMobile ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: EdgeInsets.only(top: isMobile ? 0 : 1),
+                  child: Icon(Icons.warning_amber_rounded, color: tokens.warningDot, size: isMobile ? 16 : 18),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: isMobile
+                      ? Text(
+                          closureReason.isNotEmpty
+                              ? 'Branch closed · $closureReason'
+                              : 'Branch closed · Holiday',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: tokens.warningText,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        )
+                      : RichText(
+                          text: TextSpan(
+                            style: TextStyle(
+                              color: tokens.warningText,
+                              fontSize: 13,
+                              height: 1.4,
+                            ),
+                            children: [
+                              TextSpan(
+                                text: 'Branch Closed / Holiday ($closureReason): ',
+                                style: const TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                              TextSpan(
+                                text: 'All field collections, group meetings, and loan repayments are suspended for $branchName Branch today.',
+                              ),
+                            ],
+                          ),
+                        ),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(height: isMobile ? 12 : 16),
+        ],
+
+        // ---------------------------------------------------------------------
+        // LEVEL 3: Hero Vault Cash Card & Target Progress
         // ---------------------------------------------------------------------
         _buildHeroVaultCard(
           context: context,
@@ -431,6 +474,8 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
           repS: repS,
           mPort: mPort,
           isMobile: isMobile,
+          dateStr: dateStr,
+          meetingDay: meetingDay,
         ),
         const SizedBox(height: 14),
 
@@ -809,33 +854,6 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 8,
-          runSpacing: 4,
-          children: [
-            Text(
-              'OPERATIONAL HUB',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                color: tokens.textPrimary,
-                letterSpacing: 0.6,
-              ),
-            ),
-            Text(
-              'Tap tab to switch',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w500,
-                color: tokens.textMuted,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-
         // High-contrast tactile segmented tab bar
         Container(
           width: double.infinity,
@@ -864,7 +882,7 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
                   ref: ref,
                   index: 1,
                   currentIndex: currentTab,
-                  label: 'Performance',
+                  label: 'Stats',
                   icon: Icons.insights_outlined,
                 ),
                 const SizedBox(width: 4),
@@ -873,7 +891,7 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
                   ref: ref,
                   index: 2,
                   currentIndex: currentTab,
-                  label: 'Cashbook',
+                  label: 'Cash',
                   icon: Icons.account_balance_wallet_outlined,
                 ),
                 const SizedBox(width: 4),
@@ -882,7 +900,7 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
                   ref: ref,
                   index: 3,
                   currentIndex: currentTab,
-                  label: 'Attention',
+                  label: 'Alerts',
                   icon: Icons.notification_important_outlined,
                   badgeCount: attList.length,
                   isAlertBadge: attList.isNotEmpty,
@@ -986,7 +1004,13 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
     final mPort = data.meetingPortfolio;
     final isClosed = data.branchClosure['is_closed'] == true;
     if (mPort.isEmpty) {
-      return _buildInfoBox('No active groups scheduled for today.');
+      return const IcareGroupedListCard(
+        children: [],
+        emptyState: IcareCompactEmptyState(
+          icon: Icons.event_available_outlined,
+          title: 'No meetings today',
+        ),
+      );
     }
 
     return Column(
@@ -1460,29 +1484,13 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
     final tokens = IcareSurfaceTokens.of(context);
     final attList = data.attentionList;
     if (attList.isEmpty) {
-      return Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        decoration: BoxDecoration(
-          color: tokens.successBg,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: tokens.successBorder),
-        ),
-        child: Row(
-          children: [
-            Icon(Icons.check_circle_outline, color: tokens.successDot, size: 18),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                'All scheduled clients have completed full repayments for today.',
-                style: TextStyle(
-                  color: tokens.successText,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
+      return IcareGroupedListCard(
+        children: const [],
+        emptyState: IcareCompactEmptyState(
+          icon: Icons.check_circle_outline_rounded,
+          title: 'All repayments completed today',
+          iconColor: tokens.successText,
+          iconBg: tokens.successBg,
         ),
       );
     }
@@ -1531,10 +1539,47 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
         ),
         const SizedBox(height: 8),
 
-        if (displayList.isEmpty)
-          _buildInfoBox('No flagged clients match "$searchQuery".')
-        else
-          ...displayList.map((r) => _buildMobileAttentionCard(tokens, r, ref)),
+        IcareGroupedListCard(
+          dividerIndent: 64,
+          dividerEndIndent: 14,
+          emptyState: const IcareCompactEmptyState(
+            icon: Icons.search_off_rounded,
+            title: 'No matching clients',
+          ),
+          children: displayList.map((r) {
+            final clientName = (r['Client Name'] ?? r['client_name'] ?? '').toString();
+            final group = (r['Group'] ?? r['group_name'] ?? '').toString();
+            final expected = (r['Expected (₦)'] ??
+                    r['Expected'] ??
+                    r['expected_amount'] as num?)
+                ?.toDouble() ??
+                0.0;
+            final paid = (r['Paid (₦)'] ?? r['Paid'] ?? r['paid_amount'] as num?)?.toDouble() ?? 0.0;
+            final shortfall =
+                (r['Shortfall (₦)'] ?? r['Shortfall'] ?? r['shortfall'] as num?)?.toDouble() ?? 0.0;
+            final status =
+                (r['Status'] ?? r['Issue Type'] ?? r['issue_type'] ?? r['status'] ?? 'Shortfall').toString();
+
+            return IcareGroupedListTile(
+              monogramText: _coMonogram(clientName),
+              leadingBg: shortfall > 0 ? tokens.dangerBg : tokens.warningBg,
+              leadingColor: shortfall > 0 ? tokens.dangerText : tokens.warningText,
+              title: clientName,
+              subtitle:
+                  '$group · Paid ${CurrencyFormatter.formatNaira(paid)} / ${CurrencyFormatter.formatNaira(expected)}',
+              trailingAmount: CurrencyFormatter.formatNaira(shortfall),
+              trailingAmountColor: tokens.dangerText,
+              trailingBadge: IcareStatusBadge.fromStatus(status),
+              onTap: () {
+                IcareFluidMotion.lightImpactHaptic(!IcareFluidMotion.isReduced(context));
+                if (group.isNotEmpty) {
+                  ref.read(selectedCollectionGroupProvider.notifier).state = group;
+                  ref.read(activeCoPageProvider.notifier).state = 'Collections';
+                }
+              },
+            );
+          }).toList(),
+        ),
 
         if (filtered.length > 10) ...[
           const SizedBox(height: 8),
@@ -1557,87 +1602,6 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
           ),
         ],
       ],
-    );
-  }
-
-  Widget _buildMobileAttentionCard(IcareSurfaceTokens tokens, Map<String, dynamic> r, WidgetRef ref) {
-    final clientName = (r['Client Name'] ?? r['client_name'] ?? '').toString();
-    final group = (r['Group'] ?? r['group_name'] ?? '').toString();
-    final expected = (r['Expected (₦)'] ??
-            r['Expected'] ??
-            r['expected_amount'] as num?)
-        ?.toDouble() ??
-        0.0;
-    final paid = (r['Paid (₦)'] ?? r['Paid'] ?? r['paid_amount'] as num?)?.toDouble() ?? 0.0;
-    final shortfall =
-        (r['Shortfall (₦)'] ?? r['Shortfall'] ?? r['shortfall'] as num?)?.toDouble() ?? 0.0;
-    final status =
-        (r['Status'] ?? r['Issue Type'] ?? r['issue_type'] ?? r['status'] ?? 'Shortfall').toString();
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: IcareCard(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        clientName,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: tokens.textPrimary,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        group,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: tokens.textMuted,
-                          fontWeight: FontWeight.w500,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                IcareStatusBadge.fromStatus(status),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: BoxDecoration(
-                color: tokens.surfaceSubtle,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              child: Row(
-                children: [
-                  Expanded(child: _buildMicroStat(tokens, 'Expected', CurrencyFormatter.formatNaira(expected), tokens.textSecondary)),
-                  const SizedBox(width: 6),
-                  Expanded(child: _buildMicroStat(tokens, 'Paid', CurrencyFormatter.formatNaira(paid), tokens.brandPrimary)),
-                  const SizedBox(width: 6),
-                  Expanded(child: _buildMicroStat(tokens, 'Shortfall', CurrencyFormatter.formatNaira(shortfall), tokens.dangerText)),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -1736,6 +1700,17 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
   // MODERNIZED PRESENTATION WIDGETS
   // ===========================================================================
 
+  String _formatShortOperationalDate(String dateStr, String meetingDay) {
+    final trimmed = dateStr.trim();
+    final parsed = DateTime.tryParse(trimmed);
+    if (parsed != null) {
+      return DateFormat('EEE, d MMM').format(parsed);
+    }
+    if (trimmed.isNotEmpty) return trimmed;
+    if (meetingDay.trim().isNotEmpty) return meetingDay.trim();
+    return 'Live Ledger';
+  }
+
   /// Hero Vault Cash Card (Account 1000 & Collections Target)
   Widget _buildHeroVaultCard({
     required BuildContext context,
@@ -1743,6 +1718,8 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
     required Map<String, dynamic> repS,
     required List<Map<String, dynamic>> mPort,
     required bool isMobile,
+    String dateStr = '',
+    String meetingDay = '',
   }) {
     final tokens = IcareSurfaceTokens.of(context);
     final closingBalance = (cp['closing_balance'] as num?)?.toDouble() ?? 0.0;
@@ -1771,263 +1748,495 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
-        borderRadius: BorderRadius.circular(isMobile ? 16 : 20),
+        borderRadius: isMobile ? IcareSpacing.roundedHeroMobile : BorderRadius.circular(20),
         border: Border.all(color: tokens.heroBorderColor),
         boxShadow: [
           BoxShadow(
             color: tokens.heroShadowColor,
-            blurRadius: isMobile ? 12 : 18,
-            offset: Offset(0, isMobile ? 4 : 7),
+            blurRadius: isMobile ? 16 : 18,
+            offset: Offset(0, isMobile ? 6 : 7),
           ),
         ],
       ),
-      child: Stack(
-        children: [
-          // Subtle ambient decorative circle
-          Positioned(
-            right: isMobile ? -18 : -24,
-            bottom: isMobile ? -18 : -24,
-            child: Container(
-              width: isMobile ? 84 : 130,
-              height: isMobile ? 84 : 130,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: Colors.white.withValues(alpha: 0.04),
+      child: ClipRRect(
+        borderRadius: isMobile ? IcareSpacing.roundedHeroMobile : BorderRadius.circular(20),
+        child: Stack(
+          children: [
+            // Subtle radial sheen highlight (keeps outer container heroGradientColors verbatim)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: const Alignment(0.82, -0.75),
+                      radius: 1.05,
+                      colors: [
+                        tokens.heroAccent.withValues(alpha: isMobile ? 0.16 : 0.10),
+                        Colors.transparent,
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
-          ),
-          Positioned(
-            left: isMobile ? -14 : -20,
-            top: isMobile ? -14 : -20,
-            child: Container(
-              width: isMobile ? 58 : 94,
-              height: isMobile ? 58 : 94,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: tokens.heroAccent.withValues(alpha: 0.09),
+            // Subtle ambient decorative circles
+            Positioned(
+              right: isMobile ? -20 : -24,
+              bottom: isMobile ? -20 : -24,
+              child: Container(
+                width: isMobile ? 96 : 130,
+                height: isMobile ? 96 : 130,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.white.withValues(alpha: 0.045),
+                ),
               ),
             ),
-          ),
-          Padding(
-            padding: isMobile
-                ? const EdgeInsets.symmetric(horizontal: 14, vertical: 10)
-                : const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Header tag: Vault Cash + Live Ledger
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            Positioned(
+              left: isMobile ? -16 : -20,
+              top: isMobile ? -16 : -20,
+              child: Container(
+                width: isMobile ? 64 : 94,
+                height: isMobile ? 64 : 94,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: tokens.heroAccent.withValues(alpha: 0.09),
+                ),
+              ),
+            ),
+            if (isMobile)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Flexible(
-                      child: Row(
+                    // Top header row: Vault label + short date pill + privacy toggle
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Flexible(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 6.5,
+                                height: 6.5,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: tokens.heroAccent,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  'PRIMARY VAULT CASH',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    color: tokens.heroLabelMuted,
+                                    letterSpacing: 0.65,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+                              ),
+                              child: Text(
+                                _formatShortOperationalDate(dateStr, meetingDay),
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white.withValues(alpha: 0.92),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Tooltip(
+                              message: _hideBalance ? 'Show balance' : 'Hide balance',
+                              child: Material(
+                                color: Colors.white.withValues(alpha: 0.14),
+                                shape: const CircleBorder(),
+                                child: InkWell(
+                                  key: const Key('co_hero_privacy_toggle'),
+                                  customBorder: const CircleBorder(),
+                                  onTap: () {
+                                    IcareFluidMotion.lightImpactHaptic(
+                                      !IcareFluidMotion.isReduced(context),
+                                    );
+                                    setState(() => _hideBalance = !_hideBalance);
+                                  },
+                                  child: SizedBox(
+                                    width: 28,
+                                    height: 28,
+                                    child: Icon(
+                                      _hideBalance
+                                          ? Icons.visibility_off_outlined
+                                          : Icons.visibility_outlined,
+                                      size: 15,
+                                      color: Colors.white.withValues(alpha: 0.94),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+
+                    // Hero Balance (30px ExtraBold tabular with privacy toggle)
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: AnimatedSwitcher(
+                        duration: IcareFluidMotion.resolveDuration(
+                          context,
+                          const Duration(milliseconds: 160),
+                        ),
+                        child: Text(
+                          _hideBalance
+                              ? '₦ ••••••'
+                              : CurrencyFormatter.formatNaira(
+                                  closingBalance,
+                                  showDecimals: true,
+                                ),
+                          key: ValueKey<bool>(_hideBalance),
+                          style: IcareTypography.heroBalanceMobile.copyWith(
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Crisp inline daily collection progress strip
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: tokens.isDark ? 0.28 : 0.20),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+                      ),
+                      child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Container(
-                            width: isMobile ? 6.5 : 8,
-                            height: isMobile ? 6.5 : 8,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
+                          Row(
+                            children: [
+                              Flexible(
+                                flex: 3,
+                                fit: FlexFit.loose,
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    'Today Collected',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: tokens.heroLabelMuted,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                flex: 5,
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerRight,
+                                  child: Text(
+                                    _hideBalance
+                                        ? '•••• / ••••'
+                                        : '${CurrencyFormatter.formatNaira(totalCollected)} / ${CurrencyFormatter.formatNaira(totalExpected)}',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.white,
+                                      fontFeatures: [FontFeature.tabularFigures()],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                flex: 3,
+                                fit: FlexFit.loose,
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerRight,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                    decoration: BoxDecoration(
+                                      color: progress >= 1.0 && totalExpected > 0
+                                          ? tokens.heroAccent.withValues(alpha: 0.24)
+                                          : Colors.white.withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      progress >= 1.0 && totalExpected > 0
+                                          ? 'Target Met'
+                                          : '${(progress * 100).toInt()}%',
+                                      style: TextStyle(
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: tokens.heroAccent,
+                                        fontFeatures: const [FontFeature.tabularFigures()],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(999),
+                            child: LinearProgressIndicator(
+                              value: progress,
+                              minHeight: 5,
+                              backgroundColor: Colors.white.withValues(alpha: 0.16),
+                              valueColor: AlwaysStoppedAnimation<Color>(tokens.heroAccent),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Header tag: Vault Cash + Live Ledger
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Flexible(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: tokens.heroAccent,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  'PRIMARY VAULT CASH',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: tokens.heroLabelMuted,
+                                    letterSpacing: 0.65,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 3.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+                          ),
+                          child: Text(
+                            'Live Ledger',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white.withValues(alpha: 0.92),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Hero Value
+                    Text(
+                      'Physical Cash in Custody',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: tokens.heroLabelMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    RichText(
+                      text: TextSpan(
+                        children: [
+                          TextSpan(
+                            text: '₦ ',
+                            style: TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
                               color: tokens.heroAccent,
                             ),
                           ),
-                          const SizedBox(width: 6),
-                          Flexible(
+                          TextSpan(
+                            text: CurrencyFormatter.formatNaira(closingBalance, showDecimals: true)
+                                .replaceAll('₦', '')
+                                .trim(),
+                            style: const TextStyle(
+                              fontSize: 34,
+                              fontWeight: FontWeight.w900,
+                              color: Colors.white,
+                              letterSpacing: -0.5,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // Circular Target Progress Card
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: tokens.isDark ? 0.28 : 0.20),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+                      ),
+                      child: Row(
+                        children: [
+                          // Circular Progress
+                          SizedBox(
+                            width: 42,
+                            height: 42,
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                CircularProgressIndicator(
+                                  value: progress,
+                                  strokeWidth: 4,
+                                  backgroundColor: Colors.white.withValues(alpha: 0.15),
+                                  valueColor: AlwaysStoppedAnimation<Color>(tokens.heroAccent),
+                                ),
+                                Text(
+                                  '${(progress * 100).toInt()}%',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: tokens.heroAccent,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  'Daily Collections Target',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w500,
+                                    color: tokens.heroLabelMuted,
+                                  ),
+                                ),
+                                const SizedBox(height: 1),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: RichText(
+                                    text: TextSpan(
+                                      children: [
+                                        TextSpan(
+                                          text: CurrencyFormatter.formatNaira(totalCollected),
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w800,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                        TextSpan(
+                                          text: ' / ${CurrencyFormatter.formatNaira(totalExpected)}',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w500,
+                                            color: tokens.heroLabelMuted,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: progress >= 1.0 && totalExpected > 0
+                                  ? tokens.heroAccent.withValues(alpha: 0.22)
+                                  : Colors.white.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: progress >= 1.0 && totalExpected > 0
+                                    ? tokens.heroAccent.withValues(alpha: 0.45)
+                                    : Colors.white.withValues(alpha: 0.18),
+                              ),
+                            ),
                             child: Text(
-                              'PRIMARY VAULT CASH',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                              progress >= 1.0 && totalExpected > 0
+                                  ? 'Target Met'
+                                  : '${CurrencyFormatter.formatNaira(remaining)} Left',
                               style: TextStyle(
-                                fontSize: isMobile ? 10 : 11,
+                                fontSize: 11,
                                 fontWeight: FontWeight.w700,
-                                color: tokens.heroLabelMuted,
-                                letterSpacing: 0.65,
+                                color: tokens.heroAccent,
                               ),
                             ),
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: isMobile ? 8 : 9,
-                        vertical: isMobile ? 2 : 3.5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
-                      ),
-                      child: Text(
-                        'Live Ledger',
-                        style: TextStyle(
-                          fontSize: isMobile ? 9.5 : 10.5,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white.withValues(alpha: 0.92),
-                        ),
-                      ),
-                    ),
                   ],
                 ),
-                SizedBox(height: isMobile ? 6 : 14),
-
-                // Hero Value
-                Text(
-                  'Physical Cash in Custody',
-                  style: TextStyle(
-                    fontSize: isMobile ? 10.5 : 12,
-                    fontWeight: FontWeight.w500,
-                    color: tokens.heroLabelMuted,
-                  ),
-                ),
-                SizedBox(height: isMobile ? 1 : 4),
-                RichText(
-                  text: TextSpan(
-                    children: [
-                      TextSpan(
-                        text: '₦ ',
-                        style: TextStyle(
-                          fontSize: isMobile ? 16 : 22,
-                          fontWeight: FontWeight.w800,
-                          color: tokens.heroAccent,
-                        ),
-                      ),
-                      TextSpan(
-                        text: CurrencyFormatter.formatNaira(closingBalance, showDecimals: true)
-                            .replaceAll('₦', '')
-                            .trim(),
-                        style: TextStyle(
-                          fontSize: isMobile ? 22 : 34,
-                          fontWeight: FontWeight.w900,
-                          color: Colors.white,
-                          letterSpacing: -0.5,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                SizedBox(height: isMobile ? 8 : 16),
-
-                // Circular Target Progress Card
-                Container(
-                  width: double.infinity,
-                  padding: isMobile
-                      ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
-                      : const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: tokens.isDark ? 0.28 : 0.20),
-                    borderRadius: BorderRadius.circular(isMobile ? 10 : 14),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
-                  ),
-                  child: Row(
-                    children: [
-                      // Circular Progress
-                      SizedBox(
-                        width: isMobile ? 28 : 42,
-                        height: isMobile ? 28 : 42,
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            CircularProgressIndicator(
-                              value: progress,
-                              strokeWidth: isMobile ? 2.5 : 4,
-                              backgroundColor: Colors.white.withValues(alpha: 0.15),
-                              valueColor: AlwaysStoppedAnimation<Color>(tokens.heroAccent),
-                            ),
-                            Text(
-                              '${(progress * 100).toInt()}%',
-                              style: TextStyle(
-                                fontSize: isMobile ? 8.5 : 10.5,
-                                fontWeight: FontWeight.w800,
-                                color: tokens.heroAccent,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      SizedBox(width: isMobile ? 8 : 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              'Daily Collections Target',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: isMobile ? 10 : 11,
-                                fontWeight: FontWeight.w500,
-                                color: tokens.heroLabelMuted,
-                              ),
-                            ),
-                            const SizedBox(height: 1),
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.centerLeft,
-                              child: RichText(
-                                text: TextSpan(
-                                  children: [
-                                    TextSpan(
-                                      text: CurrencyFormatter.formatNaira(totalCollected),
-                                      style: TextStyle(
-                                        fontSize: isMobile ? 11.5 : 13,
-                                        fontWeight: FontWeight.w800,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                    TextSpan(
-                                      text: ' / ${CurrencyFormatter.formatNaira(totalExpected)}',
-                                      style: TextStyle(
-                                        fontSize: isMobile ? 10.5 : 12,
-                                        fontWeight: FontWeight.w500,
-                                        color: tokens.heroLabelMuted,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: isMobile ? 7 : 10,
-                          vertical: isMobile ? 3 : 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: progress >= 1.0 && totalExpected > 0
-                              ? tokens.heroAccent.withValues(alpha: 0.22)
-                              : Colors.white.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: progress >= 1.0 && totalExpected > 0
-                                ? tokens.heroAccent.withValues(alpha: 0.45)
-                                : Colors.white.withValues(alpha: 0.18),
-                          ),
-                        ),
-                        child: Text(
-                          progress >= 1.0 && totalExpected > 0
-                              ? 'Target Met'
-                              : '${CurrencyFormatter.formatNaira(remaining)} Left',
-                          style: TextStyle(
-                            fontSize: isMobile ? 10 : 11,
-                            fontWeight: FontWeight.w700,
-                            color: tokens.heroAccent,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -2043,49 +2252,53 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
     final isMobile = IcareSpacing.isMobile(context);
 
     if (isMobile) {
-      return Row(
-        children: [
-          Expanded(
-            child: _buildActionShortcutIconButton(
-              tokens: tokens,
-              icon: isClosed ? Icons.lock_clock_outlined : Icons.payments_outlined,
-              iconBg: isClosed ? tokens.surfaceSubtle : tokens.successBg,
-              iconColor: isClosed ? tokens.textMuted : tokens.successText,
-              tooltip: isClosed
-                  ? 'Collections locked ($closureReason)'
-                  : 'Collections (Post batch)',
-              onTap: isClosed
-                  ? null
-                  : () {
-                      ref.read(activeCoPageProvider.notifier).state = 'Collections';
-                    },
-            ),
+      return IcareQuickActionDock(
+        items: [
+          IcareQuickActionItem(
+            key: const Key('co_dock_collect'),
+            icon: isClosed ? Icons.lock_clock_outlined : Icons.payments_outlined,
+            iconBg: isClosed ? tokens.surfaceSubtle : tokens.successBg,
+            iconColor: isClosed ? tokens.textMuted : tokens.successText,
+            label: 'Collect',
+            tooltip: isClosed ? 'Closed today' : 'Collect',
+            onTap: isClosed
+                ? null
+                : () {
+                    ref.read(activeCoPageProvider.notifier).state = 'Collections';
+                  },
           ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: _buildActionShortcutIconButton(
-              tokens: tokens,
-              icon: Icons.person_add_alt_1_outlined,
-              iconBg: tokens.infoBg,
-              iconColor: tokens.infoText,
-              tooltip: 'Onboarding (Register client)',
-              onTap: () {
-                ref.read(activeCoPageProvider.notifier).state = 'Loan Origination';
-              },
-            ),
+          IcareQuickActionItem(
+            key: const Key('co_dock_cashbook'),
+            icon: Icons.account_balance_wallet_outlined,
+            iconBg: tokens.warningBg,
+            iconColor: tokens.warningText,
+            label: 'Cashbook',
+            tooltip: 'Cashbook',
+            onTap: () {
+              ref.read(activeCoPageProvider.notifier).state = 'CO Cashbook';
+            },
           ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: _buildActionShortcutIconButton(
-              tokens: tokens,
-              icon: Icons.account_balance_wallet_outlined,
-              iconBg: tokens.warningBg,
-              iconColor: tokens.warningText,
-              tooltip: 'Cashbook (EOD Balance)',
-              onTap: () {
-                ref.read(activeCoPageProvider.notifier).state = 'CO Cashbook';
-              },
-            ),
+          IcareQuickActionItem(
+            key: const Key('co_dock_withdraw'),
+            icon: Icons.currency_exchange_outlined,
+            iconBg: tokens.brandSoftBg,
+            iconColor: tokens.brandSoftText,
+            label: 'Withdraw',
+            tooltip: 'Withdraw',
+            onTap: () {
+              ref.read(activeCoPageProvider.notifier).state = 'Withdrawal Operations';
+            },
+          ),
+          IcareQuickActionItem(
+            key: const Key('co_dock_new_loan'),
+            icon: Icons.person_add_alt_1_outlined,
+            iconBg: tokens.infoBg,
+            iconColor: tokens.infoText,
+            label: 'New Loan',
+            tooltip: 'New Loan',
+            onTap: () {
+              ref.read(activeCoPageProvider.notifier).state = 'Loan Origination';
+            },
           ),
         ],
       );
@@ -2137,56 +2350,6 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
           ),
         ),
       ],
-    );
-  }
-
-  Widget _buildActionShortcutIconButton({
-    required IcareSurfaceTokens tokens,
-    required IconData icon,
-    required Color iconBg,
-    required Color iconColor,
-    required String tooltip,
-    VoidCallback? onTap,
-  }) {
-    final disabled = onTap == null;
-    return Tooltip(
-      message: tooltip,
-      child: Opacity(
-        opacity: disabled ? 0.65 : 1.0,
-        child: Material(
-          color: tokens.surface,
-          borderRadius: BorderRadius.circular(14),
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(14),
-            child: Container(
-              height: 48,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: tokens.borderSubtle),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: tokens.isDark ? 0.14 : 0.03),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: Center(
-                child: Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    color: iconBg,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(icon, color: iconColor, size: 19),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
     );
   }
 
@@ -2493,7 +2656,7 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
     );
   }
 
-  /// Mobile Native Meeting Cards (eliminating wide spreadsheets on small screens)
+  /// Mobile Native Meeting Feed (grouped inset fintech rows, zero horizontal tables)
   Widget _buildMobileMeetingCards(
     List<Map<String, dynamic>> rows,
     WidgetRef ref, {
@@ -2502,7 +2665,9 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
     return Builder(
       builder: (context) {
         final tokens = IcareSurfaceTokens.of(context);
-        return Column(
+        return IcareGroupedListCard(
+          dividerIndent: 64,
+          dividerEndIndent: 14,
           children: rows.asMap().entries.map((entry) {
             final idx = entry.key;
             final r = entry.value;
@@ -2521,213 +2686,35 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
             final rawStatus = (r['Status'] ?? r['status'] ?? 'Scheduled').toString();
             final cleanStatus = _cleanStatusText(rawStatus);
             final meetingDay = (r['Meeting Day'] ?? r['meeting_day'] ?? 'Today').toString();
-            final clientsExpected = (r['Clients Expected'] ?? r['clients_expected'] as num?)?.toInt() ?? 0;
-            final isCompleted = cleanStatus.toLowerCase() == 'completed' || (expected > 0 && collected >= expected);
+            final clientsExpected =
+                (r['Clients Expected'] ?? r['clients_expected'] as num?)?.toInt() ?? 0;
+            final isCompleted = cleanStatus.toLowerCase() == 'completed' ||
+                (expected > 0 && collected >= expected);
 
-            return Container(
-              margin: const EdgeInsets.only(bottom: 12),
-              decoration: BoxDecoration(
-                color: tokens.surface,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: tokens.borderSubtle),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: tokens.isDark ? 0.14 : 0.03),
-                    blurRadius: 12,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
+            return IcareGroupedListTile(
+              key: Key('mobile_start_grp_$idx'),
+              monogramText: _coMonogram(gName),
+              leadingBg: isCompleted ? tokens.successBg : tokens.brandSoftBg,
+              leadingColor: isCompleted ? tokens.successText : tokens.brandPrimary,
+              title: gName,
+              subtitle:
+                  '$meetingDay · ${clientsExpected > 0 ? "$clientsExpected members · " : ""}Exp ${CurrencyFormatter.formatNaira(expected)}',
+              trailingAmount: CurrencyFormatter.formatNaira(collected),
+              trailingAmountColor: isCompleted ? tokens.successText : tokens.textPrimary,
+              trailingBadge: IcareStatusBadge(
+                label: isCompleted ? 'Done' : cleanStatus,
+                variant: isCompleted ? IcareBadgeVariant.success : IcareBadgeVariant.info,
+                showDot: true,
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Top Accent Header
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: tokens.surfaceSubtle,
-                      borderRadius: const BorderRadius.only(
-                        topLeft: Radius.circular(15),
-                        topRight: Radius.circular(15),
-                      ),
-                      border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 8,
-                                height: 8,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: isCompleted ? tokens.successDot : tokens.infoText,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      gName,
-                                      style: TextStyle(
-                                        fontSize: 13.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: tokens.textPrimary,
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    Text(
-                                      'Schedule: $meetingDay',
-                                      style: TextStyle(
-                                        fontSize: 10.5,
-                                        color: tokens.textMuted,
-                                        fontWeight: FontWeight.w500,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: isCompleted ? tokens.successBg : tokens.infoBg,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: isCompleted ? tokens.successBorder : tokens.infoBorder,
-                            ),
-                          ),
-                          child: Text(
-                            clientsExpected > 0 ? '$clientsExpected Members' : cleanStatus,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: isCompleted ? tokens.successText : tokens.infoText,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  // Body stats
-                  Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                decoration: BoxDecoration(
-                                  color: tokens.surfaceSubtle,
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: tokens.borderSubtle),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Expected Target',
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w600,
-                                        color: tokens.textMuted,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      CurrencyFormatter.formatNaira(expected),
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: tokens.textPrimary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                decoration: BoxDecoration(
-                                  color: tokens.successBg,
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: tokens.successBorder),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Collected So Far',
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w600,
-                                        color: tokens.successText,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      CurrencyFormatter.formatNaira(collected),
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: tokens.successText,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        // One-tap launch button
-                        SizedBox(
-                          width: double.infinity,
-                          height: 42,
-                          child: ElevatedButton.icon(
-                            key: Key('mobile_start_grp_$idx'),
-                            onPressed: isClosed
-                                ? null
-                                : () {
-                                    ref.read(selectedCollectionGroupProvider.notifier).state = gName;
-                                    ref.read(activeCoPageProvider.notifier).state = 'Collections';
-                                  },
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: tokens.brandPrimaryDark,
-                              foregroundColor: Colors.white,
-                              disabledBackgroundColor: tokens.surfaceSubtle,
-                              disabledForegroundColor: tokens.textMuted,
-                              elevation: 0,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                            icon: Icon(isClosed ? Icons.lock_clock_outlined : Icons.play_circle_outline, size: 16),
-                            label: Text(
-                              isClosed ? 'Branch Closed Today' : 'Open Collection Sheet ($cleanStatus)',
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+              onTap: isClosed
+                  ? null
+                  : () {
+                      IcareFluidMotion.lightImpactHaptic(
+                        !IcareFluidMotion.isReduced(context),
+                      );
+                      ref.read(selectedCollectionGroupProvider.notifier).state = gName;
+                      ref.read(activeCoPageProvider.notifier).state = 'Collections';
+                    },
             );
           }).toList(),
         );
@@ -2887,11 +2874,70 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
     );
   }
 
-  /// Meeting Portfolio Institutional Data Table (Desktop & Tablet)
+  /// Meeting Portfolio Institutional Data Table (Desktop & Tablet) / Cards (Mobile)
   Widget _buildMeetingPortfolioTable(List<Map<String, dynamic>> rows) {
     return Builder(
       builder: (context) {
         final tokens = IcareSurfaceTokens.of(context);
+        if (IcareSpacing.isMobile(context)) {
+          return Column(
+            children: rows.map((r) {
+              final groupName = (r['Group Name'] ?? r['group_name'] ?? '').toString();
+              final expected = (r['Expected (₦)'] ??
+                      r['Expected Collection'] ??
+                      r['expected_repayment'] ??
+                      r['Expected'] as num?)
+                  ?.toDouble() ??
+                  0.0;
+              final collected = (r['Collected (₦)'] ??
+                      r['Collected'] ??
+                      r['collected_repayment'] as num?)
+                  ?.toDouble() ??
+                  0.0;
+              final complianceVal = r['Compliance'] ?? r['Compliance %'] ?? r['repayment_rate_pct'];
+              final complianceStr = complianceVal is num
+                  ? '${complianceVal.toStringAsFixed(1)}%'
+                  : complianceVal?.toString() ?? '0.0%';
+              final status = (r['Status'] ?? r['status'] ?? 'Unrecorded').toString();
+
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: IcareCard(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              groupName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: IcareTypography.bodyBold.copyWith(color: tokens.textPrimary),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          IcareStatusBadge.fromStatus(status),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(child: _buildMicroStat(tokens, 'Expected', CurrencyFormatter.formatNaira(expected), tokens.textSecondary)),
+                          const SizedBox(width: 6),
+                          Expanded(child: _buildMicroStat(tokens, 'Collected', CurrencyFormatter.formatNaira(collected), tokens.brandPrimary)),
+                          const SizedBox(width: 6),
+                          Expanded(child: _buildMicroStat(tokens, 'Compliance', complianceStr, tokens.textPrimary)),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
+          );
+        }
         return IcareDataTable(
           minWidth: 580,
           columns: const [
@@ -2943,11 +2989,77 @@ class _CoDashboardScreenState extends ConsumerState<CoDashboardScreen> with Widg
     );
   }
 
-  /// Attention List Institutional Data Table
+  /// Attention List Institutional Data Table (Desktop & Tablet) / Cards (Mobile)
   Widget _buildAttentionListTable(List<Map<String, dynamic>> rows) {
     return Builder(
       builder: (context) {
         final tokens = IcareSurfaceTokens.of(context);
+        if (IcareSpacing.isMobile(context)) {
+          return Column(
+            children: rows.map((r) {
+              final clientName = (r['Client Name'] ?? r['client_name'] ?? '').toString();
+              final group = (r['Group'] ?? r['group_name'] ?? '').toString();
+              final expected = (r['Expected (₦)'] ??
+                      r['Expected'] ??
+                      r['expected_amount'] as num?)
+                  ?.toDouble() ??
+                  0.0;
+              final paid = (r['Paid (₦)'] ?? r['Paid'] ?? r['paid_amount'] as num?)?.toDouble() ?? 0.0;
+              final shortfall =
+                  (r['Shortfall (₦)'] ?? r['Shortfall'] ?? r['shortfall'] as num?)?.toDouble() ?? 0.0;
+              final status =
+                  (r['Status'] ?? r['Issue Type'] ?? r['issue_type'] ?? r['status'] ?? 'Shortfall').toString();
+
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: IcareCard(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  clientName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: IcareTypography.bodyBold.copyWith(color: tokens.textPrimary),
+                                ),
+                                if (group.isNotEmpty)
+                                  Text(
+                                    group,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 11, color: tokens.textMuted),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          IcareStatusBadge.fromStatus(status),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(child: _buildMicroStat(tokens, 'Expected', CurrencyFormatter.formatNaira(expected), tokens.textSecondary)),
+                          const SizedBox(width: 6),
+                          Expanded(child: _buildMicroStat(tokens, 'Paid', CurrencyFormatter.formatNaira(paid), tokens.brandPrimary)),
+                          const SizedBox(width: 6),
+                          Expanded(child: _buildMicroStat(tokens, 'Shortfall', CurrencyFormatter.formatNaira(shortfall), tokens.dangerText)),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
+          );
+        }
         return IcareDataTable(
           minWidth: 740,
           columns: const [

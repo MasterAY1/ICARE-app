@@ -6,7 +6,9 @@ import 'package:intl/intl.dart';
 import '../../../../core/errors/app_error_formatter.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../core/utils/par_health_utils.dart';
+import '../../../core/theme/icare_spacing.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
+import '../../../core/theme/icare_typography.dart';
 import '../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../core/offline/connectivity_service.dart';
 import '../../../core/offline/offline_database_service.dart';
@@ -18,7 +20,10 @@ import '../../co/presentation/withdrawal_operations_screen.dart';
 import 'package:frontend_flutter/core/theme/icare_motion.dart';
 import '../../../core/widgets/icare_card.dart';
 import '../../../core/widgets/icare_data_table.dart';
+import '../../../core/widgets/icare_fintech_mobile_widgets.dart';
+import '../../../core/widgets/icare_grouped_list_card.dart';
 import '../../../core/widgets/icare_metric_card.dart';
+import '../../../core/widgets/icare_sheet_container.dart';
 import '../../../core/widgets/icare_status_badge.dart';
 
 TextStyle bmTabularStyle({
@@ -34,6 +39,14 @@ TextStyle bmTabularStyle({
     letterSpacing: letterSpacing,
     fontFeatures: const [FontFeature.tabularFigures()],
   );
+}
+
+String _formatShortBmDate(String rawDate) {
+  final parsed = DateTime.tryParse(rawDate.trim());
+  if (parsed != null) {
+    return DateFormat('EEE, d MMM').format(parsed);
+  }
+  return rawDate;
 }
 
 final bmDashboardDataProvider = FutureProvider.autoDispose<BmDashboardDataModel>((ref) async {
@@ -78,6 +91,19 @@ class BmDashboardScreen extends ConsumerStatefulWidget {
 class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
   String? _flashMessage;
   bool _isProcessing = false;
+  bool _unclosedBannerExpanded = false;
+  bool _hideBalances = false;
+
+  String _bmMonogram(String raw) {
+    final parts = raw.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    if (parts.isEmpty) return 'B';
+    if (parts.length == 1) {
+      return parts[0].length >= 2
+          ? parts[0].substring(0, 2).toUpperCase()
+          : parts[0][0].toUpperCase();
+    }
+    return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
+  }
 
   // Approvals Hub Tab State
   String _activeApprovalTab = 'Withdrawals';
@@ -226,14 +252,14 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
       data: (data) {
         return LayoutBuilder(
           builder: (context, constraints) {
-            final isMobile = constraints.maxWidth < 680;
+            final isMobile = IcareSpacing.isMobile(context);
             return Column(
               children: [
                 if (!isOnline)
                   Container(
                     width: double.infinity,
                     margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    padding: EdgeInsets.symmetric(horizontal: 12, vertical: isMobile ? 8 : 8),
                     decoration: BoxDecoration(
                       color: tokens.warningBg,
                       borderRadius: BorderRadius.circular(6),
@@ -245,7 +271,9 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Offline Mode Active — Displaying locally cached branch overview and approvals queue. New financial authorizations require an active server connection.',
+                            isMobile
+                                ? 'Offline mode · Cached overview only'
+                                : 'Offline Mode Active — Displaying locally cached branch overview and approvals queue. New financial authorizations require an active server connection.',
                             style: TextStyle(color: tokens.warningText, fontSize: 11.5, fontWeight: FontWeight.w600),
                           ),
                         ),
@@ -294,39 +322,8 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-          // 1. Header: Title & Audit Center
-          if (isMobile)
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Performance & Risk',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: tokens.textPrimary),
-                  ),
-                ),
-                IconButton(
-                  icon: Icon(Icons.refresh, size: 20, color: tokens.textSecondary),
-                  tooltip: 'Refresh Dashboard',
-                  onPressed: _invalidateAllCashbookAndDashboardProviders,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton.icon(
-                  onPressed: () {
-                    ref.read(activeCoPageProvider.notifier).state = 'Audit Ledger';
-                  },
-                  icon: Icon(Icons.shield_outlined, size: 14, color: tokens.textSecondary),
-                  label: Text('Audit', style: TextStyle(color: tokens.textSecondary, fontWeight: FontWeight.w600, fontSize: 12)),
-                  style: OutlinedButton.styleFrom(
-                    side: BorderSide(color: tokens.borderStrong),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  ),
-                ),
-              ],
-            )
-          else
+          // 1. Header: Title, Subtitle & Audit Center (desktop/tablet only; mobile leads with Hero Card)
+          if (!isMobile) ...[
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -363,50 +360,51 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
                 ),
               ],
             ),
-          const SizedBox(height: 8),
+            const SizedBox(height: 8),
 
-          // Subtitle & Caption (app.py L2561-2562)
-          Text(
-            'Branch Manager Dashboard — ${data.branchName} Branch',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: tokens.textPrimary),
-          ),
-          const SizedBox(height: 4),
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 10,
-            runSpacing: 4,
-            children: [
-              Text(
-                'Branch Daily Operations, Officer Status, & Approvals',
-                style: TextStyle(fontSize: 13, color: tokens.textMuted),
-              ),
-              if (data.businessDate.isNotEmpty)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: tokens.surfaceHover,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: tokens.borderStrong),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.event_outlined, size: 12, color: tokens.textSecondary),
-                      const SizedBox(width: 4),
-                      Flexible(
-                        child: Text(
-                          'Operations Date: ${data.meetingDay}, ${data.businessDate}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: tokens.textPrimary),
-                        ),
-                      ),
-                    ],
-                  ),
+            // Subtitle & Caption (app.py L2561-2562)
+            Text(
+              'Branch Manager Dashboard — ${data.branchName} Branch',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 10,
+              runSpacing: 4,
+              children: [
+                Text(
+                  'Branch Daily Operations, Officer Status, & Approvals',
+                  style: TextStyle(fontSize: 13, color: tokens.textMuted),
                 ),
-            ],
-          ),
-          const SizedBox(height: 16),
+                if (data.businessDate.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: tokens.surfaceHover,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: tokens.borderStrong),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.event_outlined, size: 12, color: tokens.textSecondary),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            'Operations Date: ${data.meetingDay}, ${data.businessDate}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: tokens.textPrimary),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+          ],
 
           // Flash Message Banner
           if (_flashMessage != null) ...[
@@ -444,27 +442,33 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
           if (data.isClosed) ...[
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              padding: isMobile
+                  ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
+                  : const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: BoxDecoration(
                 color: tokens.warningBg,
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(color: tokens.warningBorder),
               ),
               child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Icon(Icons.warning_amber_rounded, color: tokens.warningDot, size: 20),
-                  const SizedBox(width: 12),
+                  Icon(Icons.warning_amber_rounded, color: tokens.warningDot, size: isMobile ? 16 : 20),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Branch Closed / Holiday (${data.closureReason}): All field collections and group meetings are suspended for ${data.branchName} Branch today.',
-                      style: TextStyle(color: tokens.warningText, fontSize: 13, fontWeight: FontWeight.w500),
+                      isMobile
+                          ? 'Branch closed · ${data.closureReason}'
+                          : 'Branch Closed / Holiday (${data.closureReason}): All field collections and group meetings are suspended for ${data.branchName} Branch today.',
+                      maxLines: isMobile ? 1 : null,
+                      overflow: isMobile ? TextOverflow.ellipsis : null,
+                      style: TextStyle(color: tokens.warningText, fontSize: isMobile ? 12 : 13, fontWeight: FontWeight.w600),
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 16),
+            SizedBox(height: isMobile ? 10 : 16),
           ],
 
           // Pending Prior-Day EOD Close Alert Banner
@@ -475,10 +479,53 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
 
           // 1.5 Hero Vault & Operations Command Card
           _buildHeroCard(data, isMobile),
-          const SizedBox(height: 18),
+          SizedBox(height: isMobile ? 14 : 18),
 
           // Section Rendering: Mobile Tabs vs Desktop Full View
           if (isMobile) ...[
+            IcareQuickActionDock(
+              items: [
+                IcareQuickActionItem(
+                  key: const Key('bm_dock_approvals'),
+                  icon: Icons.fact_check_outlined,
+                  label: 'Approvals',
+                  iconBg: tokens.brandSoftBg,
+                  iconColor: tokens.brandPrimary,
+                  badgeCount: data.pendingLoans.length +
+                      data.pendingWithdrawals.length +
+                      data.pendingCorrections.length,
+                  onTap: () => setState(() => _mobileSectionTab = 'Approvals'),
+                ),
+                IcareQuickActionItem(
+                  key: const Key('bm_dock_cashbook'),
+                  icon: Icons.menu_book_outlined,
+                  label: 'Cashbook',
+                  iconBg: tokens.warningBg,
+                  iconColor: tokens.warningText,
+                  onTap: () =>
+                      ref.read(activeCoPageProvider.notifier).state = 'Master Cashbook',
+                ),
+                IcareQuickActionItem(
+                  key: const Key('bm_dock_stock'),
+                  icon: Icons.inventory_2_outlined,
+                  label: 'Stock',
+                  iconBg: tokens.infoBg,
+                  iconColor: tokens.infoText,
+                  onTap: () =>
+                      ref.read(activeCoPageProvider.notifier).state = 'Stock Inventory',
+                ),
+                IcareQuickActionItem(
+                  key: const Key('bm_dock_reports'),
+                  icon: Icons.bar_chart_rounded,
+                  label: 'Reports',
+                  iconBg: tokens.successBg,
+                  iconColor: tokens.successText,
+                  onTap: () =>
+                      ref.read(activeCoPageProvider.notifier).state = 'Reports & Export',
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
             _buildMobileSectionSwitcher(
               totalApprovals: (data.pendingLoans.length + data.pendingWithdrawals.length + data.pendingCorrections.length),
               totalOfficers: data.officerCollectionStatus.length,
@@ -522,9 +569,122 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
   Widget _buildUnclosedPriorDaysBanner(BmDashboardDataModel data, bool isMobile) {
     final tokens = IcareSurfaceTokens.of(context);
     final count = data.unclosedPreviousDates.length;
+    if (isMobile) {
+      return Container(
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: tokens.warningBg,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: tokens.warningBorder),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            InkWell(
+              onTap: () => setState(() => _unclosedBannerExpanded = !_unclosedBannerExpanded),
+              borderRadius: BorderRadius.circular(10),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                child: Row(
+                  children: [
+                    Icon(Icons.history_toggle_off_rounded, color: tokens.warningDot, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '$count unclosed ${count == 1 ? 'day' : 'days'} · Tap to close',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: tokens.warningText,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      _unclosedBannerExpanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                      size: 20,
+                      color: tokens.warningText,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (_unclosedBannerExpanded) ...[
+              Divider(height: 1, color: tokens.warningBorder),
+              Padding(
+                padding: const EdgeInsets.all(10),
+                child: Column(
+                  children: data.unclosedPreviousDates.map((item) {
+                    final parsed = DateTime.tryParse(item.date);
+                    final dateLabel = parsed != null ? DateFormat('EEE, d MMM').format(parsed) : item.date;
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: tokens.surface,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: tokens.warningBorder),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  dateLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                                ),
+                                Text(
+                                  CurrencyFormatter.format(item.closingBalance),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: bmTabularStyle(fontSize: 11.5, color: tokens.textSecondary),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton(
+                            onPressed: () {
+                              if (parsed != null) {
+                                ref.read(masterCashbookTargetDateProvider.notifier).state = parsed;
+                              }
+                              ref.read(activeCoPageProvider.notifier).state = 'Master Cashbook';
+                            },
+                            style: OutlinedButton.styleFrom(
+                              side: BorderSide(color: tokens.brandPrimaryDark),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              minimumSize: const Size(0, 36),
+                            ),
+                            child: Text(
+                              'Review & Close',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: tokens.brandPrimaryDark,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
     return Container(
       width: double.infinity,
-      padding: EdgeInsets.all(isMobile ? 12 : 16),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: tokens.warningBg,
         borderRadius: BorderRadius.circular(10),
@@ -650,9 +810,9 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
     final tokens = IcareSurfaceTokens.of(context);
     final sections = [
       {'key': 'Approvals', 'label': 'Approvals', 'count': totalApprovals, 'icon': Icons.approval_outlined},
-      {'key': 'Overview', 'label': 'KPI & Vault', 'count': null, 'icon': Icons.account_balance_wallet_outlined},
+      {'key': 'Overview', 'label': 'KPI', 'count': null, 'icon': Icons.account_balance_wallet_outlined},
       {'key': 'Officers', 'label': 'Officers', 'count': totalOfficers, 'icon': Icons.badge_outlined},
-      {'key': 'All', 'label': 'All Feed', 'count': null, 'icon': Icons.view_agenda_outlined},
+      {'key': 'All', 'label': 'All', 'count': null, 'icon': Icons.view_agenda_outlined},
     ];
 
     return Container(
@@ -723,6 +883,7 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
                         fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
                         color: isSel ? tokens.textPrimary : tokens.textMuted,
                       ),
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ],
@@ -745,12 +906,378 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
     final isBalanced = data.branchCashPosition.status == 'Balanced';
     final collectionToday = data.branchSummary.collectionToday;
     final activeSavings = data.branchSummary.activeSavings;
+    final shortDate = _formatShortBmDate(data.businessDate);
+
+    if (isMobile) {
+      return Container(
+        width: double.infinity,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: tokens.heroGradientColors,
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: IcareSpacing.roundedHeroMobile,
+          border: Border.all(color: tokens.heroBorderColor),
+          boxShadow: [
+            BoxShadow(
+              color: tokens.heroShadowColor,
+              blurRadius: 16,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: IcareSpacing.roundedHeroMobile,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(
+                        center: const Alignment(0.84, -0.78),
+                        radius: 1.05,
+                        colors: [
+                          tokens.heroAccent.withValues(alpha: 0.16),
+                          Colors.transparent,
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                right: -22,
+                bottom: -22,
+                child: Container(
+                  width: 96,
+                  height: 96,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.white.withValues(alpha: 0.045),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Header row: Branch · Vault + Date + Status + Privacy Toggle
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 7,
+                                height: 7,
+                                decoration: BoxDecoration(
+                                  color: isBalanced
+                                      ? const Color(0xFF34D399)
+                                      : const Color(0xFFFBBF24),
+                                  shape: BoxShape.circle,
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: (isBalanced
+                                              ? const Color(0xFF34D399)
+                                              : const Color(0xFFFBBF24))
+                                          .withValues(alpha: 0.6),
+                                      blurRadius: 6,
+                                      spreadRadius: 1,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  '${data.branchName.toUpperCase()} · VAULT',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.85),
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.5,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (shortDate.isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              shortDate,
+                              maxLines: 1,
+                              style: const TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(width: 5),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 2.5),
+                          decoration: BoxDecoration(
+                            color: isBalanced
+                                ? const Color(0x2E10B981)
+                                : const Color(0x2EEF4444),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: isBalanced
+                                  ? const Color(0xFF34D399)
+                                  : const Color(0xFFF87171),
+                              width: 0.8,
+                            ),
+                          ),
+                          child: Text(
+                            isBalanced ? 'Balanced' : 'Variance',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              color: isBalanced
+                                  ? const Color(0xFFA7F3D0)
+                                  : const Color(0xFFFECACA),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Tooltip(
+                          message: _hideBalances ? 'Show balances' : 'Hide balances',
+                          child: Material(
+                            color: Colors.white.withValues(alpha: 0.14),
+                            shape: const CircleBorder(),
+                            child: InkWell(
+                              key: const Key('bm_hero_privacy_toggle'),
+                              customBorder: const CircleBorder(),
+                              onTap: () {
+                                IcareFluidMotion.lightImpactHaptic(
+                                  !IcareFluidMotion.isReduced(context),
+                                );
+                                setState(() => _hideBalances = !_hideBalances);
+                              },
+                              child: SizedBox(
+                                width: 28,
+                                height: 28,
+                                child: Icon(
+                                  _hideBalances
+                                      ? Icons.visibility_off_outlined
+                                      : Icons.visibility_outlined,
+                                  size: 15,
+                                  color: Colors.white.withValues(alpha: 0.94),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+
+                    // Primary Vault Cash Hero Figure (30px ExtraBold tabular)
+                    Text(
+                      'VAULT CASH (PHYSICAL)',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.72),
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.55,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: AnimatedSwitcher(
+                        duration: IcareFluidMotion.resolveDuration(
+                          context,
+                          const Duration(milliseconds: 160),
+                        ),
+                        child: Text(
+                          _hideBalances
+                              ? '₦ ••••••'
+                              : CurrencyFormatter.format(closingCash),
+                          key: ValueKey<bool>(_hideBalances),
+                          style: IcareTypography.heroBalanceMobile.copyWith(
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Inline Live Balance Strip: Branch Bank + Today Collected
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: tokens.isDark ? 0.28 : 0.20),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'BRANCH BANK BALANCE',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.70),
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.4,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    _hideBalances
+                                        ? '₦ ••••••'
+                                        : CurrencyFormatter.format(bankBalance),
+                                    style: bmTabularStyle(
+                                      color: const Color(0xFFD1FAE5),
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: -0.2,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Container(
+                            width: 1,
+                            height: 28,
+                            margin: const EdgeInsets.symmetric(horizontal: 10),
+                            color: Colors.white.withValues(alpha: 0.20),
+                          ),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'TODAY COLLECTED',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.70),
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.4,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    _hideBalances
+                                        ? '₦ ••••••'
+                                        : CurrencyFormatter.format(collectionToday),
+                                    style: bmTabularStyle(
+                                      color: Colors.white,
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: -0.2,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Utility navigation row (Master Cashbook, Audit, Refresh)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: SizedBox(
+                            height: 34,
+                            child: OutlinedButton.icon(
+                              onPressed: () {
+                                ref.read(activeCoPageProvider.notifier).state = 'Master Cashbook';
+                              },
+                              icon: const Icon(Icons.menu_book_outlined, size: 14, color: Colors.white),
+                              label: const Text(
+                                'Master Cashbook',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                side: BorderSide(color: Colors.white.withValues(alpha: 0.34)),
+                                backgroundColor: Colors.white.withValues(alpha: 0.14),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                padding: const EdgeInsets.symmetric(horizontal: 8),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          height: 34,
+                          child: OutlinedButton.icon(
+                            onPressed: () {
+                              ref.read(activeCoPageProvider.notifier).state = 'Audit Ledger';
+                            },
+                            icon: const Icon(Icons.shield_outlined, size: 14, color: Colors.white),
+                            label: const Text(
+                              'Audit',
+                              maxLines: 1,
+                              style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              side: BorderSide(color: Colors.white.withValues(alpha: 0.34)),
+                              backgroundColor: Colors.white.withValues(alpha: 0.10),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        SizedBox(
+                          height: 34,
+                          width: 34,
+                          child: IconButton(
+                            padding: EdgeInsets.zero,
+                            tooltip: 'Refresh Dashboard',
+                            onPressed: _invalidateAllCashbookAndDashboardProviders,
+                            icon: Icon(Icons.refresh, size: 18, color: Colors.white.withValues(alpha: 0.9)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
     return Container(
       width: double.infinity,
-      padding: isMobile
-          ? const EdgeInsets.symmetric(horizontal: 14, vertical: 12)
-          : const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           colors: tokens.heroGradientColors,
@@ -762,7 +1289,7 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
         boxShadow: [
           BoxShadow(
             color: tokens.heroShadowColor,
-            blurRadius: isMobile ? 10 : 12,
+            blurRadius: 12,
             offset: const Offset(0, 4),
           ),
         ],
@@ -791,25 +1318,26 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
                         ],
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
                     Expanded(
                       child: Text(
                         '${data.branchName.toUpperCase()} BRANCH · VAULT POSITION',
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: Colors.white.withValues(alpha: 0.85),
                           fontSize: 11,
                           fontWeight: FontWeight.w800,
-                          letterSpacing: 0.6,
+                          letterSpacing: 0.5,
                         ),
                       ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                 decoration: BoxDecoration(
                   color: isBalanced ? const Color(0x2E10B981) : const Color(0x2EEF4444),
                   borderRadius: BorderRadius.circular(12),
@@ -826,11 +1354,11 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
                       size: 11,
                       color: isBalanced ? const Color(0xFFA7F3D0) : const Color(0xFFFECACA),
                     ),
-                    const SizedBox(width: 4),
+                    const SizedBox(width: 3),
                     Text(
                       isBalanced ? 'Vault Balanced' : 'Variance Detected',
                       style: TextStyle(
-                        fontSize: 10.5,
+                        fontSize: 10,
                         fontWeight: FontWeight.w700,
                         color: isBalanced ? const Color(0xFFA7F3D0) : const Color(0xFFFECACA),
                       ),
@@ -840,9 +1368,9 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
               ),
             ],
           ),
-          SizedBox(height: isMobile ? 8 : 12),
+          const SizedBox(height: 12),
           Wrap(
-            spacing: isMobile ? 16 : 28,
+            spacing: 28,
             runSpacing: 10,
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.end,
@@ -867,7 +1395,7 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
                       CurrencyFormatter.format(closingCash),
                       style: bmTabularStyle(
                         color: Colors.white,
-                        fontSize: isMobile ? 22 : 27,
+                        fontSize: 27,
                         fontWeight: FontWeight.w900,
                         letterSpacing: -0.5,
                       ),
@@ -895,7 +1423,7 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
                       CurrencyFormatter.format(bankBalance),
                       style: bmTabularStyle(
                         color: const Color(0xFFD1FAE5),
-                        fontSize: isMobile ? 19 : 23,
+                        fontSize: 23,
                         fontWeight: FontWeight.w800,
                         letterSpacing: -0.3,
                       ),
@@ -924,11 +1452,9 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
               ),
             ],
           ),
-          SizedBox(height: isMobile ? 10 : 14),
+          const SizedBox(height: 14),
           Container(
-            padding: isMobile
-                ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
-                : const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
               color: Colors.white.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(8),
@@ -993,8 +1519,90 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
     final tokens = IcareSurfaceTokens.of(context);
     final tabs = ['Loan Disbursements', 'Withdrawals', 'Error Corrections'];
 
+    final tabWidgets = tabs.map((t) {
+      final count = t == 'Loan Disbursements'
+          ? data.pendingLoans.length
+          : (t == 'Withdrawals' ? data.pendingWithdrawals.length : data.pendingCorrections.length);
+      final isSel = _activeApprovalTab == t;
+
+      if (isMobile) {
+        final shortLabel = t == 'Loan Disbursements'
+            ? 'Loans'
+            : (t == 'Withdrawals' ? 'Withdrawals' : 'Corrections');
+        return InkWell(
+          onTap: () {
+            IcareFluidMotion.selectionHaptic(!IcareFluidMotion.isReduced(context));
+            setState(() => _activeApprovalTab = t);
+          },
+          borderRadius: BorderRadius.circular(20),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+            decoration: BoxDecoration(
+              color: isSel ? tokens.brandPrimaryDark : tokens.surfaceHover,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: isSel ? tokens.brandPrimaryDark : tokens.borderSubtle,
+              ),
+            ),
+            child: Text(
+              '$shortLabel ($count)',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: isSel ? FontWeight.w700 : FontWeight.w600,
+                color: isSel ? Colors.white : tokens.textSecondary,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        );
+      }
+
+      return InkWell(
+        onTap: () => setState(() => _activeApprovalTab = t),
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            color: isSel ? tokens.brandPrimaryDark : tokens.surfaceHover,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: isSel ? tokens.brandPrimaryDark : tokens.borderSubtle),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                t,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: isSel ? FontWeight.w700 : FontWeight.w600,
+                  color: isSel ? Colors.white : tokens.textSecondary,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  color: isSel ? Colors.black.withValues(alpha: 0.25) : (count > 0 ? tokens.infoBg : tokens.borderSubtle),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  '$count',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: isSel ? Colors.white : (count > 0 ? tokens.infoText : tokens.textMuted),
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }).toList();
+
     return IcareCard(
-      padding: EdgeInsets.all(isMobile ? 16 : 20),
+      padding: EdgeInsets.all(isMobile ? 12 : 20),
       topAccentColor: tokens.brandPrimary,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1007,14 +1615,16 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Branch Approvals Hub',
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: tokens.textPrimary),
+                      isMobile ? 'Approvals' : 'Branch Approvals Hub',
+                      style: TextStyle(fontSize: isMobile ? 16 : 18, fontWeight: FontWeight.w800, color: tokens.textPrimary),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Disbursement authorization, withdrawals, and error corrections.',
-                      style: TextStyle(fontSize: 12.5, color: tokens.textMuted),
-                    ),
+                    if (!isMobile) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        'Disbursement authorization, withdrawals, and error corrections.',
+                        style: TextStyle(fontSize: 12.5, color: tokens.textMuted),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -1025,65 +1635,27 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          SizedBox(height: isMobile ? 10 : 16),
 
           // Modern Pill Tabs
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: tabs.map((t) {
-              final count = t == 'Loan Disbursements'
-                  ? data.pendingLoans.length
-                  : (t == 'Withdrawals' ? data.pendingWithdrawals.length : data.pendingCorrections.length);
-              final isSel = _activeApprovalTab == t;
-
-              return InkWell(
-                onTap: () => setState(() => _activeApprovalTab = t),
-                borderRadius: BorderRadius.circular(20),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: isSel ? tokens.brandPrimaryDark : tokens.surfaceHover,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: isSel ? tokens.brandPrimaryDark : tokens.borderSubtle),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        t,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: isSel ? FontWeight.w700 : FontWeight.w600,
-                          color: isSel ? Colors.white : tokens.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                        decoration: BoxDecoration(
-                          color: isSel ? Colors.black.withValues(alpha: 0.25) : (count > 0 ? tokens.infoBg : tokens.borderSubtle),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          '$count',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                            color: isSel ? Colors.white : (count > 0 ? tokens.infoText : tokens.textMuted),
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 20),
+          if (isMobile)
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: tabWidgets
+                    .map((w) => Padding(padding: const EdgeInsets.only(right: 8), child: w))
+                    .toList(),
+              ),
+            )
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: tabWidgets,
+            ),
+          SizedBox(height: isMobile ? 12 : 20),
           Divider(color: tokens.borderSubtle, height: 1),
-          const SizedBox(height: 16),
+          SizedBox(height: isMobile ? 12 : 16),
 
           if (_activeApprovalTab == 'Loan Disbursements')
             hasLoans
@@ -1104,9 +1676,27 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
 
   Widget _buildEmptyQueueCard(String queueName, IconData icon) {
     final tokens = IcareSurfaceTokens.of(context);
+    final isMobile = IcareSpacing.isMobile(context);
+    if (isMobile) {
+      final shortQueue = queueName == 'Loan Disbursements'
+          ? 'loans'
+          : (queueName == 'Error Corrections' ? 'corrections' : 'withdrawals');
+      return IcareCompactEmptyState(
+        icon: icon,
+        iconColor: tokens.infoText,
+        iconBg: tokens.infoBg,
+        title: 'No pending $shortQueue',
+        action: TextButton.icon(
+          onPressed: _invalidateAllCashbookAndDashboardProviders,
+          icon: const Icon(Icons.refresh, size: 14),
+          label: const Text('Refresh', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+        ),
+      );
+    }
+
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 32),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 32),
       decoration: BoxDecoration(
         color: tokens.surfaceSubtle,
         borderRadius: BorderRadius.circular(8),
@@ -1125,7 +1715,8 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
           const SizedBox(height: 12),
           Text(
             'No Pending $queueName',
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
           ),
           const SizedBox(height: 4),
           Text(
@@ -1511,12 +2102,184 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
 
         // Cards list
         if (filtered.isEmpty)
-          Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(color: tokens.surfaceSubtle, borderRadius: BorderRadius.circular(8)),
-            child: Center(
-              child: Text('No pending loan applications matching the selected filters.', style: TextStyle(color: tokens.textMuted, fontSize: 13)),
-            ),
+          isMobile
+              ? const IcareCompactEmptyState(
+                  icon: Icons.filter_list_off,
+                  title: 'No matching requests',
+                )
+              : Container(
+                  padding: const EdgeInsets.all(24),
+                  decoration: BoxDecoration(color: tokens.surfaceSubtle, borderRadius: BorderRadius.circular(8)),
+                  child: Center(
+                    child: Text('No pending loan applications matching the selected filters.', style: TextStyle(color: tokens.textMuted, fontSize: 13)),
+                  ),
+                )
+        else if (isMobile)
+          IcareGroupedListCard(
+            dividerIndent: 14,
+            dividerEndIndent: 14,
+            children: pagedLoans.map((pl) {
+              final isChecked = _selectedLoanIds.contains(pl.loanId);
+              final cardDate = _loanDatesMap[pl.loanId] ?? _batchLoanDate;
+
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Checkbox(
+                          value: isChecked,
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          onChanged: (v) {
+                            setState(() {
+                              if (v == true) {
+                                _selectedLoanIds.add(pl.loanId);
+                              } else {
+                                _selectedLoanIds.remove(pl.loanId);
+                              }
+                            });
+                          },
+                        ),
+                        const SizedBox(width: 4),
+                        Container(
+                          width: 34,
+                          height: 34,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: tokens.brandSoftBg,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Text(
+                            _bmMonogram(pl.clientName),
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: tokens.brandPrimary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                pl.clientName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13.5,
+                                  color: tokens.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 1.5),
+                              Text(
+                                '${pl.loanProduct} · ${pl.officer}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              CurrencyFormatter.format(pl.loanAmount),
+                              style: bmTabularStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                                color: tokens.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            InkWell(
+                              onTap: () async {
+                                final picked = await showDatePicker(
+                                  context: context,
+                                  initialDate: cardDate,
+                                  firstDate: DateTime(2025),
+                                  lastDate: DateTime(2030),
+                                );
+                                if (picked != null) {
+                                  setState(() => _loanDatesMap[pl.loanId] = picked);
+                                }
+                              },
+                              borderRadius: BorderRadius.circular(6),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: tokens.infoBg,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.calendar_today_outlined, size: 10, color: tokens.infoText),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      DateFormat('MM/dd').format(cardDate),
+                                      style: bmTabularStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: tokens.infoText,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    if (pl.qualificationAction != null || pl.historicalMissedCount > 0 || pl.pastDefaulterFlags > 0) ...[
+                      const SizedBox(height: 6),
+                      _buildBmCreditHistoryWrap(tokens, pl),
+                    ],
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: _isProcessing ? null : () => _rejectSingleLoan(pl.loanId, pl.clientName),
+                            style: OutlinedButton.styleFrom(
+                              side: BorderSide(color: tokens.borderStrong),
+                              minimumSize: const Size(0, 44),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                            child: Text('Reject', style: TextStyle(color: tokens.textSecondary, fontSize: 12.5, fontWeight: FontWeight.w700)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ElevatedButton(
+                            onPressed: _isProcessing ? null : () => _approveSingleLoan(pl.loanId, pl.clientName, cardDate),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: tokens.brandPrimary,
+                              foregroundColor: Colors.white,
+                              disabledBackgroundColor: tokens.surfaceHover,
+                              disabledForegroundColor: tokens.textMuted,
+                              minimumSize: const Size(0, 44),
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                            child: const Text('Approve', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
           )
         else
           ListView.separated(
@@ -1528,134 +2291,6 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
               final pl = pagedLoans[idx];
               final isChecked = _selectedLoanIds.contains(pl.loanId);
               final cardDate = _loanDatesMap[pl.loanId] ?? _batchLoanDate;
-
-              if (isMobile) {
-                return Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: tokens.surface,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: tokens.borderSubtle),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Header line: Checkbox + Client Name & Product + Amount
-                      Row(
-                        children: [
-                          Checkbox(
-                            value: isChecked,
-                            visualDensity: VisualDensity.compact,
-                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            onChanged: (v) {
-                              setState(() {
-                                if (v == true) {
-                                  _selectedLoanIds.add(pl.loanId);
-                                } else {
-                                  _selectedLoanIds.remove(pl.loanId);
-                                }
-                              });
-                            },
-                          ),
-                          const SizedBox(width: 4),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(pl.clientName, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: tokens.textPrimary), overflow: TextOverflow.ellipsis),
-                                Text('${pl.clientCode} • ${pl.loanProduct}', style: TextStyle(fontSize: 10.5, color: tokens.textMuted)),
-                                if (pl.qualificationAction != null || pl.historicalMissedCount > 0 || pl.pastDefaulterFlags > 0) ...[
-                                  const SizedBox(height: 4),
-                                  _buildBmCreditHistoryWrap(tokens, pl),
-                                ],
-                              ],
-                            ),
-                          ),
-                          Text(
-                            CurrencyFormatter.format(pl.loanAmount),
-                            style: bmTabularStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: tokens.textPrimary),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Row(
-                              children: [
-                                Flexible(
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                    decoration: BoxDecoration(color: tokens.surfaceHover, borderRadius: BorderRadius.circular(4)),
-                                    child: Text(pl.officer, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10.5, color: tokens.textSecondary)),
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                InkWell(
-                                  onTap: () async {
-                                    final picked = await showDatePicker(
-                                      context: context,
-                                      initialDate: cardDate,
-                                      firstDate: DateTime(2025),
-                                      lastDate: DateTime(2030),
-                                    );
-                                    if (picked != null) {
-                                      setState(() => _loanDatesMap[pl.loanId] = picked);
-                                    }
-                                  },
-                                  borderRadius: BorderRadius.circular(4),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: tokens.infoBg,
-                                      borderRadius: BorderRadius.circular(4),
-                                      border: Border.all(color: tokens.infoBorder),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(Icons.calendar_today_outlined, size: 10, color: tokens.infoDot),
-                                        const SizedBox(width: 3),
-                                        Text(
-                                          DateFormat('MM/dd').format(cardDate),
-                                          style: bmTabularStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: tokens.infoText),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          OutlinedButton(
-                            onPressed: _isProcessing ? null : () => _rejectSingleLoan(pl.loanId, pl.clientName),
-                            style: OutlinedButton.styleFrom(
-                              side: BorderSide(color: tokens.borderStrong),
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                              minimumSize: const Size(0, 28),
-                            ),
-                            child: Text('Reject', style: TextStyle(color: tokens.textSecondary, fontSize: 11)),
-                          ),
-                          const SizedBox(width: 6),
-                          ElevatedButton(
-                            onPressed: _isProcessing ? null : () => _approveSingleLoan(pl.loanId, pl.clientName, cardDate),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: tokens.brandPrimary,
-                              foregroundColor: Colors.white,
-                              disabledBackgroundColor: tokens.surfaceHover,
-                              disabledForegroundColor: tokens.textMuted,
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              minimumSize: const Size(0, 28),
-                            ),
-                            child: const Text('Approve', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                );
-              }
 
               return Container(
                 padding: const EdgeInsets.all(14),
@@ -2070,12 +2705,188 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
 
         // Cards list
         if (filtered.isEmpty)
-          Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(color: tokens.surfaceSubtle, borderRadius: BorderRadius.circular(8)),
-            child: Center(
-              child: Text('No pending withdrawal requests matching the selected filters.', style: TextStyle(color: tokens.textMuted, fontSize: 13)),
-            ),
+          isMobile
+              ? const IcareCompactEmptyState(
+                  icon: Icons.filter_list_off,
+                  title: 'No matching requests',
+                )
+              : Container(
+                  padding: const EdgeInsets.all(24),
+                  decoration: BoxDecoration(color: tokens.surfaceSubtle, borderRadius: BorderRadius.circular(8)),
+                  child: Center(
+                    child: Text('No pending withdrawal requests matching the selected filters.', style: TextStyle(color: tokens.textMuted, fontSize: 13)),
+                  ),
+                )
+        else if (isMobile)
+          IcareGroupedListCard(
+            dividerIndent: 14,
+            dividerEndIndent: 14,
+            children: pagedWrs.map((wr) {
+              final isChecked = _selectedWrIds.contains(wr.id);
+              DateTime cardDate = _batchWrDate;
+              if (wr.operationalDate != null && wr.operationalDate!.isNotEmpty) {
+                try {
+                  cardDate = DateTime.parse(wr.operationalDate!);
+                } catch (_) {}
+              }
+              if (_wrDatesMap.containsKey(wr.id)) {
+                cardDate = _wrDatesMap[wr.id]!;
+              }
+
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Checkbox(
+                          value: isChecked,
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          onChanged: (v) {
+                            setState(() {
+                              if (v == true) {
+                                _selectedWrIds.add(wr.id);
+                              } else {
+                                _selectedWrIds.remove(wr.id);
+                              }
+                            });
+                          },
+                        ),
+                        const SizedBox(width: 4),
+                        Container(
+                          width: 34,
+                          height: 34,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: tokens.dangerBg,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Text(
+                            _bmMonogram(wr.clientName),
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: tokens.dangerText,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                wr.clientName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13.5,
+                                  color: tokens.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 1.5),
+                              Text(
+                                '${wr.savingsType} · ${wr.operationType} · ${wr.requestedBy}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              CurrencyFormatter.format(wr.amount),
+                              style: bmTabularStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                                color: tokens.dangerText,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            InkWell(
+                              onTap: () async {
+                                final picked = await showDatePicker(
+                                  context: context,
+                                  initialDate: cardDate,
+                                  firstDate: DateTime(2025),
+                                  lastDate: DateTime(2030),
+                                );
+                                if (picked != null) {
+                                  setState(() => _wrDatesMap[wr.id] = picked);
+                                }
+                              },
+                              borderRadius: BorderRadius.circular(6),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: tokens.surfaceHover,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.calendar_today_outlined, size: 10, color: tokens.textSecondary),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      DateFormat('MM/dd').format(cardDate),
+                                      style: bmTabularStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: tokens.textPrimary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: _isProcessing ? null : () => _promptRejectWithdrawal(wr.id, wr.clientName),
+                            style: OutlinedButton.styleFrom(
+                              side: BorderSide(color: tokens.borderStrong),
+                              minimumSize: const Size(0, 44),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                            child: Text('Reject', style: TextStyle(color: tokens.textSecondary, fontSize: 12.5, fontWeight: FontWeight.w700)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ElevatedButton(
+                            onPressed: _isProcessing ? null : () => _approveSingleWithdrawal(wr.id, wr.clientName, wr.amount, cardDate),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: tokens.brandPrimary,
+                              foregroundColor: Colors.white,
+                              disabledBackgroundColor: tokens.surfaceHover,
+                              disabledForegroundColor: tokens.textMuted,
+                              minimumSize: const Size(0, 44),
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                            child: const Text('Approve', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
           )
         else
           ListView.separated(
@@ -2094,123 +2905,6 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
               }
               if (_wrDatesMap.containsKey(wr.id)) {
                 cardDate = _wrDatesMap[wr.id]!;
-              }
-
-              if (isMobile) {
-                return Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: tokens.surface,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: tokens.borderSubtle),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Checkbox(
-                            value: isChecked,
-                            visualDensity: VisualDensity.compact,
-                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            onChanged: (v) {
-                              setState(() {
-                                if (v == true) {
-                                  _selectedWrIds.add(wr.id);
-                                } else {
-                                  _selectedWrIds.remove(wr.id);
-                                }
-                              });
-                            },
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(wr.clientName, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: tokens.textPrimary), overflow: TextOverflow.ellipsis),
-                                Text(
-                                  '${wr.savingsType} • ${wr.operationType}',
-                                  style: TextStyle(fontSize: 10.5, color: tokens.textMuted),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ],
-                            ),
-                          ),
-                          Text(
-                            CurrencyFormatter.format(wr.amount),
-                            style: bmTabularStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: tokens.dangerText),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              'Req: ${wr.requestedBy}',
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 10.5, color: tokens.textLight),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          InkWell(
-                            onTap: () async {
-                              final picked = await showDatePicker(
-                                context: context,
-                                initialDate: cardDate,
-                                firstDate: DateTime(2025),
-                                lastDate: DateTime(2030),
-                              );
-                              if (picked != null) {
-                                setState(() => _wrDatesMap[wr.id] = picked);
-                              }
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: tokens.surfaceHover,
-                                borderRadius: BorderRadius.circular(4),
-                                border: Border.all(color: tokens.borderStrong),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.calendar_today_outlined, size: 10, color: tokens.textSecondary),
-                                  const SizedBox(width: 4),
-                                  Text(DateFormat('MM/dd').format(cardDate), style: bmTabularStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: tokens.textPrimary)),
-                                ],
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          OutlinedButton(
-                            onPressed: _isProcessing ? null : () => _promptRejectWithdrawal(wr.id, wr.clientName),
-                            style: OutlinedButton.styleFrom(
-                              side: BorderSide(color: tokens.borderStrong),
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                              minimumSize: const Size(0, 28),
-                            ),
-                            child: Text('Reject', style: TextStyle(color: tokens.textSecondary, fontSize: 11)),
-                          ),
-                          const SizedBox(width: 6),
-                          ElevatedButton(
-                            onPressed: _isProcessing ? null : () => _approveSingleWithdrawal(wr.id, wr.clientName, wr.amount, cardDate),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: tokens.brandPrimary,
-                              foregroundColor: Colors.white,
-                              disabledBackgroundColor: tokens.surfaceHover,
-                              disabledForegroundColor: tokens.textMuted,
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              minimumSize: const Size(0, 28),
-                            ),
-                            child: const Text('Approve', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                );
               }
 
               return Container(
@@ -2560,12 +3254,153 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
 
         // Cards list
         if (filtered.isEmpty)
-          Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(color: tokens.surfaceSubtle, borderRadius: BorderRadius.circular(8)),
-            child: Center(
-              child: Text('No pending error correction requests matching the selected filters.', style: TextStyle(color: tokens.textMuted, fontSize: 13)),
-            ),
+          isMobile
+              ? const IcareCompactEmptyState(
+                  icon: Icons.filter_list_off,
+                  title: 'No matching corrections',
+                )
+              : Container(
+                  padding: const EdgeInsets.all(24),
+                  decoration: BoxDecoration(color: tokens.surfaceSubtle, borderRadius: BorderRadius.circular(8)),
+                  child: Center(
+                    child: Text(
+                      'No pending error correction requests matching the selected filters.',
+                      style: TextStyle(color: tokens.textMuted, fontSize: 13),
+                    ),
+                  ),
+                )
+        else if (isMobile)
+          IcareGroupedListCard(
+            dividerIndent: 14,
+            dividerEndIndent: 14,
+            children: pagedCorrs.map((corr) {
+              final isChecked = _selectedCorrIds.contains(corr.id);
+              final rRef = corr.recordId.length >= 8 ? corr.recordId.substring(0, 8) : corr.recordId;
+
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Checkbox(
+                          value: isChecked,
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          onChanged: (v) {
+                            setState(() {
+                              if (v == true) {
+                                _selectedCorrIds.add(corr.id);
+                              } else {
+                                _selectedCorrIds.remove(corr.id);
+                              }
+                            });
+                          },
+                        ),
+                        const SizedBox(width: 4),
+                        Container(
+                          width: 34,
+                          height: 34,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: tokens.warningBg,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            Icons.build_circle_outlined,
+                            size: 18,
+                            color: tokens.warningText,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${corr.recordType} #$rRef',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13.5,
+                                  color: tokens.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 1.5),
+                              Text(
+                                [
+                                  if (corr.clientName != null && corr.clientName!.isNotEmpty) corr.clientName!,
+                                  corr.requestedBy,
+                                  if (corr.reason.trim().isNotEmpty) corr.reason.trim(),
+                                ].join(' · '),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              CurrencyFormatter.format(corr.amount),
+                              style: bmTabularStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 13.5,
+                                color: tokens.dangerText,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            const IcareStatusBadge(
+                              label: 'Pending',
+                              variant: IcareBadgeVariant.warning,
+                              showDot: false,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: _isProcessing ? null : () => _rejectSingleCorrection(corr),
+                            style: OutlinedButton.styleFrom(
+                              side: BorderSide(color: tokens.borderStrong),
+                              minimumSize: const Size(0, 44),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                            child: Text('Reject', style: TextStyle(color: tokens.textSecondary, fontSize: 12.5, fontWeight: FontWeight.w700)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ElevatedButton(
+                            onPressed: _isProcessing ? null : () => _approveSingleCorrection(corr),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: tokens.brandPrimary,
+                              foregroundColor: Colors.white,
+                              disabledBackgroundColor: tokens.surfaceHover,
+                              disabledForegroundColor: tokens.textMuted,
+                              minimumSize: const Size(0, 44),
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                            child: const Text('Approve', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
           )
         else
           ListView.separated(
@@ -2577,116 +3412,6 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
               final corr = pagedCorrs[idx];
               final isChecked = _selectedCorrIds.contains(corr.id);
               final rRef = corr.recordId.length >= 8 ? corr.recordId.substring(0, 8) : corr.recordId;
-
-              if (isMobile) {
-                return Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: tokens.surface,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: tokens.borderSubtle),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Checkbox(
-                            value: isChecked,
-                            visualDensity: VisualDensity.compact,
-                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            onChanged: (v) {
-                              setState(() {
-                                if (v == true) {
-                                  _selectedCorrIds.add(corr.id);
-                                } else {
-                                  _selectedCorrIds.remove(corr.id);
-                                }
-                              });
-                            },
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        '[${corr.recordType}] #$rRef',
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: tokens.textPrimary),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      CurrencyFormatter.format(corr.amount),
-                                      style: bmTabularStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: tokens.dangerText),
-                                    ),
-                                  ],
-                                ),
-                                if (corr.clientName != null && corr.clientName!.isNotEmpty) ...[
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '${corr.clientName!} ${corr.clientCode != null && corr.clientCode!.isNotEmpty ? "(${corr.clientCode})" : ""}',
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: tokens.textPrimary),
-                                  ),
-                                ],
-                                const SizedBox(height: 2),
-                                Text(
-                                  corr.reason,
-                                  style: TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: tokens.textSecondary),
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          const IcareStatusBadge(label: 'Pending', variant: IcareBadgeVariant.warning, showDot: false),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              'By: ${corr.requestedBy}',
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 10.5, color: tokens.textLight),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          OutlinedButton(
-                            onPressed: _isProcessing ? null : () => _rejectSingleCorrection(corr),
-                            style: OutlinedButton.styleFrom(
-                              side: BorderSide(color: tokens.borderStrong),
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                              minimumSize: const Size(0, 28),
-                            ),
-                            child: Text('Reject', style: TextStyle(color: tokens.textSecondary, fontSize: 11)),
-                          ),
-                          const SizedBox(width: 6),
-                          ElevatedButton(
-                            onPressed: _isProcessing ? null : () => _approveSingleCorrection(corr),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: tokens.brandPrimary,
-                              foregroundColor: Colors.white,
-                              disabledBackgroundColor: tokens.surfaceHover,
-                              disabledForegroundColor: tokens.textMuted,
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              minimumSize: const Size(0, 28),
-                            ),
-                            child: const Text('Approve', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                );
-              }
 
               return Container(
                 padding: const EdgeInsets.all(14),
@@ -2915,6 +3640,54 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
   // ==========================================
   Widget _buildOfficerCollectionStatus(List<OfficerCollectionStatusModel> officers, bool isMobile) {
     final tokens = IcareSurfaceTokens.of(context);
+    if (isMobile) {
+      return IcareGroupedListCard(
+        dividerIndent: 64,
+        dividerEndIndent: 14,
+        header: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 13, 14, 11),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: tokens.infoBg,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(Icons.badge_outlined, size: 16, color: tokens.infoDot),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Officer Collection Status',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: tokens.textPrimary),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              IcareStatusBadge(
+                label: '${officers.length} Officers',
+                variant: IcareBadgeVariant.neutral,
+                showDot: false,
+              ),
+            ],
+          ),
+        ),
+        emptyState: const IcareCompactEmptyState(
+          icon: Icons.badge_outlined,
+          title: 'No officer activity today',
+        ),
+        children: officers.map((o) => _buildMobileOfficerStatusCard(o)).toList(),
+      );
+    }
+
     return IcareCard(
       padding: EdgeInsets.zero,
       topAccentColor: tokens.infoDot,
@@ -2962,13 +3735,6 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
             Padding(
               padding: const EdgeInsets.all(28),
               child: Center(child: Text('No officer collection activity recorded for today.', style: TextStyle(color: tokens.textMuted, fontSize: 13))),
-            )
-          else if (isMobile)
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                children: officers.map((o) => _buildMobileOfficerStatusCard(o)).toList(),
-              ),
             )
           else
             Padding(
@@ -3038,81 +3804,94 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
     final tokens = IcareSurfaceTokens.of(context);
     final isHighCompliance = o.compliancePct >= 80.0;
     final isExpanded = _expandedOfficer == o.officer;
+    final displayName = o.officerName.isNotEmpty ? o.officerName : o.officer;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: IcareCard(
-        padding: EdgeInsets.zero,
-        border: Border.all(color: isExpanded ? tokens.brandPrimary : tokens.borderSubtle),
-        onTap: () => setState(() => _expandedOfficer = isExpanded ? null : o.officer),
+    return Material(
+      color: isExpanded
+          ? tokens.surfaceHover.withValues(alpha: tokens.isDark ? 0.45 : 0.65)
+          : Colors.transparent,
+      child: InkWell(
+        onTap: () {
+          IcareFluidMotion.selectionHaptic(!IcareFluidMotion.isReduced(context));
+          setState(() => _expandedOfficer = isExpanded ? null : o.officer);
+        },
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Collapsed Header Row (Always Visible)
+              // Strict 2-line fintech anatomy
               Row(
                 children: [
-                  CircleAvatar(
-                    radius: 14,
-                    backgroundColor: isHighCompliance ? tokens.successBg : tokens.warningBg,
+                  Container(
+                    width: 38,
+                    height: 38,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: isHighCompliance ? tokens.successBg : tokens.warningBg,
+                      shape: BoxShape.circle,
+                    ),
                     child: Text(
-                      o.officer.length >= 2 ? o.officer.substring(0, 2).toUpperCase() : o.officer.toUpperCase(),
+                      _bmMonogram(displayName),
                       style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
                         color: isHighCompliance ? tokens.successText : tokens.warningText,
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          o.officerName.isNotEmpty ? o.officerName : o.officer,
-                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                          displayName,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: tokens.textPrimary,
+                            letterSpacing: -0.15,
+                          ),
+                          maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        const SizedBox(height: 1),
-                        Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                o.officer,
-                                overflow: TextOverflow.ellipsis,
-                                style: bmTabularStyle(fontSize: 10.5, fontWeight: FontWeight.w500, color: tokens.textMuted),
-                              ),
-                            ),
-                            Text(' • ', style: TextStyle(color: tokens.borderStrong, fontSize: 10)),
-                            Flexible(
-                              child: Text(
-                                '${CurrencyFormatter.format(o.collected)} / ${CurrencyFormatter.format(o.expected)}',
-                                overflow: TextOverflow.ellipsis,
-                                style: bmTabularStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: tokens.textSecondary),
-                              ),
-                            ),
-                          ],
+                        const SizedBox(height: 2),
+                        Text(
+                          '${o.officer} · Exp ${CurrencyFormatter.format(o.expected)}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: bmTabularStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w400,
+                            color: tokens.textMuted,
+                          ),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: isHighCompliance ? tokens.successBg : tokens.dangerBg,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      '${o.compliancePct.toStringAsFixed(0)}%',
-                      style: bmTabularStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        color: isHighCompliance ? tokens.successText : tokens.dangerText,
+                  const SizedBox(width: 10),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        CurrencyFormatter.format(o.collected),
+                        style: bmTabularStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: tokens.textPrimary,
+                        ),
                       ),
-                    ),
+                      const SizedBox(height: 3),
+                      IcareStatusBadge(
+                        label: '${o.compliancePct.toStringAsFixed(0)}%',
+                        variant: isHighCompliance
+                            ? IcareBadgeVariant.success
+                            : IcareBadgeVariant.danger,
+                        showDot: false,
+                      ),
+                    ],
                   ),
                   const SizedBox(width: 4),
                   Icon(
@@ -3126,7 +3905,7 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
               // Expandable Detail Body
               if (isExpanded) ...[
                 const SizedBox(height: 10),
-                Divider(color: tokens.borderSubtle, height: 1),
+                Divider(color: tokens.borderSubtle, height: 0.8),
                 const SizedBox(height: 10),
 
                 // Scheduled Groups
@@ -3151,11 +3930,11 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
 
                 // 3-Metric Summary
                 Container(
-                  padding: const EdgeInsets.all(8),
+                  padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: tokens.surfaceSubtle,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: tokens.borderSubtle),
+                    color: tokens.surface,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: tokens.borderSubtle, width: 0.75),
                   ),
                   child: Row(
                     children: [
@@ -3163,8 +3942,8 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('Expected', style: TextStyle(fontSize: 9.5, color: tokens.textMuted)),
-                            const SizedBox(height: 1),
+                            Text('Expected', style: TextStyle(fontSize: 10, color: tokens.textMuted)),
+                            const SizedBox(height: 2),
                             Text(
                               CurrencyFormatter.format(o.expected),
                               style: bmTabularStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
@@ -3176,8 +3955,8 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('Collected', style: TextStyle(fontSize: 9.5, color: tokens.textMuted)),
-                            const SizedBox(height: 1),
+                            Text('Collected', style: TextStyle(fontSize: 10, color: tokens.textMuted)),
+                            const SizedBox(height: 2),
                             Text(
                               CurrencyFormatter.format(o.collected),
                               style: bmTabularStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: tokens.successText),
@@ -3189,8 +3968,8 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('Outstanding', style: TextStyle(fontSize: 9.5, color: tokens.textMuted)),
-                            const SizedBox(height: 1),
+                            Text('Outstanding', style: TextStyle(fontSize: 10, color: tokens.textMuted)),
+                            const SizedBox(height: 2),
                             Text(
                               CurrencyFormatter.format(o.outstanding),
                               style: bmTabularStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: tokens.dangerText),
@@ -3484,6 +4263,46 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
   }
 
   Future<void> _approveSingleLoan(String loanId, String clientName, DateTime date) async {
+    IcareFluidMotion.lightImpactHaptic(!IcareFluidMotion.isReduced(context));
+    if (IcareSpacing.isMobile(context)) {
+      final dateLabel = DateFormat('d MMM yyyy').format(date);
+      final confirm = await showIcareAdaptiveSheet<bool>(
+        context: context,
+        fitContent: true,
+        desktopConstraints: const BoxConstraints(maxWidth: 440, maxHeight: 360),
+        builder: (ctx, isDialog) {
+          final tokens = IcareSurfaceTokens.of(ctx);
+          return IcareSheetContainer(
+            isDialog: isDialog,
+            title: 'Approve Loan',
+            metaLabel: '$clientName · $dateLabel',
+            icon: Icons.verified_outlined,
+            iconColor: tokens.successText,
+            iconBg: tokens.successBg,
+            body: Text(
+              'Disburse this loan on $dateLabel?',
+              style: TextStyle(fontSize: 13.5, color: tokens.textSecondary),
+            ),
+            secondaryAction: OutlinedButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              style: IcareSheetContainer.secondaryButtonStyle(tokens, isDialog: isDialog),
+              child: const Text('Cancel'),
+            ),
+            primaryAction: ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: IcareSheetContainer.primaryButtonStyle(
+                tokens,
+                backgroundColor: tokens.brandPrimary,
+                isDialog: isDialog,
+              ),
+              child: const Text('Confirm Approval'),
+            ),
+          );
+        },
+      );
+      if (confirm != true || !mounted) return;
+    }
+
     setState(() => _isProcessing = true);
     try {
       final api = ref.read(bmApiServiceProvider);
@@ -3498,10 +4317,58 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
   }
 
   Future<void> _rejectSingleLoan(String loanId, String clientName) async {
+    IcareFluidMotion.lightImpactHaptic(!IcareFluidMotion.isReduced(context));
+    String reason = 'Rejected by BM';
+    if (IcareSpacing.isMobile(context)) {
+      final reasonCtrl = TextEditingController();
+      final confirm = await showIcareAdaptiveSheet<bool>(
+        context: context,
+        fitContent: true,
+        desktopConstraints: const BoxConstraints(maxWidth: 440, maxHeight: 400),
+        builder: (ctx, isDialog) {
+          final tokens = IcareSurfaceTokens.of(ctx);
+          final dangerFill = tokens.isDark ? tokens.dangerBorder : tokens.dangerText;
+          return IcareSheetContainer(
+            isDialog: isDialog,
+            title: 'Reject Loan',
+            metaLabel: clientName,
+            icon: Icons.cancel_outlined,
+            iconColor: tokens.dangerText,
+            iconBg: tokens.dangerBg,
+            body: TextField(
+              controller: reasonCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Rejection Reason',
+                hintText: 'Optional note',
+              ),
+            ),
+            secondaryAction: OutlinedButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              style: IcareSheetContainer.secondaryButtonStyle(tokens, isDialog: isDialog),
+              child: const Text('Cancel'),
+            ),
+            primaryAction: ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: IcareSheetContainer.primaryButtonStyle(
+                tokens,
+                backgroundColor: dangerFill,
+                isDialog: isDialog,
+              ),
+              child: const Text('Confirm Rejection'),
+            ),
+          );
+        },
+      );
+      final trimmed = reasonCtrl.text.trim();
+      reasonCtrl.dispose();
+      if (confirm != true || !mounted) return;
+      if (trimmed.isNotEmpty) reason = trimmed;
+    }
+
     setState(() => _isProcessing = true);
     try {
       final api = ref.read(bmApiServiceProvider);
-      final res = await api.rejectLoan(loanId: loanId, reason: 'Rejected by BM');
+      final res = await api.rejectLoan(loanId: loanId, reason: reason);
       _showFlash(res['message']?.toString() ?? 'Loan rejected for $clientName.');
       _invalidateAllCashbookAndDashboardProviders();
     } catch (e) {
@@ -3536,6 +4403,62 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
   }
 
   Future<void> _approveSingleWithdrawal(String id, String clientName, double amount, DateTime date) async {
+    IcareFluidMotion.lightImpactHaptic(!IcareFluidMotion.isReduced(context));
+    if (IcareSpacing.isMobile(context)) {
+      final amtStr = CurrencyFormatter.format(amount);
+      final dateLabel = DateFormat('d MMM yyyy').format(date);
+      final confirm = await showIcareAdaptiveSheet<bool>(
+        context: context,
+        fitContent: true,
+        desktopConstraints: const BoxConstraints(maxWidth: 440, maxHeight: 360),
+        builder: (ctx, isDialog) {
+          final tokens = IcareSurfaceTokens.of(ctx);
+          return IcareSheetContainer(
+            isDialog: isDialog,
+            title: 'Approve Withdrawal',
+            metaLabel: clientName,
+            icon: Icons.savings_outlined,
+            iconColor: tokens.successText,
+            iconBg: tokens.successBg,
+            body: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  amtStr,
+                  style: bmTabularStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    color: tokens.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Operational date: $dateLabel',
+                  style: TextStyle(fontSize: 12.5, color: tokens.textMuted),
+                ),
+              ],
+            ),
+            secondaryAction: OutlinedButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              style: IcareSheetContainer.secondaryButtonStyle(tokens, isDialog: isDialog),
+              child: const Text('Cancel'),
+            ),
+            primaryAction: ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: IcareSheetContainer.primaryButtonStyle(
+                tokens,
+                backgroundColor: tokens.brandPrimary,
+                isDialog: isDialog,
+              ),
+              child: const Text('Confirm Approval'),
+            ),
+          );
+        },
+      );
+      if (confirm != true || !mounted) return;
+    }
+
     setState(() => _isProcessing = true);
     try {
       final api = ref.read(bmApiServiceProvider);
@@ -3550,6 +4473,7 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
   }
 
   Future<void> _promptRejectWithdrawal(String id, String clientName) async {
+    IcareFluidMotion.lightImpactHaptic(!IcareFluidMotion.isReduced(context));
     final reasonCtrl = TextEditingController();
     final shouldReject = await showIcareAdaptiveSheet<bool>(
       context: context,
@@ -3558,55 +4482,33 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
       builder: (ctx, isDialog) {
         final tokens = IcareSurfaceTokens.of(ctx);
         final dangerFill = tokens.isDark ? tokens.dangerBorder : tokens.dangerText;
-        return Material(
-          color: tokens.surfaceElevated,
-          child: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(
-              20,
-              isDialog ? 20 : 12,
-              20,
-              20 + MediaQuery.viewInsetsOf(ctx).bottom,
+        return IcareSheetContainer(
+          isDialog: isDialog,
+          title: 'Reject Withdrawal',
+          metaLabel: clientName,
+          icon: Icons.cancel_outlined,
+          iconColor: tokens.dangerText,
+          iconBg: tokens.dangerBg,
+          body: TextField(
+            controller: reasonCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Rejection Reason',
+              hintText: 'Why is this rejected?',
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (!isDialog)
-                  Center(
-                    child: Container(
-                      width: 36,
-                      height: 4,
-                      margin: const EdgeInsets.only(bottom: 14),
-                      decoration: BoxDecoration(
-                        color: tokens.borderStrong,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                Text(
-                  'Reject Withdrawal for $clientName',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: tokens.textPrimary),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: reasonCtrl,
-                  decoration: const InputDecoration(labelText: 'Rejection Reason', hintText: 'Why is this being rejected?'),
-                ),
-                const SizedBox(height: 18),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-                    const SizedBox(width: 8),
-                    ElevatedButton(
-                      onPressed: () => Navigator.pop(ctx, true),
-                      style: ElevatedButton.styleFrom(backgroundColor: dangerFill, foregroundColor: Colors.white),
-                      child: const Text('Confirm Rejection'),
-                    ),
-                  ],
-                ),
-              ],
+          ),
+          secondaryAction: OutlinedButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            style: IcareSheetContainer.secondaryButtonStyle(tokens, isDialog: isDialog),
+            child: const Text('Cancel'),
+          ),
+          primaryAction: ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: IcareSheetContainer.primaryButtonStyle(
+              tokens,
+              backgroundColor: dangerFill,
+              isDialog: isDialog,
             ),
+            child: const Text('Confirm Rejection'),
           ),
         );
       },
@@ -3655,6 +4557,7 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
   }
 
   Future<void> _approveSingleCorrection(PendingCorrectionApprovalModel corr) async {
+    IcareFluidMotion.lightImpactHaptic(!IcareFluidMotion.isReduced(context));
     final amtStr = CurrencyFormatter.format(corr.amount);
     final confirm = await showIcareAdaptiveSheet<bool>(
       context: context,
@@ -3662,75 +4565,69 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
       desktopConstraints: const BoxConstraints(maxWidth: 460, maxHeight: 540),
       builder: (ctx, isDialog) {
         final tokens = IcareSurfaceTokens.of(ctx);
-        return Material(
-          color: tokens.surfaceElevated,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (!isDialog)
-                  Center(
-                    child: Container(
-                      width: 36,
-                      height: 4,
-                      margin: const EdgeInsets.only(bottom: 14),
-                      decoration: BoxDecoration(
-                        color: tokens.borderStrong,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                Text('Confirm Reversal — [${corr.recordType}]', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: tokens.textPrimary)),
-                const SizedBox(height: 12),
-                if (corr.clientName != null && corr.clientName!.isNotEmpty) ...[
-                  Text(
-                    'Client: ${corr.clientName!} ${corr.clientCode != null && corr.clientCode!.isNotEmpty ? "(${corr.clientCode})" : ""}',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tokens.textPrimary),
-                  ),
-                  const SizedBox(height: 4),
-                ],
-                Text('Amount to Reverse: $amtStr', style: bmTabularStyle(fontSize: 14, fontWeight: FontWeight.w800, color: tokens.dangerText)),
-                const SizedBox(height: 6),
-                Text('Reason: ${corr.reason}', style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: tokens.textSecondary)),
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: tokens.warningBg,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: tokens.warningBorder),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(Icons.info_outline, size: 16, color: tokens.warningDot),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Approving this reversal will adjust $amtStr from Vault Cash. Ensure physical cash has been counted and aligned.',
-                          style: TextStyle(fontSize: 11.5, color: tokens.warningText),
-                        ),
-                      ),
-                    ],
-                  ),
+        return IcareSheetContainer(
+          isDialog: isDialog,
+          title: 'Confirm Reversal',
+          metaLabel: corr.recordType,
+          icon: Icons.build_circle_outlined,
+          iconColor: tokens.warningText,
+          iconBg: tokens.warningBg,
+          body: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (corr.clientName != null && corr.clientName!.isNotEmpty) ...[
+                Text(
+                  '${corr.clientName!}${corr.clientCode != null && corr.clientCode!.isNotEmpty ? " (${corr.clientCode})" : ""}',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
                 ),
-                const SizedBox(height: 18),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+                const SizedBox(height: 4),
+              ],
+              Text(
+                amtStr,
+                style: bmTabularStyle(fontSize: 22, fontWeight: FontWeight.w800, color: tokens.dangerText),
+              ),
+              if (corr.reason.trim().isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Reason: ${corr.reason}',
+                  style: TextStyle(fontSize: 12.5, color: tokens.textSecondary),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: tokens.warningBg,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+                    Icon(Icons.info_outline, size: 16, color: tokens.warningText),
                     const SizedBox(width: 8),
-                    ElevatedButton(
-                      onPressed: () => Navigator.pop(ctx, true),
-                      style: ElevatedButton.styleFrom(backgroundColor: tokens.brandPrimaryDark, foregroundColor: Colors.white),
-                      child: const Text('Approve Reversal', style: TextStyle(fontWeight: FontWeight.bold)),
+                    Expanded(
+                      child: Text(
+                        isDialog
+                            ? 'Approving this reversal will adjust $amtStr from Vault Cash. Ensure physical cash has been counted and aligned.'
+                            : 'Adjusts Vault Cash by $amtStr',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.warningText),
+                      ),
                     ),
                   ],
                 ),
-              ],
-            ),
+              ),
+            ],
+          ),
+          secondaryAction: OutlinedButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            style: IcareSheetContainer.secondaryButtonStyle(tokens, isDialog: isDialog),
+            child: const Text('Cancel'),
+          ),
+          primaryAction: ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: IcareSheetContainer.primaryButtonStyle(tokens, isDialog: isDialog),
+            child: const Text('Approve Reversal'),
           ),
         );
       },
@@ -3752,7 +4649,9 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
   }
 
   Future<void> _rejectSingleCorrection(PendingCorrectionApprovalModel corr) async {
+    IcareFluidMotion.lightImpactHaptic(!IcareFluidMotion.isReduced(context));
     final reasonCtrl = TextEditingController();
+    final shortRef = corr.recordId.length >= 8 ? corr.recordId.substring(0, 8) : corr.recordId;
     final confirm = await showIcareAdaptiveSheet<bool>(
       context: context,
       fitContent: true,
@@ -3760,62 +4659,33 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
       builder: (ctx, isDialog) {
         final tokens = IcareSurfaceTokens.of(ctx);
         final dangerFill = tokens.isDark ? tokens.dangerBorder : tokens.dangerText;
-        return Material(
-          color: tokens.surfaceElevated,
-          child: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(
-              20,
-              isDialog ? 20 : 12,
-              20,
-              20 + MediaQuery.viewInsetsOf(ctx).bottom,
+        return IcareSheetContainer(
+          isDialog: isDialog,
+          title: 'Reject Reversal',
+          metaLabel: '${corr.recordType} · #$shortRef',
+          icon: Icons.cancel_outlined,
+          iconColor: tokens.dangerText,
+          iconBg: tokens.dangerBg,
+          body: TextField(
+            controller: reasonCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Rejection Reason',
+              hintText: 'Optional note',
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (!isDialog)
-                  Center(
-                    child: Container(
-                      width: 36,
-                      height: 4,
-                      margin: const EdgeInsets.only(bottom: 14),
-                      decoration: BoxDecoration(
-                        color: tokens.borderStrong,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                Text('Reject Reversal Request', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: tokens.textPrimary)),
-                const SizedBox(height: 10),
-                Text(
-                  'Are you sure you want to reject this reversal request for [${corr.recordType}] (#${corr.recordId.length >= 8 ? corr.recordId.substring(0, 8) : corr.recordId})?',
-                  style: TextStyle(fontSize: 13, color: tokens.textSecondary),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: reasonCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Rejection Reason (Optional)',
-                    hintText: 'e.g. Transaction verified as valid.',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-                const SizedBox(height: 18),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-                    const SizedBox(width: 8),
-                    ElevatedButton(
-                      onPressed: () => Navigator.pop(ctx, true),
-                      style: ElevatedButton.styleFrom(backgroundColor: dangerFill, foregroundColor: Colors.white),
-                      child: const Text('Reject Request', style: TextStyle(fontWeight: FontWeight.bold)),
-                    ),
-                  ],
-                ),
-              ],
+          ),
+          secondaryAction: OutlinedButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            style: IcareSheetContainer.secondaryButtonStyle(tokens, isDialog: isDialog),
+            child: const Text('Cancel'),
+          ),
+          primaryAction: ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: IcareSheetContainer.primaryButtonStyle(
+              tokens,
+              backgroundColor: dangerFill,
+              isDialog: isDialog,
             ),
+            child: const Text('Reject Request'),
           ),
         );
       },
@@ -3843,6 +4713,7 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
   }
 
   Future<void> _executeBatchApproveCorrections(List<PendingCorrectionApprovalModel> corrs) async {
+    IcareFluidMotion.lightImpactHaptic(!IcareFluidMotion.isReduced(context));
     final selectedCorrs = corrs.where((c) => _selectedCorrIds.contains(c.id)).toList();
     final totalAmount = selectedCorrs.fold<double>(0.0, (sum, c) => sum + c.amount);
     final amtStr = CurrencyFormatter.format(totalAmount);
@@ -3853,69 +4724,44 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
       desktopConstraints: const BoxConstraints(maxWidth: 460, maxHeight: 460),
       builder: (ctx, isDialog) {
         final tokens = IcareSurfaceTokens.of(ctx);
-        return Material(
-          color: tokens.surfaceElevated,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+        return IcareSheetContainer(
+          isDialog: isDialog,
+          title: 'Approve Reversals',
+          metaLabel: '${selectedCorrs.length} selected · $amtStr',
+          icon: Icons.done_all_rounded,
+          iconColor: tokens.warningText,
+          iconBg: tokens.warningBg,
+          body: Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: tokens.warningBg,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (!isDialog)
-                  Center(
-                    child: Container(
-                      width: 36,
-                      height: 4,
-                      margin: const EdgeInsets.only(bottom: 14),
-                      decoration: BoxDecoration(
-                        color: tokens.borderStrong,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
+                Icon(Icons.info_outline, size: 16, color: tokens.warningText),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    isDialog
+                        ? 'Batch approval will adjust $amtStr from Vault Cash. Please verify all physical cash receipts before proceeding.'
+                        : 'Adjusts Vault Cash by $amtStr',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.warningText),
                   ),
-                Text('Approve ${selectedCorrs.length} Reversals', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: tokens.textPrimary)),
-                const SizedBox(height: 12),
-                Text(
-                  'You are about to batch approve ${selectedCorrs.length} reversal requests totaling $amtStr.',
-                  style: TextStyle(fontSize: 13, color: tokens.textPrimary),
-                ),
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: tokens.warningBg,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: tokens.warningBorder),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(Icons.info_outline, size: 16, color: tokens.warningDot),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Batch approval will adjust $amtStr from Vault Cash. Please verify all physical cash receipts before proceeding.',
-                          style: TextStyle(fontSize: 11.5, color: tokens.warningText),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 18),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-                    const SizedBox(width: 8),
-                    ElevatedButton(
-                      onPressed: () => Navigator.pop(ctx, true),
-                      style: ElevatedButton.styleFrom(backgroundColor: tokens.brandPrimaryDark, foregroundColor: Colors.white),
-                      child: const Text('Confirm Batch Approval', style: TextStyle(fontWeight: FontWeight.bold)),
-                    ),
-                  ],
                 ),
               ],
             ),
+          ),
+          secondaryAction: OutlinedButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            style: IcareSheetContainer.secondaryButtonStyle(tokens, isDialog: isDialog),
+            child: const Text('Cancel'),
+          ),
+          primaryAction: ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: IcareSheetContainer.primaryButtonStyle(tokens, isDialog: isDialog),
+            child: const Text('Confirm Batch'),
           ),
         );
       },

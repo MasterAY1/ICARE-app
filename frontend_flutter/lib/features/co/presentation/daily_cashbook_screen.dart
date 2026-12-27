@@ -1,10 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import '../../../core/theme/icare_motion.dart';
+import '../../../core/theme/icare_spacing.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
 import '../../../core/widgets/icare_card.dart';
+import '../../../core/widgets/icare_fintech_mobile_widgets.dart';
+import '../../../core/widgets/icare_grouped_list_card.dart';
+import '../../../core/widgets/icare_metric_card.dart';
 import '../../../core/widgets/icare_section_header.dart';
 import '../../../core/widgets/icare_skeleton_loader.dart';
+import '../../../core/widgets/icare_status_badge.dart';
 import '../../../core/auth/auth_state.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/role_utils.dart';
@@ -521,9 +527,9 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // Page Title & Subtitle (app.py L10749-10750)
-        const IcareSectionHeader(
+        IcareSectionHeader(
           title: 'Daily Cashbook',
-          subtitle: 'Primary Vault Ledger',
+          subtitle: IcareSpacing.isMobile(context) ? null : 'Primary Vault Ledger',
         ),
         const SizedBox(height: 14),
 
@@ -616,33 +622,130 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
     final isBmAuthority = {'BM', 'Branch Manager', 'Admin', 'Super Admin', 'Accountant'}.contains(roleStr);
     final canEditOpeningBalance = IcareRoleUtils.isAm(roleStr) || IcareRoleUtils.isAdmin(roleStr);
 
-    final isMobile = MediaQuery.of(context).size.width < 900;
+    final isCompactLayout = MediaQuery.of(context).size.width < IcareSpacing.breakpointTablet;
+    final isMobilePhone = IcareSpacing.isMobile(context);
+    final tokens = IcareSurfaceTokens.of(context);
     final notPaidCnt = (tally?['not_paid_count'] ?? 0) as int;
 
     final controlsBar = _buildControlsBar(
       context: context,
-      isMobile: isMobile,
+      isMobile: isCompactLayout,
       canSelectOfficer: canSelectOfficer,
       officers: officers,
       currentOfficer: currentOfficer,
       branchName: branchName,
     );
 
-    if (isMobile) {
+    if (isCompactLayout) {
       Widget mobileTabContent;
       switch (_mobileCashbookTab) {
         case 0:
           mobileTabContent = Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CoCashbookAnalyticsSection(
-                openingBalance: openingBalance.toDouble(),
-                totalInflows: totalInflows.toDouble(),
-                totalOutflows: totalOutflows.toDouble(),
-                closingBalance: closingBalance.toDouble(),
-                outflows: outflows,
-              ),
-              const SizedBox(height: 14),
+              if (isMobilePhone) ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: IcareMetricCard(
+                        label: 'Opening',
+                        value: CurrencyFormatter.formatNaira(openingBalance),
+                        icon: Icons.lock_clock_outlined,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: IcareMetricCard(
+                        label: 'Inflows',
+                        value: CurrencyFormatter.formatNaira(totalInflows),
+                        icon: Icons.arrow_downward_rounded,
+                        statusTextColor: tokens.successText,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: IcareMetricCard(
+                        label: 'Outflows',
+                        value: CurrencyFormatter.formatNaira(totalOutflows),
+                        icon: Icons.arrow_upward_rounded,
+                        statusTextColor: tokens.dangerText,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: IcareMetricCard(
+                        label: 'Closing',
+                        value: CurrencyFormatter.formatNaira(closingBalance),
+                        icon: Icons.account_balance_wallet_outlined,
+                        isFullEmerald: true,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 44,
+                        child: ElevatedButton.icon(
+                          onPressed: () => setState(() => _mobileCashbookTab = 1),
+                          icon: const Icon(Icons.account_balance_outlined, size: 16),
+                          label: const Text(
+                            'Record Deposit',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: tokens.brandPrimaryDark,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            elevation: 0,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: SizedBox(
+                        height: 44,
+                        child: OutlinedButton.icon(
+                          onPressed: () => setState(() => _mobileCashbookTab = 1),
+                          icon: Icon(Icons.receipt_long_outlined, size: 16, color: tokens.warningText),
+                          label: Text(
+                            'Request Expense',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: tokens.warningText),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            side: BorderSide(color: tokens.warningBorder),
+                            backgroundColor: tokens.warningBg,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+              ] else ...[
+                CoCashbookAnalyticsSection(
+                  openingBalance: openingBalance.toDouble(),
+                  totalInflows: totalInflows.toDouble(),
+                  totalOutflows: totalOutflows.toDouble(),
+                  closingBalance: closingBalance.toDouble(),
+                  outflows: outflows,
+                ),
+                const SizedBox(height: 14),
+              ],
               _buildMobileTAccountLedger(
                 inflows,
                 outflows,
@@ -660,7 +763,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
             bankDeposits: bankDeposits,
             isBmAuthority: isBmAuthority,
             canEditOpeningBalance: canEditOpeningBalance,
-            isMobile: true,
+            isMobile: isMobilePhone,
           );
           break;
         case 2:
@@ -827,10 +930,15 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  DateFormat('dd MMMM yyyy').format(_selectedDate),
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tokens.textPrimary),
+                Expanded(
+                  child: Text(
+                    DateFormat('dd MMMM yyyy').format(_selectedDate),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tokens.textPrimary),
+                  ),
                 ),
+                const SizedBox(width: 6),
                 Icon(Icons.calendar_today_outlined, size: 16, color: tokens.textMuted),
               ],
             ),
@@ -929,16 +1037,41 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
     );
 
     return IcareCard(
-      padding: const EdgeInsets.all(14),
+      padding: EdgeInsets.all(isMobile ? 10 : 14),
       child: isMobile
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                dateCol,
-                const SizedBox(height: 12),
-                officerCol,
-                const SizedBox(height: 12),
-                Align(alignment: Alignment.centerRight, child: refreshBtn),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(child: dateCol),
+                    const SizedBox(width: 8),
+                    Container(
+                      height: 42,
+                      width: 42,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: tokens.borderStrong),
+                      ),
+                      child: IconButton(
+                        tooltip: 'Refresh',
+                        onPressed: () {
+                          _lastLoadedKey = null;
+                          ref.invalidate(coCashbookDataProvider(_currentKey));
+                          ref.invalidate(coDashboardProvider);
+                          ref.read(globalRefreshSignalProvider.notifier).state++;
+                          ref.invalidate(clientFeesProvider(_currentKey));
+                        },
+                        icon: Icon(Icons.refresh, size: 18, color: tokens.textPrimary),
+                      ),
+                    ),
+                  ],
+                ),
+                if (canSelectOfficer && officers.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  officerCol,
+                ],
               ],
             )
           : Row(
@@ -1476,7 +1609,10 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
             children: [
               Expanded(
                 child: InkWell(
-                  onTap: () => setState(() => _mobileLedgerSubTab = 0),
+                  onTap: () {
+                    IcareFluidMotion.selectionHaptic(!IcareFluidMotion.isReduced(context));
+                    setState(() => _mobileLedgerSubTab = 0);
+                  },
                   borderRadius: BorderRadius.circular(8),
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 8),
@@ -1529,7 +1665,10 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
               const SizedBox(width: 6),
               Expanded(
                 child: InkWell(
-                  onTap: () => setState(() => _mobileLedgerSubTab = 1),
+                  onTap: () {
+                    IcareFluidMotion.selectionHaptic(!IcareFluidMotion.isReduced(context));
+                    setState(() => _mobileLedgerSubTab = 1);
+                  },
                   borderRadius: BorderRadius.circular(8),
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 8),
@@ -1627,106 +1766,56 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
         ),
         const SizedBox(height: 8),
 
-        // Items List Card
-        Container(
-          decoration: BoxDecoration(
-            color: tokens.surface,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: tokens.borderSubtle),
+        // Grouped Inset Ledger Card
+        IcareGroupedListCard(
+          dividerIndent: 64,
+          dividerEndIndent: 14,
+          emptyState: IcareCompactEmptyState(
+            icon: Icons.receipt_long_outlined,
+            title: isInflow ? 'No inflows today' : 'No outflows today',
+            action: TextButton(
+              onPressed: () => setState(() => _mobileShowAllLedgerItems = true),
+              child: const Text(
+                'Show all accounts',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              ),
+            ),
           ),
-          child: displayedItems.isEmpty
-              ? Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Center(
-                    child: Column(
-                      children: [
-                        Icon(Icons.inbox_outlined, size: 28, color: tokens.textMuted),
-                        const SizedBox(height: 8),
-                        Text(
-                          'No ${isInflow ? "inflows" : "outflows"} recorded today.',
-                          style: TextStyle(fontSize: 12.5, color: tokens.textMuted, fontStyle: FontStyle.italic),
-                        ),
-                        const SizedBox(height: 6),
-                        TextButton(
-                          onPressed: () => setState(() => _mobileShowAllLedgerItems = true),
-                          child: const Text('Show all accounts', style: TextStyle(fontSize: 12)),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              : Column(
-                  children: [
-                    for (int i = 0; i < displayedItems.length; i++) ...[
-                      if (i > 0) Divider(height: 1, color: tokens.borderSubtle),
-                      _buildMobileLedgerItemRow(
-                        tokens,
-                        displayedItems[i].$1,
-                        displayedItems[i].$2,
-                        isInflow: isInflow,
-                      ),
-                    ],
-                  ],
-                ),
+          children: displayedItems.map((entry) {
+            final name = entry.$1;
+            final amount = entry.$2;
+            final isNonZero = amount > 0;
+            return IcareGroupedListTile(
+              leadingIcon: isInflow
+                  ? Icons.south_west_rounded
+                  : Icons.north_east_rounded,
+              leadingBg: isNonZero
+                  ? (isInflow ? tokens.successBg : tokens.dangerBg)
+                  : tokens.surfaceHover,
+              leadingColor: isNonZero
+                  ? (isInflow ? tokens.successText : tokens.dangerText)
+                  : tokens.textMuted,
+              title: name,
+              subtitle: isInflow
+                  ? 'Cash inflow · Debit'
+                  : 'Cash outflow · Credit',
+              trailingAmount: _formatLedgerAmount(amount),
+              trailingAmountColor: isNonZero
+                  ? (isInflow ? tokens.successText : tokens.dangerText)
+                  : tokens.textMuted,
+              trailingBadge: isNonZero
+                  ? IcareStatusBadge(
+                      label: isInflow ? 'Inflow' : 'Outflow',
+                      variant: isInflow
+                          ? IcareBadgeVariant.success
+                          : IcareBadgeVariant.danger,
+                      showDot: false,
+                    )
+                  : null,
+            );
+          }).toList(),
         ),
       ],
-    );
-  }
-
-  Widget _buildMobileLedgerItemRow(IcareSurfaceTokens tokens, String name, num amount, {required bool isInflow}) {
-    final isNonZero = amount > 0;
-    final color = isNonZero
-        ? (isInflow ? tokens.successText : tokens.dangerText)
-        : tokens.textMuted;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: isNonZero
-            ? (isInflow ? tokens.successBg : tokens.dangerBg).withValues(alpha: tokens.isDark ? 0.35 : 0.45)
-            : Colors.transparent,
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Expanded(
-            child: Row(
-              children: [
-                if (isNonZero) ...[
-                  Container(
-                    width: 4,
-                    height: 16,
-                    margin: const EdgeInsets.only(right: 8),
-                    decoration: BoxDecoration(
-                      color: isInflow ? tokens.successDot : tokens.dangerDot,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ],
-                Expanded(
-                  child: Text(
-                    name,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: isNonZero ? FontWeight.w600 : FontWeight.w400,
-                      color: isNonZero ? tokens.textPrimary : tokens.textMuted,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Text(
-            _formatLedgerAmount(amount),
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: isNonZero ? FontWeight.w800 : FontWeight.w500,
-              color: color,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-        ],
-      ),
     );
   }
 
@@ -1779,7 +1868,9 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'All 5 client fee types (Credit Form / App Fee, Pass Book, Misc Fee, Credit Form Damage, Bonus) are recorded on Daily Collections -> Single Client Quick Entry for full client attribution and audit tracking.',
+                  IcareSpacing.isMobile(context)
+                      ? 'Recorded in Collections · Single Entry'
+                      : 'All 5 client fee types (Credit Form / App Fee, Pass Book, Misc Fee, Credit Form Damage, Bonus) are recorded on Daily Collections -> Single Client Quick Entry for full client attribution and audit tracking.',
                   style: TextStyle(fontSize: 11.5, color: tokens.textSecondary, height: 1.35),
                 ),
               ),
@@ -1873,7 +1964,9 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            'Reduces physical unbanked vault cash and posts directly to the Branch Bank ledger.',
+            isMobile
+                ? 'Vault → Bank ledger'
+                : 'Reduces physical unbanked vault cash and posts directly to the Branch Bank ledger.',
             style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
           ),
           const SizedBox(height: 12),
@@ -1923,7 +2016,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
           const SizedBox(height: 12),
           SizedBox(
             width: double.infinity,
-            height: 40,
+            height: isMobile ? 46 : 40,
             child: ElevatedButton.icon(
               onPressed: (_isSubmittingDeposit || !isOpen) ? null : () => _handlePostCoBankDeposit(isOpen, openReason),
               icon: _isSubmittingDeposit
@@ -1968,9 +2061,11 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            isBmAuthority
-                ? 'Posts immediately with Branch Manager authority from collected field cash.'
-                : 'Submits an itemized request for Branch Manager approval before deducting from Vault Cash.',
+            isMobile
+                ? (isBmAuthority ? 'Posts from vault cash' : 'Requires BM approval')
+                : (isBmAuthority
+                    ? 'Posts immediately with Branch Manager authority from collected field cash.'
+                    : 'Submits an itemized request for Branch Manager approval before deducting from Vault Cash.'),
             style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
           ),
           const SizedBox(height: 12),
@@ -2021,7 +2116,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
           const SizedBox(height: 12),
           SizedBox(
             width: double.infinity,
-            height: 40,
+            height: isMobile ? 46 : 40,
             child: ElevatedButton.icon(
               onPressed: (_isSubmittingExpense || !isOpen)
                   ? null
@@ -2072,13 +2167,15 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
               ),
             ],
           ),
-          subtitle: Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Text(
-              'Deposit unbanked field cash or request Branch Manager approval for local cash expenses. End-of-Day Close is completed in Master Cashbook.',
-              style: TextStyle(fontSize: 12, color: tokens.textMuted),
-            ),
-          ),
+          subtitle: isMobile
+              ? null
+              : Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    'Deposit unbanked field cash or request Branch Manager approval for local cash expenses. End-of-Day Close is completed in Master Cashbook.',
+                    style: TextStyle(fontSize: 12, color: tokens.textMuted),
+                  ),
+                ),
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
@@ -2089,7 +2186,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
 
                   LayoutBuilder(
                     builder: (context, constraints) {
-                      final isNarrow = constraints.maxWidth < 720;
+                      final isNarrow = IcareSpacing.isMobile(context) || constraints.maxWidth < 720;
                       if (isNarrow) {
                         return Column(
                           children: [
@@ -2231,7 +2328,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
                     const SizedBox(height: 10),
                     LayoutBuilder(
                       builder: (context, constraints) {
-                        final isNarrow = constraints.maxWidth < 600;
+                        final isNarrow = IcareSpacing.isMobile(context);
                         final openingField = _buildNumberField(
                           'Opening Balance (B/F Cash)',
                           _openingCtrl,
@@ -2245,7 +2342,9 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
                               openingField,
                               const SizedBox(height: 6),
                               Text(
-                                'Managed by Area Manager or Head Office via the B/F Cutover Workbench.',
+                                isNarrow
+                                    ? 'Managed via Cutover Workbench'
+                                    : 'Managed by Area Manager or Head Office via the B/F Cutover Workbench.',
                                 style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
                               ),
                             ],
@@ -3093,7 +3192,9 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
           ),
           const SizedBox(height: 2),
           Text(
-            'Request BM approval to reverse an erroneous fee, expense, or deposit.',
+            IcareSpacing.isMobile(context)
+                ? 'Request BM reversal approval'
+                : 'Request BM approval to reverse an erroneous fee, expense, or deposit.',
             style: TextStyle(fontSize: 12, color: tokens.textMuted),
           ),
           const SizedBox(height: 14),

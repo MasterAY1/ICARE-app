@@ -6,6 +6,7 @@ import '../../../core/utils/currency_formatter.dart';
 import '../data/datasources/master_cashbook_api_service.dart';
 import '../data/models/master_cashbook_models.dart';
 import '../../shared/utils/file_download_helper.dart';
+import '../../../core/theme/icare_spacing.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
 import '../../../core/errors/app_error_formatter.dart';
 import '../../../core/widgets/icare_skeleton_loader.dart';
@@ -17,6 +18,8 @@ import '../../shared/presentation/co_app_scaffold.dart';
 import 'package:frontend_flutter/core/theme/icare_motion.dart';
 import '../../../core/widgets/icare_card.dart';
 import '../../../core/widgets/icare_data_table.dart';
+import '../../../core/widgets/icare_fintech_mobile_widgets.dart';
+import '../../../core/widgets/icare_grouped_list_card.dart';
 import '../../../core/widgets/icare_metric_card.dart';
 import '../../../core/widgets/icare_status_badge.dart';
 import 'widgets/bm_analytics_charts.dart';
@@ -934,7 +937,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isMobile = constraints.maxWidth < 680;
+        final isMobile = IcareSpacing.isMobile(context);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -969,9 +972,13 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    isAdminRole
-                        ? 'Enterprise Supervisory Master Cashbook'
-                        : (isAm ? 'Area Supervisory Master Cashbook' : 'Branch Manager Master Cashbook'),
+                    isMobile
+                        ? (isAdminRole
+                            ? 'Enterprise Cashbook'
+                            : (isAm ? 'Area Cashbook' : 'Master Cashbook'))
+                        : (isAdminRole
+                            ? 'Enterprise Supervisory Master Cashbook'
+                            : (isAm ? 'Area Supervisory Master Cashbook' : 'Branch Manager Master Cashbook')),
                     style: TextStyle(
                       fontSize: isMobile ? 20 : 25,
                       fontWeight: FontWeight.w700,
@@ -979,19 +986,21 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                       letterSpacing: -0.5,
                     ),
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    isAdminRole
-                        ? 'Institution-Wide Branch Vault Cashbook & Audit Inspection'
-                        : (isAm
-                            ? 'Regional Treasury & Supervised Branch Vault Audit'
-                            : 'Branch Treasury & Vault Cashbook'),
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                      color: tokens.textMuted,
+                  if (!isMobile) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      isAdminRole
+                          ? 'Institution-Wide Branch Vault Cashbook & Audit Inspection'
+                          : (isAm
+                              ? 'Regional Treasury & Supervised Branch Vault Audit'
+                              : 'Branch Treasury & Vault Cashbook'),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: tokens.textMuted,
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -1256,6 +1265,10 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
               const SizedBox(height: 14),
             ],
             _buildClosingBalanceBanner(data.closingBalance, data.bankBalance),
+            if (isMobile && !isAm) ...[
+              const SizedBox(height: 12),
+              _buildMobileTreasuryQuickGrid(data),
+            ],
             const SizedBox(height: 16),
             if (data.tally != null) ...[
               _buildReconciliationTally(data.tally!, data.branch),
@@ -1264,8 +1277,10 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
               const SizedBox(height: 16),
             ],
             _buildDailyLedgerTAccount(data, isMobile),
-            const SizedBox(height: 16),
-            MasterCashbookDailyAnalyticsSection(data: data),
+            if (!isMobile) ...[
+              const SizedBox(height: 16),
+              MasterCashbookDailyAnalyticsSection(data: data),
+            ],
             const SizedBox(height: 22),
             Divider(color: tokens.borderSubtle),
             const SizedBox(height: 16),
@@ -1311,17 +1326,19 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                         color: tokens.warningText,
                       ),
                     ),
-                    const SizedBox(height: 3),
-                    Text(
-                      isAm
-                          ? 'The following prior working days have open branch cashbooks pending Branch Manager close.'
-                          : 'Previous working days remain open. Review entries and execute Catch-Up Day Close to finalize carry-forward balances.',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w500,
-                        color: tokens.warningText,
+                    if (!isMobile) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        isAm
+                            ? 'The following prior working days have open branch cashbooks pending Branch Manager close.'
+                            : 'Previous working days remain open. Review entries and execute Catch-Up Day Close to finalize carry-forward balances.',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                          color: tokens.warningText,
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
@@ -1644,8 +1661,12 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                   Expanded(
                     child: Text(
                       data.openReason.toLowerCase().contains('closed')
-                          ? 'Master Cashbook Closed for this date. Closing balance rolled forward.'
-                          : 'Operational Activity Suspended (${data.openReason}): Read-only mode.',
+                          ? (IcareSpacing.isMobile(context)
+                              ? 'Day closed · Balance carried forward'
+                              : 'Master Cashbook Closed for this date. Closing balance rolled forward.')
+                          : (IcareSpacing.isMobile(context)
+                              ? 'Closed · ${data.openReason}'
+                              : 'Operational Activity Suspended (${data.openReason}): Read-only mode.'),
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
@@ -1817,6 +1838,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
 
   Widget _buildNonPayingClientsExpander(List<MasterNotPaidClientData> clients) {
     final tokens = IcareSurfaceTokens.of(context);
+    final isMobile = IcareSpacing.isMobile(context);
     return Material(
       color: tokens.surface,
       shape: RoundedRectangleBorder(
@@ -1835,34 +1857,106 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
           child: Icon(Icons.people_outline, size: 16, color: tokens.dangerDot),
         ),
         title: Text(
-          'View Non-Paying Clients (${clients.length} Arrears Records)',
+          isMobile
+              ? 'Non-Paying Clients (${clients.length})'
+              : 'View Non-Paying Clients (${clients.length} Arrears Records)',
           style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: tokens.textPrimary),
         ),
         children: [
-          IcareDataTable(
-            minWidth: 560,
-            columns: [
-              DataColumn(label: Text('Client Name', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: tokens.textPrimary))),
-              DataColumn(label: Text('Client Code', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: tokens.textPrimary))),
-              DataColumn(label: Text('Expected Installment', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: tokens.textPrimary))),
-              DataColumn(label: Text('Shortfall / Arrears', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: tokens.textPrimary))),
-              DataColumn(label: Text('Type', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: tokens.textPrimary))),
-            ],
-            rows: clients.map((c) {
-              return DataRow(cells: [
-                DataCell(Text(c.name, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textPrimary))),
-                DataCell(Text(c.code, style: bmTabularStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textSecondary))),
-                DataCell(Text(_formatCurrency(c.expected), style: bmTabularStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textPrimary))),
-                DataCell(Text(_formatCurrency(c.shortfall), style: bmTabularStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.dangerText))),
-                DataCell(
-                  IcareStatusBadge(
-                    label: c.isPartial ? 'Partial Shortfall' : 'Not Paid (₦0)',
-                    variant: c.isPartial ? IcareBadgeVariant.warning : IcareBadgeVariant.danger,
+          if (isMobile)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              child: Column(
+                children: clients.map((c) {
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: tokens.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: tokens.borderSubtle),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                c.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: tokens.textPrimary,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              _formatCurrency(c.shortfall),
+                              style: bmTabularStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: tokens.dangerText,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${c.code} · Due ${_formatCurrency(c.expected)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: bmTabularStyle(
+                                  fontSize: 11.5,
+                                  color: tokens.textMuted,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            IcareStatusBadge(
+                              label: c.isPartial ? 'Partial' : 'Not Paid',
+                              variant: c.isPartial ? IcareBadgeVariant.warning : IcareBadgeVariant.danger,
+                              showDot: false,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  );
+                }).toList(),
+              ),
+            )
+          else
+            IcareDataTable(
+              minWidth: 560,
+              columns: [
+                DataColumn(label: Text('Client Name', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: tokens.textPrimary))),
+                DataColumn(label: Text('Client Code', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: tokens.textPrimary))),
+                DataColumn(label: Text('Expected Installment', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: tokens.textPrimary))),
+                DataColumn(label: Text('Shortfall / Arrears', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: tokens.textPrimary))),
+                DataColumn(label: Text('Type', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: tokens.textPrimary))),
+              ],
+              rows: clients.map((c) {
+                return DataRow(cells: [
+                  DataCell(Text(c.name, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textPrimary))),
+                  DataCell(Text(c.code, style: bmTabularStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textSecondary))),
+                  DataCell(Text(_formatCurrency(c.expected), style: bmTabularStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textPrimary))),
+                  DataCell(Text(_formatCurrency(c.shortfall), style: bmTabularStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.dangerText))),
+                  DataCell(
+                    IcareStatusBadge(
+                      label: c.isPartial ? 'Partial Shortfall' : 'Not Paid (₦0)',
+                      variant: c.isPartial ? IcareBadgeVariant.warning : IcareBadgeVariant.danger,
+                    ),
                   ),
-                ),
-              ]);
-            }).toList(),
-          ),
+                ]);
+              }).toList(),
+            ),
         ],
       ),
     );
@@ -2486,6 +2580,69 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
     bool isCredit = false,
   }) {
     final tokens = IcareSurfaceTokens.of(context);
+    if (IcareSpacing.isMobile(context)) {
+      return IcareGroupedListCard(
+        dividerIndent: 64,
+        dividerEndIndent: 14,
+        header: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          color: accentColor.withValues(alpha: tokens.isDark ? 0.14 : 0.07),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    Icon(icon, size: 16, color: accentColor),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        title,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: accentColor),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                _formatCurrency(totalValue),
+                style: bmTabularStyle(fontSize: 13, fontWeight: FontWeight.w800, color: accentColor),
+              ),
+            ],
+          ),
+        ),
+        emptyState: IcareCompactEmptyState(
+          icon: icon,
+          title: 'No active entries',
+        ),
+        children: items.map((item) {
+          final isOpening = item.$1.contains('Opening');
+          final isNonZero = item.$2 > 0;
+          return IcareGroupedListTile(
+            leadingIcon: isCredit
+                ? Icons.north_east_rounded
+                : Icons.south_west_rounded,
+            leadingBg: isNonZero
+                ? (isCredit ? tokens.dangerBg : tokens.successBg)
+                : tokens.surfaceHover,
+            leadingColor: isNonZero
+                ? (isCredit ? tokens.dangerText : tokens.successText)
+                : tokens.textMuted,
+            title: item.$1,
+            subtitle: isOpening
+                ? 'Opening vault balance'
+                : (isCredit ? 'Branch outflow · Credit' : 'Branch inflow · Debit'),
+            trailingAmount: _formatCurrency(item.$2),
+            trailingAmountColor: isNonZero
+                ? (isCredit ? tokens.dangerText : tokens.successText)
+                : tokens.textLight,
+          );
+        }).toList(),
+      );
+    }
+
     return IcareCard(
       padding: EdgeInsets.zero,
       child: Column(
@@ -2617,11 +2774,15 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      isAm ? 'Daily Vault Verification Status' : 'Master Cashbook End-of-Day Close',
+                      isMobile
+                          ? (isAm ? 'Vault Status' : 'Day Close')
+                          : (isAm ? 'Daily Vault Verification Status' : 'Master Cashbook End-of-Day Close'),
                       style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: tokens.textPrimary),
                     ),
                     Text(
-                      'Operational Date: ${data.date} • Branch Closing Balance: ${_formatCurrency(data.closingBalance)}',
+                      isMobile
+                          ? '${data.date} · ${_formatCurrency(data.closingBalance)}'
+                          : 'Operational Date: ${data.date} • Branch Closing Balance: ${_formatCurrency(data.closingBalance)}',
                       style: bmTabularStyle(fontSize: 12, color: tokens.textMuted),
                     ),
                   ],
@@ -2641,8 +2802,8 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
               ),
               child: Text(
                 isReturned
-                    ? 'Area Manager Return Note: ${data.eodNotes!}'
-                    : 'Supervisory Note: ${data.eodNotes!}',
+                    ? '${isMobile ? 'Return Note' : 'Area Manager Return Note'}: ${data.eodNotes!}'
+                    : '${isMobile ? 'Note' : 'Supervisory Note'}: ${data.eodNotes!}',
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
@@ -2667,7 +2828,9 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Verified by Area Manager for ${data.date} • Branch closing balance finalized.',
+                      isMobile
+                          ? 'Verified · ${data.date}'
+                          : 'Verified by Area Manager for ${data.date} • Branch closing balance finalized.',
                       style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tokens.successText),
                     ),
                   ),
@@ -2689,7 +2852,9 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Day Close Executed for ${data.date} • Pending Area Manager sign-off.',
+                      isMobile
+                          ? 'Closed · Awaiting AM review'
+                          : 'Day Close Executed for ${data.date} • Pending Area Manager sign-off.',
                       style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tokens.infoText),
                     ),
                   ),
@@ -2711,7 +2876,9 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Read-only supervisory view for ${data.date}. Day Close is initiated by the Branch Manager from this panel.',
+                      isMobile
+                          ? 'Read-only · BM closes day'
+                          : 'Read-only supervisory view for ${data.date}. Day Close is initiated by the Branch Manager from this panel.',
                       style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: tokens.brandSoftText),
                     ),
                   ),
@@ -2734,7 +2901,9 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Day Close is unavailable (${data.openReason}).',
+                        isMobile
+                            ? 'Day close unavailable · ${data.openReason}'
+                            : 'Day Close is unavailable (${data.openReason}).',
                         style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tokens.warningText),
                       ),
                     ),
@@ -2756,14 +2925,14 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             Text(
-                              'Approve or reject ${data.pendingCoExpenses.length} pending field cash expense request(s) before closing the business day.',
+                              '${data.pendingCoExpenses.length} pending expense${data.pendingCoExpenses.length == 1 ? '' : 's'} to review',
                               style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: tokens.warningText),
                             ),
                             const SizedBox(height: 8),
                             OutlinedButton.icon(
                               onPressed: () => setState(() => _tabController.animateTo(1)),
                               icon: const Icon(Icons.pending_actions_outlined, size: 15),
-                              label: Text('Review Pending Expenses (${data.pendingCoExpenses.length})'),
+                              label: Text('Review Expenses (${data.pendingCoExpenses.length})'),
                             ),
                           ],
                         )
@@ -2797,7 +2966,9 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                       ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
                       : const Icon(Icons.shield_outlined, size: 17),
                   label: Text(
-                    _isExecutingEod ? 'Closing Business Day...' : 'Execute EOD Day Close',
+                    _isExecutingEod
+                        ? 'Closing Day...'
+                        : (isMobile ? 'Close Day' : 'Execute EOD Day Close'),
                     style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
                   ),
                   style: ElevatedButton.styleFrom(
@@ -2805,6 +2976,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                     foregroundColor: Colors.white,
                     disabledBackgroundColor: tokens.surfaceHover,
                     disabledForegroundColor: tokens.textMuted,
+                    minimumSize: isMobile ? const Size(0, 46) : null,
                     padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
@@ -2887,17 +3059,21 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Pending CO Field Cash Expense Requests (${pending.length})',
+                  isMobile
+                      ? 'Pending CO Expenses (${pending.length})'
+                      : 'Pending CO Field Cash Expense Requests (${pending.length})',
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: tokens.textPrimary),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 4),
-          Text(
-            'Field expenses paid out of unbanked physical collections require Branch Manager authorization.',
-            style: TextStyle(fontSize: 12, color: tokens.textMuted),
-          ),
+          if (!isMobile) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Field expenses paid out of unbanked physical collections require Branch Manager authorization.',
+              style: TextStyle(fontSize: 12, color: tokens.textMuted),
+            ),
+          ],
           const SizedBox(height: 12),
           if (pending.isEmpty)
             Container(
@@ -2909,7 +3085,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                 border: Border.all(color: tokens.successBorder),
               ),
               child: Text(
-                'No pending officer field cash expense requests.',
+                isMobile ? 'No pending expense requests.' : 'No pending officer field cash expense requests.',
                 style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: tokens.successText),
               ),
             )
@@ -2953,7 +3129,11 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                               Expanded(
                                 child: OutlinedButton(
                                   onPressed: _isSubmittingTreasury ? null : () => _handleRejectCoExpense(req, _selectedBranchTab1),
-                                  style: OutlinedButton.styleFrom(foregroundColor: tokens.dangerText, side: BorderSide(color: tokens.dangerBorder)),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: tokens.dangerText,
+                                    side: BorderSide(color: tokens.dangerBorder),
+                                    minimumSize: const Size(0, 44),
+                                  ),
                                   child: const Text('Reject', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
                                 ),
                               ),
@@ -2961,7 +3141,11 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                               Expanded(
                                 child: ElevatedButton(
                                   onPressed: _isSubmittingTreasury ? null : () => _handleApproveCoExpense(req, _selectedBranchTab1),
-                                  style: ElevatedButton.styleFrom(backgroundColor: tokens.brandPrimaryDark, foregroundColor: Colors.white),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: tokens.brandPrimaryDark,
+                                    foregroundColor: Colors.white,
+                                    minimumSize: const Size(0, 44),
+                                  ),
                                   child: const Text('Approve & Post', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
                                 ),
                               ),
@@ -3009,14 +3193,210 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
     );
   }
 
-  Widget _buildTreasuryActionPanel(MasterCashbookDailyData data, bool isMobile) {
+  Widget _buildMobileTreasuryQuickGrid(MasterCashbookDailyData data, {bool includeCloseDay = true}) {
     final tokens = IcareSurfaceTokens.of(context);
-    final actionTabs = [
-      (0, 'Bank Deposit'),
-      (1, 'Local Cash Expense'),
-      (2, 'Request Bank Withdrawal'),
-      (3, 'Bank Funding In'),
-    ];
+    final stLower = data.status.trim().toLowerCase();
+    final eodUpper = (data.eodConfirmationStatus ?? '').trim().toUpperCase();
+    final isVerified = stLower == 'verified' || eodUpper == 'CONFIRMED' || eodUpper == 'AREA_LOCKED';
+    final isClosed = isVerified || stLower == 'closed' || (!data.isOpen && data.openReason.toLowerCase().contains('closed'));
+    final canTriggerClose = includeCloseDay && !_isAm && data.canCloseDay && data.isOpen && !isClosed && data.pendingCoExpenses.isEmpty;
+
+    Widget buildActionTile({
+      required IconData icon,
+      required String label,
+      required Color color,
+      required int tabIdx,
+    }) {
+      return Expanded(
+        child: Material(
+          color: tokens.surface,
+          borderRadius: BorderRadius.circular(10),
+          child: InkWell(
+            onTap: () => _openTreasuryFormSheet(data, tabIdx),
+            borderRadius: BorderRadius.circular(10),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 50),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: tokens.borderSubtle),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(icon, size: 17, color: color),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: tokens.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            buildActionTile(
+              icon: Icons.upload_outlined,
+              label: 'Bank Deposit',
+              color: tokens.brandPrimary,
+              tabIdx: 0,
+            ),
+            const SizedBox(width: 8),
+            buildActionTile(
+              icon: Icons.receipt_long_outlined,
+              label: 'Cash Expense',
+              color: tokens.warningDot,
+              tabIdx: 1,
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            buildActionTile(
+              icon: Icons.send_outlined,
+              label: 'Bank Withdrawal',
+              color: tokens.infoDot,
+              tabIdx: 2,
+            ),
+            const SizedBox(width: 8),
+            buildActionTile(
+              icon: Icons.south_west_rounded,
+              label: 'Bank Funding',
+              color: tokens.successDot,
+              tabIdx: 3,
+            ),
+          ],
+        ),
+        if (canTriggerClose) ...[
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: _isExecutingEod ? null : () => _confirmAndExecuteEod(data.date, data.closingBalance),
+              icon: _isExecutingEod
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                  : const Icon(Icons.shield_outlined, size: 17),
+              label: Text(
+                _isExecutingEod ? 'Closing Day...' : 'Close Day',
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: tokens.brandPrimaryDark,
+                foregroundColor: Colors.white,
+                minimumSize: const Size(0, 46),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _openTreasuryFormSheet(MasterCashbookDailyData data, int tabIdx) async {
+    setState(() => _treasuryActionTab = tabIdx);
+    const titles = ['Bank Deposit', 'Cash Expense', 'Bank Withdrawal', 'Bank Funding'];
+    final title = titles[tabIdx.clamp(0, titles.length - 1)];
+
+    await showIcareAdaptiveSheet<void>(
+      context: context,
+      mobileBreakpoint: IcareSpacing.breakpointMobile,
+      enablePeekSnap: false,
+      mobileHeightFactor: 0.90,
+      desktopConstraints: const BoxConstraints(maxWidth: 540, maxHeight: 720),
+      builder: (sheetCtx, isDialog) {
+        final tokens = IcareSurfaceTokens.of(sheetCtx);
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return Material(
+              color: tokens.surfaceElevated,
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: tokens.textPrimary),
+                              ),
+                            ),
+                            IconButton(
+                              onPressed: () => Navigator.of(ctx).pop(),
+                              icon: const Icon(Icons.close, size: 20),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Divider(height: 1, color: tokens.borderSubtle),
+                      Flexible(
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.all(16),
+                          child: _buildTreasuryFormContent(
+                            data,
+                            tabIdx,
+                            isMobile: true,
+                            setSheetState: setSheetState,
+                            sheetCtx: ctx,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildTreasuryFormContent(
+    MasterCashbookDailyData data,
+    int tabIdx, {
+    required bool isMobile,
+    StateSetter? setSheetState,
+    BuildContext? sheetCtx,
+  }) {
+    final tokens = IcareSurfaceTokens.of(context);
+    void updateState(VoidCallback fn) {
+      setState(fn);
+      if (setSheetState != null) setSheetState(() {});
+    }
+
     final officerUsernames = {'', ...data.officers.map((o) => o.username)};
     final safeDepositOfficer = officerUsernames.contains(_depositOfficer) ? _depositOfficer : '';
     final safeExpenseOfficer = officerUsernames.contains(_expenseOfficer) ? _expenseOfficer : '';
@@ -3036,7 +3416,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
         isExpanded: true,
         dropdownColor: tokens.surfaceElevated,
         decoration: InputDecoration(
-          labelText: 'Commercial Bank Account',
+          labelText: isMobile ? 'Bank Account' : 'Commercial Bank Account',
           filled: true,
           fillColor: tokens.surfaceSubtle,
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: tokens.borderSubtle)),
@@ -3098,23 +3478,27 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
       );
     }
 
-    Widget activeForm;
-    if (_treasuryActionTab == 0) {
-      activeForm = Column(
+    if (tabIdx == 0) {
+      return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Deposit Unbanked Physical Cash to Branch Bank Account', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: tokens.textPrimary)),
-          const SizedBox(height: 4),
-          Text('Reduces physical unbanked vault cash and posts directly to Branch Bank Reserve.', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
-          const SizedBox(height: 12),
-          buildOfficerDropdown(safeDepositOfficer, (v) => setState(() => _depositOfficer = v), 'Officer / Vault Attribution'),
+          if (!isMobile) ...[
+            Text('Deposit Unbanked Physical Cash to Branch Bank Account', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: tokens.textPrimary)),
+            const SizedBox(height: 4),
+            Text('Reduces physical unbanked vault cash and posts directly to Branch Bank Reserve.', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
+            const SizedBox(height: 12),
+          ] else ...[
+            Text('Vault to Branch Bank', style: TextStyle(fontSize: 12, color: tokens.textMuted)),
+            const SizedBox(height: 10),
+          ],
+          buildOfficerDropdown(safeDepositOfficer, (v) => updateState(() => _depositOfficer = v), isMobile ? 'Officer' : 'Officer / Vault Attribution'),
           const SizedBox(height: 10),
-          buildBankDropdown(_depositBankCode, (v) => setState(() => _depositBankCode = v)),
+          buildBankDropdown(_depositBankCode, (v) => updateState(() => _depositBankCode = v)),
           const SizedBox(height: 10),
           if (isMobile) ...[
-            _buildNumberInputField('Deposit Amount', _depAmtCtrl),
+            _buildNumberInputField('Amount', _depAmtCtrl),
             const SizedBox(height: 10),
-            _buildTextInputField('Deposit Slip / Reference (Optional)', _depRefCtrl, placeholder: 'e.g., SLIP-2041'),
+            _buildTextInputField('Slip Ref (Optional)', _depRefCtrl, placeholder: 'SLIP-2041'),
           ] else
             Row(
               children: [
@@ -3124,13 +3508,24 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
               ],
             ),
           const SizedBox(height: 10),
-          _buildTextInputField('Reason / Narration', _depReasonCtrl, placeholder: 'e.g., Cash sweep from daily collections to bank'),
+          _buildTextInputField(isMobile ? 'Narration' : 'Reason / Narration', _depReasonCtrl, placeholder: isMobile ? 'Daily cash sweep' : 'e.g., Cash sweep from daily collections to bank'),
           const SizedBox(height: 14),
           SizedBox(
             width: isMobile ? double.infinity : null,
-            height: 42,
+            height: isMobile ? 46 : 42,
             child: ElevatedButton.icon(
-              onPressed: (_isSubmittingTreasury || !data.isOpen) ? null : () => _handlePostBankDeposit(data),
+              onPressed: (_isSubmittingTreasury || !data.isOpen)
+                  ? null
+                  : () async {
+                      await _handlePostBankDeposit(data);
+                      if (setSheetState != null && sheetCtx != null && sheetCtx.mounted) {
+                        if (_depAmtCtrl.text.isEmpty && _depReasonCtrl.text.isEmpty) {
+                          Navigator.of(sheetCtx).pop();
+                        } else {
+                          setSheetState(() {});
+                        }
+                      }
+                    },
               icon: _isSubmittingTreasury ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) : const Icon(Icons.upload_outlined, size: 17),
               label: const Text('Record Bank Deposit', style: TextStyle(fontWeight: FontWeight.w700)),
               style: ElevatedButton.styleFrom(backgroundColor: tokens.brandPrimaryDark, foregroundColor: Colors.white),
@@ -3138,28 +3533,33 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
           ),
         ],
       );
-    } else if (_treasuryActionTab == 1) {
-      activeForm = Column(
+    } else if (tabIdx == 1) {
+      return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Post Local Physical Field Cash Expense (BM Authority)', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: tokens.textPrimary)),
-          const SizedBox(height: 4),
-          Text('Records cash removed from field collections for approved local branch expenses.', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
-          const SizedBox(height: 12),
-          buildOfficerDropdown(safeExpenseOfficer, (v) => setState(() => _expenseOfficer = v), 'Attributed Officer / Branch'),
+          if (!isMobile) ...[
+            Text('Post Local Physical Field Cash Expense (BM Authority)', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: tokens.textPrimary)),
+            const SizedBox(height: 4),
+            Text('Records cash removed from field collections for approved local branch expenses.', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
+            const SizedBox(height: 12),
+          ] else ...[
+            Text('BM approval applied', style: TextStyle(fontSize: 12, color: tokens.textMuted)),
+            const SizedBox(height: 10),
+          ],
+          buildOfficerDropdown(safeExpenseOfficer, (v) => updateState(() => _expenseOfficer = v), isMobile ? 'Officer / Branch' : 'Attributed Officer / Branch'),
           const SizedBox(height: 10),
           buildSubCategoryDropdown(
             items: vaultExpenseItems,
             value: _expenseSubCode,
-            onChanged: (v) => setState(() => _expenseSubCode = v),
+            onChanged: (v) => updateState(() => _expenseSubCode = v),
             label: 'Expense Category',
             defaultLabel: 'General Office Expense',
           ),
           const SizedBox(height: 10),
           if (isMobile) ...[
-            _buildNumberInputField('Expense Amount', _expAmtCtrl),
+            _buildNumberInputField('Amount', _expAmtCtrl),
             const SizedBox(height: 10),
-            _buildTextInputField('Voucher / Receipt Ref (Optional)', _expRefCtrl, placeholder: 'e.g., VCH-104'),
+            _buildTextInputField('Voucher Ref (Optional)', _expRefCtrl, placeholder: 'VCH-104'),
           ] else
             Row(
               children: [
@@ -3169,29 +3569,45 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
               ],
             ),
           const SizedBox(height: 10),
-          _buildTextInputField('Operational Reason', _expReasonCtrl, placeholder: 'e.g., Field transport for loan recovery visit'),
+          _buildTextInputField(isMobile ? 'Reason' : 'Operational Reason', _expReasonCtrl, placeholder: isMobile ? 'Recovery visit transport' : 'e.g., Field transport for loan recovery visit'),
           const SizedBox(height: 14),
           SizedBox(
             width: isMobile ? double.infinity : null,
-            height: 42,
+            height: isMobile ? 46 : 42,
             child: ElevatedButton.icon(
-              onPressed: (_isSubmittingTreasury || !data.isOpen) ? null : () => _handlePostCashExpense(data),
+              onPressed: (_isSubmittingTreasury || !data.isOpen)
+                  ? null
+                  : () async {
+                      await _handlePostCashExpense(data);
+                      if (setSheetState != null && sheetCtx != null && sheetCtx.mounted) {
+                        if (_expAmtCtrl.text.isEmpty && _expReasonCtrl.text.isEmpty) {
+                          Navigator.of(sheetCtx).pop();
+                        } else {
+                          setSheetState(() {});
+                        }
+                      }
+                    },
               icon: _isSubmittingTreasury ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) : const Icon(Icons.receipt_long_outlined, size: 17),
-              label: const Text('Authorize & Post Local Expense', style: TextStyle(fontWeight: FontWeight.w700)),
+              label: Text(isMobile ? 'Post Expense' : 'Authorize & Post Local Expense', style: const TextStyle(fontWeight: FontWeight.w700)),
               style: ElevatedButton.styleFrom(backgroundColor: tokens.warningDot, foregroundColor: Colors.white),
             ),
           ),
         ],
       );
-    } else if (_treasuryActionTab == 2) {
+    } else if (tabIdx == 2) {
       final safeWdCat = withdrawalCatOptions.any((c) => c.code == _wdCategory) ? _wdCategory : withdrawalCatOptions.first.code;
-      activeForm = Column(
+      return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Request Manual Branch Bank Withdrawal (Area Manager Approval)', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: tokens.textPrimary)),
-          const SizedBox(height: 4),
-          Text('Paid directly from Branch Commercial Bank Reserve upon Area Manager approval (zero physical Vault cash impact).', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
-          const SizedBox(height: 12),
+          if (!isMobile) ...[
+            Text('Request Manual Branch Bank Withdrawal (Area Manager Approval)', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: tokens.textPrimary)),
+            const SizedBox(height: 4),
+            Text('Paid directly from Branch Commercial Bank Reserve upon Area Manager approval (zero physical Vault cash impact).', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
+            const SizedBox(height: 12),
+          ] else ...[
+            Text('Requires AM approval', style: TextStyle(fontSize: 12, color: tokens.textMuted)),
+            const SizedBox(height: 10),
+          ],
           DropdownButtonFormField<String>(
             value: safeWdCat,
             isExpanded: true,
@@ -3206,7 +3622,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
             items: withdrawalCatOptions.map((e) => DropdownMenuItem(value: e.code, child: Text(e.label, overflow: TextOverflow.ellipsis))).toList(),
             onChanged: (v) {
               if (v != null) {
-                setState(() {
+                updateState(() {
                   _wdCategory = v;
                   _wdSubCode = null;
                 });
@@ -3218,7 +3634,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
             buildSubCategoryDropdown(
               items: bankSalaryItems,
               value: _wdSubCode,
-              onChanged: (v) => setState(() => _wdSubCode = v),
+              onChanged: (v) => updateState(() => _wdSubCode = v),
               label: 'Salary Breakdown',
               defaultLabel: 'General Staff Salary',
             ),
@@ -3227,18 +3643,18 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
             buildSubCategoryDropdown(
               items: bankExpenseItems,
               value: _wdSubCode,
-              onChanged: (v) => setState(() => _wdSubCode = v),
+              onChanged: (v) => updateState(() => _wdSubCode = v),
               label: 'Expense Classification',
               defaultLabel: 'General Office Expense',
             ),
           ],
           const SizedBox(height: 10),
-          buildBankDropdown(_wdBankCode, (v) => setState(() => _wdBankCode = v)),
+          buildBankDropdown(_wdBankCode, (v) => updateState(() => _wdBankCode = v)),
           const SizedBox(height: 10),
           if (isMobile) ...[
-            _buildNumberInputField('Withdrawal Amount', _wdAmtCtrl),
+            _buildNumberInputField('Amount', _wdAmtCtrl),
             const SizedBox(height: 10),
-            _buildTextInputField('Beneficiary / Payee (Optional)', _wdBeneficiaryCtrl, placeholder: 'e.g., Office Diesel / Staff Payroll'),
+            _buildTextInputField('Payee (Optional)', _wdBeneficiaryCtrl, placeholder: 'Office diesel'),
           ] else
             Row(
               children: [
@@ -3248,17 +3664,28 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
               ],
             ),
           const SizedBox(height: 10),
-          _buildTextInputField('Bank Reference / Memo (Optional)', _wdRefCtrl, placeholder: 'e.g., TRF-998'),
+          _buildTextInputField(isMobile ? 'Bank Ref (Optional)' : 'Bank Reference / Memo (Optional)', _wdRefCtrl, placeholder: isMobile ? 'TRF-998' : 'e.g., TRF-998'),
           const SizedBox(height: 10),
-          _buildTextInputField('Mandatory Reason for Area Manager', _wdReasonCtrl, placeholder: 'Explain exact purpose of this branch bank outflow...'),
+          _buildTextInputField(isMobile ? 'Reason' : 'Mandatory Reason for Area Manager', _wdReasonCtrl, placeholder: isMobile ? 'Purpose of outflow' : 'Explain exact purpose of this branch bank outflow...'),
           const SizedBox(height: 14),
           SizedBox(
             width: isMobile ? double.infinity : null,
-            height: 42,
+            height: isMobile ? 46 : 42,
             child: ElevatedButton.icon(
-              onPressed: (_isSubmittingTreasury || !data.isOpen) ? null : () => _handleSubmitBankWithdrawal(data),
+              onPressed: (_isSubmittingTreasury || !data.isOpen)
+                  ? null
+                  : () async {
+                      await _handleSubmitBankWithdrawal(data);
+                      if (setSheetState != null && sheetCtx != null && sheetCtx.mounted) {
+                        if (_wdAmtCtrl.text.isEmpty && _wdReasonCtrl.text.isEmpty) {
+                          Navigator.of(sheetCtx).pop();
+                        } else {
+                          setSheetState(() {});
+                        }
+                      }
+                    },
               icon: _isSubmittingTreasury ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) : const Icon(Icons.send_outlined, size: 17),
-              label: const Text('Submit to Area Manager', style: TextStyle(fontWeight: FontWeight.w700)),
+              label: Text(isMobile ? 'Submit Request' : 'Submit to Area Manager', style: const TextStyle(fontWeight: FontWeight.w700)),
               style: ElevatedButton.styleFrom(backgroundColor: tokens.brandPrimaryDark, foregroundColor: Colors.white),
             ),
           ),
@@ -3266,13 +3693,18 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
       );
     } else {
       final safeFundSrc = fundingSourceOptions.any((s) => s.code == _fundingSource) ? _fundingSource : fundingSourceOptions.first.code;
-      activeForm = Column(
+      return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Record Branch Bank Funding Received', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: tokens.textPrimary)),
-          const SizedBox(height: 4),
-          Text('Records inbound funds credited to Branch Bank Account from Head Office, Asset, Branch Office, Other Area, or Internal Fund.', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
-          const SizedBox(height: 12),
+          if (!isMobile) ...[
+            Text('Record Branch Bank Funding Received', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: tokens.textPrimary)),
+            const SizedBox(height: 4),
+            Text('Records inbound funds credited to Branch Bank Account from Head Office, Asset, Branch Office, Other Area, or Internal Fund.', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
+            const SizedBox(height: 12),
+          ] else ...[
+            Text('Posted to Branch Bank', style: TextStyle(fontSize: 12, color: tokens.textMuted)),
+            const SizedBox(height: 10),
+          ],
           DropdownButtonFormField<String>(
             value: safeFundSrc,
             isExpanded: true,
@@ -3286,16 +3718,16 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
             ),
             items: fundingSourceOptions.map((e) => DropdownMenuItem(value: e.code, child: Text(e.label, overflow: TextOverflow.ellipsis))).toList(),
             onChanged: (v) {
-              if (v != null) setState(() => _fundingSource = v);
+              if (v != null) updateState(() => _fundingSource = v);
             },
           ),
           const SizedBox(height: 10),
-          buildBankDropdown(_fundingBankCode, (v) => setState(() => _fundingBankCode = v)),
+          buildBankDropdown(_fundingBankCode, (v) => updateState(() => _fundingBankCode = v)),
           const SizedBox(height: 10),
           if (isMobile) ...[
-            _buildNumberInputField('Amount Credited', _fundAmtCtrl),
+            _buildNumberInputField('Amount', _fundAmtCtrl),
             const SizedBox(height: 10),
-            _buildTextInputField('Transfer Reference (Optional)', _fundRefCtrl, placeholder: 'e.g., HO-CR-551'),
+            _buildTextInputField('Transfer Ref (Optional)', _fundRefCtrl, placeholder: 'HO-CR-551'),
           ] else
             Row(
               children: [
@@ -3305,24 +3737,72 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
               ],
             ),
           const SizedBox(height: 10),
-          _buildTextInputField('Reason / Narration', _fundReasonCtrl, placeholder: 'e.g., Weekly disbursement float allocation from Head Office'),
+          _buildTextInputField(isMobile ? 'Narration' : 'Reason / Narration', _fundReasonCtrl, placeholder: isMobile ? 'HO float allocation' : 'e.g., Weekly disbursement float allocation from Head Office'),
           const SizedBox(height: 14),
           SizedBox(
             width: isMobile ? double.infinity : null,
-            height: 42,
+            height: isMobile ? 46 : 42,
             child: ElevatedButton.icon(
-              onPressed: (_isSubmittingTreasury || !data.isOpen) ? null : () => _handlePostBankFundingIn(data),
+              onPressed: (_isSubmittingTreasury || !data.isOpen)
+                  ? null
+                  : () async {
+                      await _handlePostBankFundingIn(data);
+                      if (setSheetState != null && sheetCtx != null && sheetCtx.mounted) {
+                        if (_fundAmtCtrl.text.isEmpty && _fundReasonCtrl.text.isEmpty) {
+                          Navigator.of(sheetCtx).pop();
+                        } else {
+                          setSheetState(() {});
+                        }
+                      }
+                    },
               icon: _isSubmittingTreasury ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) : const Icon(Icons.south_west_rounded, size: 17),
-              label: const Text('Record Funding Receipt', style: TextStyle(fontWeight: FontWeight.w700)),
+              label: Text(isMobile ? 'Record Funding' : 'Record Funding Receipt', style: const TextStyle(fontWeight: FontWeight.w700)),
               style: ElevatedButton.styleFrom(backgroundColor: tokens.brandPrimaryDark, foregroundColor: Colors.white),
             ),
           ),
         ],
       );
     }
+  }
+
+  Widget _buildTreasuryActionPanel(MasterCashbookDailyData data, bool isMobile) {
+    final tokens = IcareSurfaceTokens.of(context);
+    if (isMobile) {
+      return IcareCard(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Treasury Actions', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: tokens.textPrimary)),
+            if (!data.isOpen) ...[
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(color: tokens.warningBg, borderRadius: BorderRadius.circular(6), border: Border.all(color: tokens.warningBorder)),
+                child: Text(
+                  'Closed · ${data.openReason}',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.warningText),
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            _buildMobileTreasuryQuickGrid(data, includeCloseDay: false),
+          ],
+        ),
+      );
+    }
+
+    final actionTabs = [
+      (0, 'Bank Deposit'),
+      (1, 'Local Cash Expense'),
+      (2, 'Request Bank Withdrawal'),
+      (3, 'Bank Funding In'),
+    ];
+    final activeForm = _buildTreasuryFormContent(data, _treasuryActionTab, isMobile: false);
 
     return IcareCard(
-      padding: EdgeInsets.all(isMobile ? 14 : 18),
+      padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -3380,17 +3860,26 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Branch Bank Withdrawal Requests Tracker (${reqs.length})',
+                  isMobile
+                      ? 'Bank Withdrawals (${reqs.length})'
+                      : 'Branch Bank Withdrawal Requests Tracker (${reqs.length})',
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: tokens.textPrimary),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 4),
-          Text('Tracks manual branch bank withdrawal approvals with Area Manager sign-off status.', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
+          if (!isMobile) ...[
+            const SizedBox(height: 4),
+            Text('Tracks manual branch bank withdrawal approvals with Area Manager sign-off status.', style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
+          ],
           const SizedBox(height: 12),
           if (reqs.isEmpty)
-            Text('No manual branch bank withdrawal requests recorded for ${data.date}.', style: TextStyle(fontSize: 12.5, color: tokens.textMuted))
+            Text(
+              isMobile
+                  ? 'No bank withdrawals today.'
+                  : 'No manual branch bank withdrawal requests recorded for ${data.date}.',
+              style: TextStyle(fontSize: 12.5, color: tokens.textMuted),
+            )
           else
             ...reqs.map((r) {
               final stU = r.status.trim().toUpperCase();
@@ -3460,15 +3949,24 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Treasury & Bank Activity Log (${txs.length})',
+            isMobile
+                ? 'Activity Log (${txs.length})'
+                : 'Treasury & Bank Activity Log (${txs.length})',
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: tokens.textPrimary),
           ),
-          const SizedBox(height: 4),
-          Text('Auditable record of branch bank deposits, local cash expenses, funding receipts, withdrawals, and reversals.',
-              style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
+          if (!isMobile) ...[
+            const SizedBox(height: 4),
+            Text('Auditable record of branch bank deposits, local cash expenses, funding receipts, withdrawals, and reversals.',
+                style: TextStyle(fontSize: 11.5, color: tokens.textMuted)),
+          ],
           const SizedBox(height: 12),
           if (txs.isEmpty)
-            Text('No treasury movements recorded for ${data.date}.', style: TextStyle(fontSize: 12.5, color: tokens.textMuted))
+            Text(
+              isMobile
+                  ? 'No treasury movements today.'
+                  : 'No treasury movements recorded for ${data.date}.',
+              style: TextStyle(fontSize: 12.5, color: tokens.textMuted),
+            )
           else
             ...txs.map((t) {
               final chanUpper = (t.paymentChannel ?? 'VAULT').trim().toUpperCase();
@@ -3820,6 +4318,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
 
   Widget _buildFlagTreasuryExpander(List<MasterTreasuryTransactionData> transactions) {
     final tokens = IcareSurfaceTokens.of(context);
+    final isMobile = IcareSpacing.isMobile(context);
     final eligible = transactions.where((t) => !t.isReversal).toList();
     final safeSelectedId = eligible.any((t) => t.id == _selectedTreasuryTxId) ? _selectedTreasuryTxId : null;
     return Material(
@@ -3839,11 +4338,17 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
           ),
           child: Icon(Icons.flag_outlined, size: 16, color: tokens.warningDot),
         ),
-        title: Text('Flag Branch Treasury Entry for Reversal', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: tokens.textPrimary)),
+        title: Text(
+          isMobile ? 'Flag Entry for Reversal' : 'Flag Branch Treasury Entry for Reversal',
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+        ),
         childrenPadding: const EdgeInsets.all(16),
         children: [
           if (eligible.isEmpty)
-            Text('No reversible branch treasury transactions found for this period.', style: TextStyle(fontSize: 12, color: tokens.textMuted))
+            Text(
+              isMobile ? 'No reversible entries.' : 'No reversible branch treasury transactions found for this period.',
+              style: TextStyle(fontSize: 12, color: tokens.textMuted),
+            )
           else ...[
             DropdownButtonFormField<String>(
               value: safeSelectedId,
@@ -4217,22 +4722,29 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                'End-of-Day Close is completed in Master Cashbook & EOD',
+                                isMobile
+                                    ? 'Close day in Master Cashbook'
+                                    : 'End-of-Day Close is completed in Master Cashbook & EOD',
                                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: tokens.textPrimary),
                               ),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Day close reconciles the complete branch master closing balance and pending CO expense requests.',
-                          style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
-                        ),
+                        if (!isMobile) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            'Day close reconciles the complete branch master closing balance and pending CO expense requests.',
+                            style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                          ),
+                        ],
                         const SizedBox(height: 10),
                         OutlinedButton.icon(
                           onPressed: () => setState(() => _tabController.animateTo(0)),
                           icon: const Icon(Icons.arrow_forward, size: 15),
-                          label: const Text('Go to Master Cashbook & EOD', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                          label: Text(
+                            isMobile ? 'Open Master Cashbook' : 'Go to Master Cashbook & EOD',
+                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                          ),
                         ),
                       ],
                     )
@@ -4661,6 +5173,112 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
 
     final displayedInflows = _tab2HideZeroRows ? activeInflows : inflowItems;
     final displayedOutflows = _tab2HideZeroRows ? activeOutflows : outflowItems;
+
+    if (isMobile) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          IcareGroupedListCard(
+            dividerIndent: 64,
+            dividerEndIndent: 14,
+            header: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              color: tokens.successBg.withValues(alpha: tokens.isDark ? 0.35 : 0.6),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Icon(Icons.south_west_rounded, size: 16, color: tokens.successText),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Inflows (Debit)',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: tokens.successText),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    _formatCurrency(data.totalInflows),
+                    style: bmTabularStyle(fontSize: 13, fontWeight: FontWeight.w800, color: tokens.successText),
+                  ),
+                ],
+              ),
+            ),
+            emptyState: const IcareCompactEmptyState(
+              icon: Icons.south_west_rounded,
+              title: 'No CO inflows',
+            ),
+            children: displayedInflows.map((e) {
+              return IcareGroupedListTile(
+                leadingIcon: Icons.south_west_rounded,
+                leadingBg: tokens.successBg,
+                leadingColor: tokens.successText,
+                title: e.key,
+                subtitle: 'Officer inflow · Debit',
+                trailingAmount: _formatCurrency(e.value),
+                trailingAmountColor: tokens.successText,
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 12),
+          IcareGroupedListCard(
+            dividerIndent: 64,
+            dividerEndIndent: 14,
+            header: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              color: tokens.dangerBg.withValues(alpha: tokens.isDark ? 0.35 : 0.6),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Icon(Icons.north_east_rounded, size: 16, color: tokens.dangerText),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Outflows (Credit)',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: tokens.dangerText),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    _formatCurrency(data.totalOutflows),
+                    style: bmTabularStyle(fontSize: 13, fontWeight: FontWeight.w800, color: tokens.dangerText),
+                  ),
+                ],
+              ),
+            ),
+            emptyState: const IcareCompactEmptyState(
+              icon: Icons.north_east_rounded,
+              title: 'No CO outflows',
+            ),
+            children: displayedOutflows.map((e) {
+              return IcareGroupedListTile(
+                leadingIcon: Icons.north_east_rounded,
+                leadingBg: tokens.dangerBg,
+                leadingColor: tokens.dangerText,
+                title: e.key,
+                subtitle: 'Officer outflow · Credit',
+                trailingAmount: _formatCurrency(e.value),
+                trailingAmountColor: tokens.dangerText,
+              );
+            }).toList(),
+          ),
+        ],
+      );
+    }
+
     final maxLen = displayedInflows.length > displayedOutflows.length ? displayedInflows.length : displayedOutflows.length;
 
     return IcareDataTable(
@@ -4988,7 +5606,9 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Please select an operational branch to view the monthly ledger.',
+                        IcareSpacing.isMobile(context)
+                            ? 'Select a branch first.'
+                            : 'Please select an operational branch to view the monthly ledger.',
                         style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tokens.infoText),
                       ),
                     ),
@@ -5010,7 +5630,9 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'No ledger entries found for $currentBranch in ${DateFormat('MMMM yyyy').format(DateTime(_selectedYear, _selectedMonth, 1))}.',
+                        IcareSpacing.isMobile(context)
+                            ? 'No entries for this month.'
+                            : 'No ledger entries found for $currentBranch in ${DateFormat('MMMM yyyy').format(DateTime(_selectedYear, _selectedMonth, 1))}.',
                         style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tokens.infoText),
                       ),
                     ),
@@ -5021,7 +5643,7 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
               // Top-level Month Summary Cards
               LayoutBuilder(
                 builder: (context, constraints) {
-                  final isWide = constraints.maxWidth > 700;
+                  final isWide = !IcareSpacing.isMobile(context) && constraints.maxWidth > 700;
                   final cardW = isWide ? (constraints.maxWidth - 36) / 4 : (constraints.maxWidth - 12) / 2;
                   final isPos = data.monthClosing >= 0;
                   return Wrap(
@@ -5065,8 +5687,10 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                   );
                 },
               ),
-              const SizedBox(height: 16),
-              MasterCashbookMonthlyAnalyticsSection(rows: data.rows),
+              if (!IcareSpacing.isMobile(context)) ...[
+                const SizedBox(height: 16),
+                MasterCashbookMonthlyAnalyticsSection(rows: data.rows),
+              ],
               const SizedBox(height: 16),
 
               // Export Card
@@ -5096,14 +5720,17 @@ class _MasterCashbookScreenState extends ConsumerState<MasterCashbookScreen> wit
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Monthly Ledger Workbook Export',
+                                IcareSpacing.isMobile(context)
+                                    ? 'Monthly Ledger Export'
+                                    : 'Monthly Ledger Workbook Export',
                                 style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
                               ),
-                              Text(
-                                'Complete 42-column Vault Cash Ledger matrix (.xlsx)',
-                                style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                              if (!IcareSpacing.isMobile(context))
+                                Text(
+                                  'Complete 42-column Vault Cash Ledger matrix (.xlsx)',
+                                  style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                             ],
                           ),
                         ),

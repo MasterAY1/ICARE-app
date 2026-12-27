@@ -15,6 +15,7 @@ import '../../../core/widgets/icare_card.dart';
 import '../../../core/widgets/icare_data_table.dart';
 import '../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../core/widgets/icare_status_badge.dart';
+import '../../../core/theme/icare_spacing.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
 import 'widgets/co_shared_widgets.dart';
 import 'widgets/co_withdrawal_charts.dart';
@@ -206,31 +207,31 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
     {
       'value': 'Client Bank Account (Transfer)',
       'title': 'Client Bank Account (Transfer)',
-      'subtitle': 'Direct electronic wire to client\'s registered bank account',
+      'subtitle': 'Direct bank transfer',
       'icon': Icons.account_balance_rounded,
     },
     {
       'value': 'Loan Repayment / Asset Debt Offset',
       'title': 'Loan Repayment / Debt Offset',
-      'subtitle': 'Non-cash debt settlement directly reducing active loan balance',
+      'subtitle': 'Reduce active loan balance',
       'icon': Icons.published_with_changes_rounded,
     },
     {
       'value': 'Fee Payment from Savings',
       'title': 'Fee Payment from Savings',
-      'subtitle': 'Clear passbook, application, or damage fee shortfalls from savings',
+      'subtitle': 'Settle client fee shortfalls',
       'icon': Icons.receipt_long_rounded,
     },
     {
       'value': 'Another Member or Group Savings',
       'title': 'Another Member or Group Savings',
-      'subtitle': 'Internal non-cash transfer to another member or group account',
+      'subtitle': 'Transfer to another account',
       'icon': Icons.sync_alt_rounded,
     },
     {
       'value': 'LAPS Reserve',
       'title': 'LAPS Protection Reserve',
-      'subtitle': 'Sweep residual savings to Loan Asset Protection Scheme reserve',
+      'subtitle': 'Move to LAPS reserve',
       'icon': Icons.shield_outlined,
     },
   ];
@@ -239,31 +240,31 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
     {
       'value': 'Group Bank Account (Transfer)',
       'title': 'Group Bank Account (Transfer)',
-      'subtitle': 'Direct electronic payout to group\'s official bank account',
+      'subtitle': 'Direct group bank payout',
       'icon': Icons.account_balance_rounded,
     },
     {
       'value': 'Loan Repayment / Asset Debt Offset (Member Debt)',
       'title': 'Member Debt Offset',
-      'subtitle': 'Offset a member\'s overdue or active loan from group savings',
+      'subtitle': 'Offset member loan debt',
       'icon': Icons.published_with_changes_rounded,
     },
     {
       'value': 'Fee Payment from Group Savings',
       'title': 'Fee Payment from Group Savings',
-      'subtitle': 'Clear collective group administrative or passbook fees',
+      'subtitle': 'Settle group admin fees',
       'icon': Icons.receipt_long_rounded,
     },
     {
       'value': 'Another Member or Group Savings',
       'title': 'Reallocate to Another Member/Group',
-      'subtitle': 'Internal non-cash transfer to another member or group account',
+      'subtitle': 'Reallocate to another account',
       'icon': Icons.sync_alt_rounded,
     },
     {
       'value': 'LAPS Reserve (Group Closed)',
       'title': 'LAPS Reserve (Group Closed)',
-      'subtitle': 'Transfer residual group savings to LAPS reserve upon group dissolution',
+      'subtitle': 'Move to LAPS on closure',
       'icon': Icons.shield_outlined,
     },
   ];
@@ -304,7 +305,7 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
 
     if (!isOnline && autoExecuteRequested) {
       _showFlash(
-        'Live server connection is required for immediate authorization and payout. Uncheck immediate authorization to queue a request for later review.',
+        'Live connection required for immediate payout.',
         isSuccess: false,
       );
       return;
@@ -320,7 +321,7 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
         );
         _showFlash(
           offlineRes['message']?.toString() ??
-              'Withdrawal request queued offline for Manager approval. Do not disburse cash until synced and approved.',
+              'Queued offline · Pending Manager approval.',
         );
         onCleared();
         _clearAttemptIdemKey(attemptKey);
@@ -346,7 +347,7 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
           );
           _showFlash(
             offlineRes['message']?.toString() ??
-                'Network interrupted: Withdrawal request queued offline with the same reference for Manager approval.',
+                'Queued offline · Pending Manager approval.',
           );
           onCleared();
           _clearAttemptIdemKey(attemptKey);
@@ -777,9 +778,11 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  isManager
-                      ? 'Approvals, rejections, and immediate bank payouts require a live connection. Offline submissions are queued strictly as unapproved review requests.'
-                      : 'Withdrawal requests entered offline will be queued safely on this device and sent for Manager approval once your connection returns. Do not execute payout yet.',
+                  IcareSpacing.isMobile(context)
+                      ? 'Offline mode · Queued for Manager approval'
+                      : (isManager
+                          ? 'Approvals, rejections, and immediate bank payouts require a live connection. Offline submissions are queued strictly as unapproved review requests.'
+                          : 'Withdrawal requests entered offline will be queued safely on this device and sent for Manager approval once your connection returns. Do not execute payout yet.'),
                   style: TextStyle(fontSize: 11.5, color: tokens.textSecondary, height: 1.35),
                 ),
               ],
@@ -809,8 +812,8 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
       ),
       subtitle: Text(
         isOnline
-            ? 'Authorize and settle immediately without queuing for review.'
-            : 'Unavailable offline. Connect to internet to authorize immediate payout.',
+            ? 'Approve & settle immediately'
+            : 'Requires live connection',
         style: TextStyle(fontSize: 11, color: tokens.textMuted),
       ),
       value: isOnline && value,
@@ -1049,7 +1052,7 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
             // 1. Group & Client Selectors
             LayoutBuilder(
               builder: (context, constraints) {
-                final isNarrow = constraints.maxWidth < 550;
+                final isNarrow = IcareSpacing.isMobile(context);
                 final grpField = DropdownButtonFormField<String>(
                   value: _indGroupFilter,
                   isExpanded: true,
@@ -1935,13 +1938,15 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
                 isExpanded: true,
                 dropdownColor: tokens.surfaceElevated,
                 style: TextStyle(fontSize: 13, color: tokens.textPrimary),
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Payout Settlement Method',
-                  helperText: 'All direct savings payouts settle via Bank Transfer. Physical branch cash outlays are recorded as Office Expenses.',
+                  helperText: IcareSpacing.isMobile(context)
+                      ? null
+                      : 'All direct savings payouts settle via Bank Transfer. Physical branch cash outlays are recorded as Office Expenses.',
                   helperMaxLines: 2,
                   isDense: true,
-                  border: OutlineInputBorder(),
-                  contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  border: const OutlineInputBorder(),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 ),
                 items: const [
                   DropdownMenuItem(value: 'Bank Transfer', child: Text('Direct Bank Transfer Payout')),
@@ -2045,7 +2050,9 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
             ),
             child: Center(
               child: Text(
-                'No LAPS savings records found for payout. LAPS records are created for closed clients and groups.',
+                IcareSpacing.isMobile(context)
+                    ? 'No LAPS records available.'
+                    : 'No LAPS savings records found for payout. LAPS records are created for closed clients and groups.',
                 style: TextStyle(color: tokens.textMuted, fontSize: 13),
               ),
             ),
@@ -2110,17 +2117,17 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
             // 3. Modern 3-Option Payout / Restoration Selector (Rule 10 & 12 compliant)
             LayoutBuilder(
               builder: (context, constraints) {
-                final isNarrow = constraints.maxWidth < 640;
+                final isNarrow = IcareSpacing.isMobile(context);
                 final options = [
                   {
                     'id': 'Bank Transfer',
                     'title': 'Bank Wire',
-                    'subtitle': 'Electronic transfer payout to client account',
+                    'subtitle': 'Direct bank transfer',
                   },
                   {
                     'id': 'Return to Savings',
                     'title': 'Return to Customer Savings',
-                    'subtitle': 'Restore balance to client savings & re-activate account (Zero cash impact)',
+                    'subtitle': 'Restore to savings & reactivate',
                   },
                 ];
 
@@ -2334,7 +2341,9 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'There are no withdrawal requests pending Branch Manager review or authorization.',
+                  IcareSpacing.isMobile(context)
+                      ? 'No pending withdrawal requests.'
+                      : 'There are no withdrawal requests pending Branch Manager review or authorization.',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 13, color: tokens.textMuted),
                 ),
@@ -2429,7 +2438,7 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
                   children: [
                     LayoutBuilder(
                       builder: (context, constraints) {
-                        final isNarrow = constraints.maxWidth < 600;
+                        final isNarrow = IcareSpacing.isMobile(context);
                         final headerLeft = Row(
                           children: [
                             CircleAvatar(
@@ -2774,13 +2783,15 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
           children: [
             LayoutBuilder(
               builder: (context, constraints) {
-                final isNarrow = constraints.maxWidth < 650;
+                final isNarrow = IcareSpacing.isMobile(context);
                 final titleCol = Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('Daily Withdrawals', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: tokens.textPrimary)),
-                    const SizedBox(height: 2),
-                    Text('Review all savings withdrawals, upfront loan fee deductions, and request status for your clients.', style: TextStyle(fontSize: 11, color: tokens.textMuted), softWrap: true),
+                    if (!isNarrow) ...[
+                      const SizedBox(height: 2),
+                      Text('Review all savings withdrawals, upfront loan fee deductions, and request status for your clients.', style: TextStyle(fontSize: 11, color: tokens.textMuted), softWrap: true),
+                    ],
                   ],
                 );
                 final checkboxRow = Row(
@@ -2825,7 +2836,7 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
                 final c5 = _buildMetricTile('LAPS Reserve', CurrencyFormatter.formatNaira(lapsReserved), tokens.isDark ? const Color(0xFFA78BFA) : const Color(0xFF7C3AED));
                 final c6 = _buildMetricTile('Waiting Approval', '$waitCount req (${CurrencyFormatter.formatNaira(waitAmt)})', tokens.dangerText);
 
-                if (constraints.maxWidth >= 900) {
+                if (constraints.maxWidth >= IcareSpacing.breakpointTablet) {
                   return Row(
                     children: [
                       Expanded(child: c1),
@@ -2841,7 +2852,7 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
                       Expanded(child: c6),
                     ],
                   );
-                } else if (constraints.maxWidth >= 500) {
+                } else if (!IcareSpacing.isMobile(context)) {
                   return Column(
                     children: [
                       Row(children: [Expanded(child: c1), const SizedBox(width: 6), Expanded(child: c2), const SizedBox(width: 6), Expanded(child: c3)]),
@@ -2864,22 +2875,24 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
             ),
             const SizedBox(height: 12),
 
-            CoWithdrawalAnalyticsSection(
-              totalWithdrawn: totWithdrawn,
-              loanFeesDeducted: feesDeducted,
-              cashBankPaid: cashBankPaid,
-              debtOffsets: debtOffsets,
-              lapsReserved: lapsReserved,
-              waitingAmount: waitAmt,
-              waitingCount: waitCount,
-              showAll: showAll,
-            ),
-            const SizedBox(height: 12),
+            if (!IcareSpacing.isMobile(context)) ...[
+              CoWithdrawalAnalyticsSection(
+                totalWithdrawn: totWithdrawn,
+                loanFeesDeducted: feesDeducted,
+                cashBankPaid: cashBankPaid,
+                debtOffsets: debtOffsets,
+                lapsReserved: lapsReserved,
+                waitingAmount: waitAmt,
+                waitingCount: waitCount,
+                showAll: showAll,
+              ),
+              const SizedBox(height: 12),
+            ],
 
             // Filters Row
             LayoutBuilder(
               builder: (context, constraints) {
-                final isNarrow = constraints.maxWidth < 650;
+                final isNarrow = IcareSpacing.isMobile(context);
                 final dropdown = DropdownButtonFormField<String>(
                   value: catFilter,
                   isExpanded: true,
@@ -3017,7 +3030,7 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth < 720) {
+        if (IcareSpacing.isMobile(context)) {
           return Column(
             children: records.map((r) {
               final amt = (r['amount'] as num?)?.toDouble() ?? 0.0;
@@ -3030,7 +3043,7 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
               return Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: IcareCard(
-                  padding: const EdgeInsets.all(14),
+                  padding: const EdgeInsets.all(12),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -3187,11 +3200,13 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text("When a loan is disbursed, markup interest and gap fees are automatically deducted from the borrower's savings.", style: TextStyle(fontSize: 11, color: tokens.textMuted), softWrap: true),
-        const SizedBox(height: 8),
+        if (!IcareSpacing.isMobile(context)) ...[
+          Text("When a loan is disbursed, markup interest and gap fees are automatically deducted from the borrower's savings.", style: TextStyle(fontSize: 11, color: tokens.textMuted), softWrap: true),
+          const SizedBox(height: 8),
+        ],
         LayoutBuilder(
           builder: (context, constraints) {
-            if (constraints.maxWidth < 720) {
+            if (IcareSpacing.isMobile(context)) {
               return Column(
                 children: records.map((r) {
                   final uInt = (r['interest_deducted'] as num?)?.toDouble() ?? 0.0;
@@ -3200,7 +3215,7 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 10),
                     child: IcareCard(
-                      padding: const EdgeInsets.all(14),
+                      padding: const EdgeInsets.all(12),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -3221,8 +3236,9 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
                             style: coTabularStyle(fontSize: 11, fontWeight: FontWeight.w500, color: tokens.textMuted),
                           ),
                           const SizedBox(height: 8),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 4,
                             children: [
                               Text('Interest: ${CurrencyFormatter.formatNaira(uInt)}', style: coTabularStyle(fontSize: 11, fontWeight: FontWeight.w500, color: tokens.textSecondary)),
                               Text('Gap: ${CurrencyFormatter.formatNaira(uGap)}', style: coTabularStyle(fontSize: 11, fontWeight: FontWeight.w500, color: tokens.textSecondary)),
@@ -3293,7 +3309,7 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth < 720) {
+        if (IcareSpacing.isMobile(context)) {
           return Column(
             children: records.map((r) {
               final amt = (r['amount'] as num?)?.toDouble() ?? 0.0;
@@ -3301,7 +3317,7 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
               return Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: IcareCard(
-                  padding: const EdgeInsets.all(14),
+                  padding: const EdgeInsets.all(12),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -3437,7 +3453,7 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
           ),
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final isNarrow = constraints.maxWidth < 550;
+              final isNarrow = IcareSpacing.isMobile(context);
               final infoCol = Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -3542,7 +3558,7 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final isNarrow = constraints.maxWidth < 520;
+          final isNarrow = IcareSpacing.isMobile(context);
           final titleRow = Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -3808,7 +3824,7 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final isNarrow = constraints.maxWidth < 460;
+          final isNarrow = IcareSpacing.isMobile(context);
           final info = Row(
             mainAxisSize: MainAxisSize.min,
             children: [

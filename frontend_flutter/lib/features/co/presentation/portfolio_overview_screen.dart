@@ -15,11 +15,13 @@ import '../../../core/auth/auth_state.dart';
 import '../../../core/widgets/icare_card.dart';
 
 import '../../../core/widgets/icare_section_header.dart';
+import '../../../core/widgets/icare_sheet_container.dart';
 
 import '../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../core/widgets/icare_status_badge.dart';
 
 import '../../../core/theme/icare_motion.dart';
+import '../../../core/theme/icare_spacing.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
 
 import '../../../core/errors/app_error_formatter.dart';
@@ -451,7 +453,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isMobile = constraints.maxWidth < 650;
+        final isMobile = IcareSpacing.isMobile(context);
 
         final timeField = _buildDropdown(
           label: 'Time Period',
@@ -979,8 +981,8 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
 
         return LayoutBuilder(
           builder: (context, constraints) {
-            final isMobile = constraints.maxWidth < 900;
-            if (isMobile) {
+            final isCompactLayout = constraints.maxWidth < IcareSpacing.breakpointTablet;
+            if (isCompactLayout) {
               return _buildMobilePortfolioSummary(
                 summary: summary,
                 categorySummary: categorySummary,
@@ -1163,11 +1165,13 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
         tabContent = Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            CoPortfolioAnalyticsSection(
-              summary: summary,
-              categorySummary: categorySummary,
-            ),
-            const SizedBox(height: 16),
+            if (!IcareSpacing.isMobile(context)) ...[
+              CoPortfolioAnalyticsSection(
+                summary: summary,
+                categorySummary: categorySummary,
+              ),
+              const SizedBox(height: 16),
+            ],
             Text('Loan Products & Category Intelligence', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: tokens.textPrimary)),
             const SizedBox(height: 10),
             _buildCategoryIntelligenceCards(categorySummary),
@@ -1996,7 +2000,9 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
               ),
               const SizedBox(height: 4),
               Text(
-                'No surplus collections or complete loan payoffs were recorded in the active period.',
+                IcareSpacing.isMobile(context)
+                    ? 'No payoff or excess records.'
+                    : 'No surplus collections or complete loan payoffs were recorded in the active period.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 12, color: tokens.textMuted),
               ),
@@ -2007,7 +2013,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
 
       return LayoutBuilder(
         builder: (context, constraints) {
-          final isMobile = constraints.maxWidth < 750;
+          final isMobile = IcareSpacing.isMobile(context);
           if (isMobile) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2331,7 +2337,9 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
               ),
               const SizedBox(height: 4),
               Text(
-                'No delinquent loan arrears were recovered during the selected period.',
+                IcareSpacing.isMobile(context)
+                    ? 'No overdue recoveries.'
+                    : 'No delinquent loan arrears were recovered during the selected period.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 12, color: tokens.textMuted),
               ),
@@ -2342,7 +2350,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
 
       return LayoutBuilder(
         builder: (context, constraints) {
-          final isMobile = constraints.maxWidth < 750;
+          final isMobile = IcareSpacing.isMobile(context);
           if (isMobile) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2971,6 +2979,9 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
       totMonthly += (r['Monthly'] as num?)?.toInt() ?? 0;
     }
 
+    final isMobile = IcareSpacing.isMobile(context);
+    final useCardView = isMobile || _matrixCardView;
+
     return Material(
       color: tokens.surface,
       shape: RoundedRectangleBorder(
@@ -2990,32 +3001,33 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            InkWell(
-              onTap: () => setState(() => _matrixCardView = !_matrixCardView),
-              borderRadius: BorderRadius.circular(6),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: _matrixCardView ? tokens.infoBg : tokens.surfaceSubtle,
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: _matrixCardView ? tokens.infoBorder : tokens.borderStrong),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(_matrixCardView ? Icons.table_chart_outlined : Icons.view_agenda_outlined, size: 12, color: tokens.infoText),
-                    const SizedBox(width: 4),
-                    Text(_matrixCardView ? 'Matrix' : 'Cards', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: tokens.infoText)),
-                  ],
+            if (!isMobile)
+              InkWell(
+                onTap: () => setState(() => _matrixCardView = !_matrixCardView),
+                borderRadius: BorderRadius.circular(6),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: _matrixCardView ? tokens.infoBg : tokens.surfaceSubtle,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: _matrixCardView ? tokens.infoBorder : tokens.borderStrong),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(_matrixCardView ? Icons.table_chart_outlined : Icons.view_agenda_outlined, size: 12, color: tokens.infoText),
+                      const SizedBox(width: 4),
+                      Text(_matrixCardView ? 'Matrix' : 'Cards', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: tokens.infoText)),
+                    ],
+                  ),
                 ),
               ),
-            ),
           ],
         ),
         children: [
           Padding(
             padding: const EdgeInsets.all(12),
-            child: _matrixCardView
+            child: useCardView
                 ? Column(
                     children: rows.map((r) {
                       final gName = r['Group Name']?.toString() ?? 'Group';
@@ -3300,7 +3312,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                 onChanged: (val) => setState(() {}),
               );
 
-              if (constraints.maxWidth < 750) {
+              if (IcareSpacing.isMobile(context) || constraints.maxWidth < 750) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -3380,14 +3392,19 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text('No matching client records found for this filter.', style: TextStyle(color: tokens.textMuted)),
+          child: Text(
+            IcareSpacing.isMobile(context)
+                ? 'No matching clients.'
+                : 'No matching client records found for this filter.',
+            style: TextStyle(color: tokens.textMuted),
+          ),
         ),
       );
     }
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isMobile = constraints.maxWidth < 750;
+        final isMobile = IcareSpacing.isMobile(context);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -3841,7 +3858,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isMobile = constraints.maxWidth < 750;
+        final isMobile = IcareSpacing.isMobile(context);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -4527,7 +4544,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth < 750) {
+        if (IcareSpacing.isMobile(context)) {
           return Column(
             children: [
               clientCard,
@@ -4576,7 +4593,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth < 750) {
+        if (IcareSpacing.isMobile(context)) {
           return Column(
             children: loans.map((l) {
               final princ = (l['principal'] as num?)?.toDouble() ?? 0.0;
@@ -4752,7 +4769,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
           else
             LayoutBuilder(
               builder: (context, constraints) {
-                if (constraints.maxWidth < 750) {
+                if (IcareSpacing.isMobile(context)) {
                   return Column(
                     children: visibleReps.map((r) {
                       final isRev = r['is_reversed'] == true;
@@ -5043,7 +5060,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
           const SizedBox(height: 16),
           LayoutBuilder(
             builder: (context, constraints) {
-              if (constraints.maxWidth < 750) {
+              if (IcareSpacing.isMobile(context)) {
                 return Column(
                   children: visibleSavings.map((s) {
                     final dep = (s['deposit'] as num?)?.toDouble() ?? 0.0;
@@ -5245,7 +5262,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
               else
                 LayoutBuilder(
                   builder: (context, constraints) {
-                    if (constraints.maxWidth < 750) {
+                    if (IcareSpacing.isMobile(context)) {
                       return Column(
                         children: compTable.map((m) {
                           final expM = ((m['expected'] ?? m['expected_amount']) as num?)?.toDouble() ?? 0.0;
@@ -5442,7 +5459,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                     child: _isSubmittingStatus ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) : const Text('Transition Status'),
                   );
 
-                  if (constraints.maxWidth < 750) {
+                  if (IcareSpacing.isMobile(context) || constraints.maxWidth < 750) {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -5567,10 +5584,13 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
     String? selectedOfficerId;
     String? selectedGroupId;
 
-    await showIcareDialog(
+    await showIcareAdaptiveSheet<void>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => StatefulBuilder(
+      enablePeekSnap: false,
+      mobileHeightFactor: 0.88,
+      desktopConstraints: const BoxConstraints(maxWidth: 540, maxHeight: 680),
+      builder: (ctx, isDialog) => StatefulBuilder(
         builder: (ctx, setDialogState) {
           final tokens = IcareSurfaceTokens.of(ctx);
           if (isLoadingOptions) {
@@ -5621,256 +5641,243 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
             g['branch_id'].toString().toLowerCase() == selectedBranchId!.toLowerCase()
           ).toList();
 
-          return AlertDialog(
-            backgroundColor: tokens.surfaceElevated,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            title: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: tokens.infoBg,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Icon(Icons.swap_horiz_rounded, color: tokens.infoDot, size: 22),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        isInterBranch ? 'Initiate Inter-Branch Transfer' : 'Reassign Client Portfolio',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: tokens.textPrimary),
-                      ),
-                      Text(clientName, style: TextStyle(fontSize: 12, color: tokens.textMuted)),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            content: SizedBox(
-              width: 500,
-              child: isLoadingOptions
-                  ? const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 40),
-                      child: Center(child: CircularProgressIndicator()),
-                    )
-                  : optionsError != null
-                      ? Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 20),
-                          child: Text('Failed to load transfer options: $optionsError', style: TextStyle(color: tokens.dangerText, fontSize: 13)),
-                        )
-                      : SingleChildScrollView(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                isInterBranch
-                                    ? 'Initiates an inter-branch transfer request requiring Area Manager sign-off. The destination Branch Manager will assign the client to a local Credit Officer and Solidarity Group upon acceptance.'
-                                    : 'Reassigns client and active loan records to another Credit Officer within this branch. Takes effect immediately upon confirmation.',
-                                style: TextStyle(fontSize: 12, color: tokens.textMuted, height: 1.4),
-                              ),
-                              const SizedBox(height: 16),
-
-                              // Destination Branch Dropdown
-                              Text('Destination Branch *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textSecondary)),
-                              const SizedBox(height: 6),
-                              DropdownButtonFormField<String>(
-                                isExpanded: true,
-                                value: branches.any((b) => b['branch_id'] == selectedBranchId) ? selectedBranchId : null,
-                                dropdownColor: tokens.surfaceElevated,
-                                style: TextStyle(fontSize: 13, color: tokens.textPrimary),
-                                decoration: InputDecoration(
-                                  filled: true,
-                                  fillColor: tokens.surfaceSubtle,
-                                  border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                                  enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                  hintText: 'Select destination branch',
-                                  hintStyle: TextStyle(color: tokens.textMuted),
-                                ),
-                                items: branches.map((b) => DropdownMenuItem<String>(
-                                  value: b['branch_id']?.toString(),
-                                  child: Text(
-                                    b['branch_id']?.toString().toLowerCase() == (currentBranchId ?? '').toLowerCase()
-                                        ? '${b['name']} (Current Branch - Intra-Branch)'
-                                        : (b['name']?.toString() ?? 'Branch'),
-                                    style: TextStyle(color: tokens.textPrimary),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                )).toList(),
-                                onChanged: (val) {
-                                  setDialogState(() {
-                                    selectedBranchId = val;
-                                    selectedOfficerId = null;
-                                    selectedGroupId = null;
-                                  });
-                                },
-                              ),
-                              const SizedBox(height: 14),
-
-                              // IF INTER-BRANCH: Show Info Guidance Card (No Destination Officer or Group dropdowns)
-                              if (isInterBranch) ...[
-                                Container(
-                                  padding: const EdgeInsets.all(12),
-                                  decoration: BoxDecoration(
-                                    color: tokens.infoBg,
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(color: tokens.infoBorder),
-                                  ),
-                                  child: Row(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Icon(Icons.info_outline_rounded, color: tokens.infoText, size: 18),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Text(
-                                          'Inter-Branch Relocation Protocol: The receiving Branch Manager will assign the client to an existing local Credit Officer and Solidarity Group in their branch once this transfer is approved by the Area Manager.',
-                                          style: TextStyle(fontSize: 12, color: tokens.infoText, height: 1.4),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(height: 14),
-                              ] else ...[
-                                // INTRA-BRANCH: Destination Credit Officer Dropdown
-                                Text('Destination Credit Officer *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textSecondary)),
-                                const SizedBox(height: 6),
-                                DropdownButtonFormField<String>(
-                                  isExpanded: true,
-                                  value: branchOfficers.any((o) => o['officer_id'] == selectedOfficerId) ? selectedOfficerId : null,
-                                  dropdownColor: tokens.surfaceElevated,
-                                  style: TextStyle(fontSize: 13, color: tokens.textPrimary),
-                                  decoration: InputDecoration(
-                                    filled: true,
-                                    fillColor: tokens.surfaceSubtle,
-                                    border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                                    enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                    hintText: 'Select destination credit officer',
-                                    hintStyle: TextStyle(color: tokens.textMuted),
-                                  ),
-                                  items: branchOfficers.map((o) => DropdownMenuItem<String>(
-                                    value: o['officer_id']?.toString(),
-                                    child: Text(o['name']?.toString() ?? 'Credit Officer', style: TextStyle(color: tokens.textPrimary), overflow: TextOverflow.ellipsis),
-                                  )).toList(),
-                                  onChanged: (val) {
-                                    setDialogState(() => selectedOfficerId = val);
-                                  },
-                                ),
-                                const SizedBox(height: 14),
-
-                                // Destination Solidarity Group Dropdown (Optional)
-                                Text('Destination Solidarity Group (Optional)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textSecondary)),
-                                const SizedBox(height: 6),
-                                DropdownButtonFormField<String>(
-                                  isExpanded: true,
-                                  value: selectedGroupId,
-                                  dropdownColor: tokens.surfaceElevated,
-                                  style: TextStyle(fontSize: 13, color: tokens.textPrimary),
-                                  decoration: InputDecoration(
-                                    filled: true,
-                                    fillColor: tokens.surfaceSubtle,
-                                    border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                                    enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                    hintText: 'Select solidarity group',
-                                    hintStyle: TextStyle(color: tokens.textMuted),
-                                  ),
-                                  items: [
-                                    DropdownMenuItem<String>(
-                                      value: null,
-                                      child: Text('None / Direct Client (Ungrouped)', style: TextStyle(color: tokens.textMuted)),
-                                    ),
-                                    ...branchGroups.map((g) => DropdownMenuItem<String>(
-                                      value: g['group_id']?.toString(),
-                                      child: Text(g['name']?.toString() ?? 'Group', style: TextStyle(color: tokens.textPrimary), overflow: TextOverflow.ellipsis),
-                                    )),
-                                  ],
-                                  onChanged: (val) => setDialogState(() => selectedGroupId = val),
-                                ),
-                                const SizedBox(height: 14),
-                              ],
-
-                              // Transfer Reason
-                              Text('Transfer Reason *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textSecondary)),
-                              const SizedBox(height: 6),
-                              TextField(
-                                controller: reasonCtrl,
-                                maxLines: 2,
-                                style: TextStyle(color: tokens.textPrimary),
-                                decoration: InputDecoration(
-                                  filled: true,
-                                  fillColor: tokens.surfaceSubtle,
-                                  hintText: 'Enter business justification for client portfolio transfer',
-                                  hintStyle: TextStyle(color: tokens.textMuted),
-                                  border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                                  enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('Cancel'),
-              ),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1D4ED8),
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                ),
-                onPressed: (isSubmitting || isLoadingOptions || selectedBranchId == null || (!isInterBranch && selectedOfficerId == null))
-                    ? null
-                    : () async {
-                        final rText = reasonCtrl.text.trim();
-                        if (rText.isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Please provide a reason for the transfer.')),
-                          );
-                          return;
-                        }
-                        setDialogState(() => isSubmitting = true);
-                        try {
-                          final api = ref.read(coApiServiceProvider);
-                          final res = await api.transferClient(
-                            clientId: clientId,
-                            toBranchId: selectedBranchId!,
-                            toOfficerId: isInterBranch ? null : selectedOfficerId,
-                            toGroupId: isInterBranch ? null : selectedGroupId,
-                            reason: rText,
-                          );
-                          if (!ctx.mounted) return;
-                          Navigator.of(ctx).pop();
-                          if (!mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(res['message'] ?? 'Transfer processed successfully!', style: const TextStyle(color: Colors.white)),
-                              backgroundColor: const Color(0xFF15803D),
+          return IcareSheetContainer(
+            isDialog: isDialog,
+            title: isDialog
+                ? (isInterBranch ? 'Initiate Inter-Branch Transfer' : 'Reassign Client Portfolio')
+                : (isInterBranch ? 'Branch Transfer' : 'Reassign Client'),
+            metaLabel: clientName,
+            icon: Icons.swap_horiz_rounded,
+            iconColor: tokens.infoDot,
+            iconBg: tokens.infoBg,
+            onClose: isSubmitting ? () {} : () => Navigator.of(ctx).pop(),
+            showCloseButton: !isSubmitting,
+            body: isLoadingOptions
+                ? const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 40),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                : optionsError != null
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 20),
+                        child: Text('Failed to load transfer options: $optionsError', style: TextStyle(color: tokens.dangerText, fontSize: 13)),
+                      )
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (isDialog) ...[
+                            Text(
+                              isInterBranch
+                                  ? 'Initiates an inter-branch transfer request requiring Area Manager sign-off. The destination Branch Manager will assign the client to a local Credit Officer and Solidarity Group upon acceptance.'
+                                  : 'Reassigns client and active loan records to another Credit Officer within this branch. Takes effect immediately upon confirmation.',
+                              style: TextStyle(fontSize: 12, color: tokens.textMuted, height: 1.4),
                             ),
-                          );
-                          ref.invalidate(portfolioDataProvider);
-                          final code = ref.read(selectedClientCodeProvider);
-                          if (code != null) ref.invalidate(clientDossierDataProvider(code));
-                        } catch (err) {
-                          if (ctx.mounted) {
-                            setDialogState(() => isSubmitting = false);
-                            AppErrorFormatter.showErrorDialog(ctx, err);
-                          }
-                        }
-                      },
-                child: isSubmitting
-                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                    : Text(isInterBranch ? 'Submit for AM Sign-Off' : 'Reassign Client Portfolio'),
+                            const SizedBox(height: 16),
+                          ],
+
+                          // Destination Branch Dropdown
+                          Text('Destination Branch *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textSecondary)),
+                          const SizedBox(height: 6),
+                          DropdownButtonFormField<String>(
+                            isExpanded: true,
+                            value: branches.any((b) => b['branch_id'] == selectedBranchId) ? selectedBranchId : null,
+                            dropdownColor: tokens.surfaceElevated,
+                            style: TextStyle(fontSize: 13, color: tokens.textPrimary),
+                            decoration: InputDecoration(
+                              filled: true,
+                              fillColor: tokens.surfaceSubtle,
+                              border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
+                              enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              hintText: 'Select destination branch',
+                              hintStyle: TextStyle(color: tokens.textMuted),
+                            ),
+                            items: branches.map((b) => DropdownMenuItem<String>(
+                              value: b['branch_id']?.toString(),
+                              child: Text(
+                                b['branch_id']?.toString().toLowerCase() == (currentBranchId ?? '').toLowerCase()
+                                    ? '${b['name']} (Current Branch - Intra-Branch)'
+                                    : (b['name']?.toString() ?? 'Branch'),
+                                style: TextStyle(color: tokens.textPrimary),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            )).toList(),
+                            onChanged: (val) {
+                              setDialogState(() {
+                                selectedBranchId = val;
+                                selectedOfficerId = null;
+                                selectedGroupId = null;
+                              });
+                            },
+                          ),
+                          const SizedBox(height: 14),
+
+                          // IF INTER-BRANCH: Show Info Guidance Card (No Destination Officer or Group dropdowns)
+                          if (isInterBranch) ...[
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: tokens.infoBg,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: tokens.infoBorder),
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Icon(Icons.info_outline_rounded, color: tokens.infoText, size: 18),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      isDialog
+                                          ? 'Inter-Branch Relocation Protocol: The receiving Branch Manager will assign the client to an existing local Credit Officer and Solidarity Group in their branch once this transfer is approved by the Area Manager.'
+                                          : 'Requires AM sign-off; destination BM assigns CO.',
+                                      style: TextStyle(fontSize: 12, color: tokens.infoText, height: 1.4),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                          ] else ...[
+                            // INTRA-BRANCH: Destination Credit Officer Dropdown
+                            Text('Destination Credit Officer *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textSecondary)),
+                            const SizedBox(height: 6),
+                            DropdownButtonFormField<String>(
+                              isExpanded: true,
+                              value: branchOfficers.any((o) => o['officer_id'] == selectedOfficerId) ? selectedOfficerId : null,
+                              dropdownColor: tokens.surfaceElevated,
+                              style: TextStyle(fontSize: 13, color: tokens.textPrimary),
+                              decoration: InputDecoration(
+                                filled: true,
+                                fillColor: tokens.surfaceSubtle,
+                                border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
+                                enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                hintText: 'Select destination credit officer',
+                                hintStyle: TextStyle(color: tokens.textMuted),
+                              ),
+                              items: branchOfficers.map((o) => DropdownMenuItem<String>(
+                                value: o['officer_id']?.toString(),
+                                child: Text(o['name']?.toString() ?? 'Credit Officer', style: TextStyle(color: tokens.textPrimary), overflow: TextOverflow.ellipsis),
+                              )).toList(),
+                              onChanged: (val) {
+                                setDialogState(() => selectedOfficerId = val);
+                              },
+                            ),
+                            const SizedBox(height: 14),
+
+                            // Destination Solidarity Group Dropdown (Optional)
+                            Text('Destination Solidarity Group (Optional)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textSecondary)),
+                            const SizedBox(height: 6),
+                            DropdownButtonFormField<String>(
+                              isExpanded: true,
+                              value: selectedGroupId,
+                              dropdownColor: tokens.surfaceElevated,
+                              style: TextStyle(fontSize: 13, color: tokens.textPrimary),
+                              decoration: InputDecoration(
+                                filled: true,
+                                fillColor: tokens.surfaceSubtle,
+                                border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
+                                enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                hintText: 'Select solidarity group',
+                                hintStyle: TextStyle(color: tokens.textMuted),
+                              ),
+                              items: [
+                                DropdownMenuItem<String>(
+                                  value: null,
+                                  child: Text('None / Direct Client (Ungrouped)', style: TextStyle(color: tokens.textMuted)),
+                                ),
+                                ...branchGroups.map((g) => DropdownMenuItem<String>(
+                                  value: g['group_id']?.toString(),
+                                  child: Text(g['name']?.toString() ?? 'Group', style: TextStyle(color: tokens.textPrimary), overflow: TextOverflow.ellipsis),
+                                )),
+                              ],
+                              onChanged: (val) => setDialogState(() => selectedGroupId = val),
+                            ),
+                            const SizedBox(height: 14),
+                          ],
+
+                          // Transfer Reason
+                          Text('Transfer Reason *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textSecondary)),
+                          const SizedBox(height: 6),
+                          TextField(
+                            controller: reasonCtrl,
+                            maxLines: 2,
+                            style: TextStyle(color: tokens.textPrimary),
+                            decoration: InputDecoration(
+                              filled: true,
+                              fillColor: tokens.surfaceSubtle,
+                              hintText: isDialog
+                                  ? 'Enter business justification for client portfolio transfer'
+                                  : 'Reason for transfer',
+                              hintStyle: TextStyle(color: tokens.textMuted),
+                              border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
+                              enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            ),
+                          ),
+                        ],
+                      ),
+            secondaryAction: OutlinedButton(
+              onPressed: isSubmitting ? null : () => Navigator.of(ctx).pop(),
+              style: IcareSheetContainer.secondaryButtonStyle(tokens, isDialog: isDialog),
+              child: const Text('Cancel'),
+            ),
+            primaryAction: ElevatedButton(
+              style: IcareSheetContainer.primaryButtonStyle(
+                tokens,
+                backgroundColor: const Color(0xFF1D4ED8),
+                isDialog: isDialog,
               ),
-            ],
+              onPressed: (isSubmitting || isLoadingOptions || selectedBranchId == null || (!isInterBranch && selectedOfficerId == null))
+                  ? null
+                  : () async {
+                      final rText = reasonCtrl.text.trim();
+                      if (rText.isEmpty) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Please provide a reason for the transfer.')),
+                        );
+                        return;
+                      }
+                      setDialogState(() => isSubmitting = true);
+                      try {
+                        final api = ref.read(coApiServiceProvider);
+                        final res = await api.transferClient(
+                          clientId: clientId,
+                          toBranchId: selectedBranchId!,
+                          toOfficerId: isInterBranch ? null : selectedOfficerId,
+                          toGroupId: isInterBranch ? null : selectedGroupId,
+                          reason: rText,
+                        );
+                        if (!ctx.mounted) return;
+                        Navigator.of(ctx).pop();
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(res['message'] ?? 'Transfer processed successfully!', style: const TextStyle(color: Colors.white)),
+                            backgroundColor: const Color(0xFF15803D),
+                          ),
+                        );
+                        ref.invalidate(portfolioDataProvider);
+                        final code = ref.read(selectedClientCodeProvider);
+                        if (code != null) ref.invalidate(clientDossierDataProvider(code));
+                      } catch (err) {
+                        if (ctx.mounted) {
+                          setDialogState(() => isSubmitting = false);
+                          AppErrorFormatter.showErrorDialog(ctx, err);
+                        }
+                      }
+                    },
+              child: isSubmitting
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  : Text(
+                      isInterBranch
+                          ? (isDialog ? 'Submit for AM Sign-Off' : 'Submit Request')
+                          : (isDialog ? 'Reassign Client Portfolio' : 'Reassign'),
+                    ),
+            ),
           );
         },
       ),
@@ -5885,7 +5892,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
     final incomingAsync = ref.watch(incomingTransfersProvider);
 
     return IcareCard(
-      padding: EdgeInsets.all(MediaQuery.of(context).size.width < 700 ? 14 : 20),
+      padding: EdgeInsets.all(IcareSpacing.isMobile(context) ? 14 : 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -5907,8 +5914,10 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text('Incoming Client Transfers', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: tokens.textPrimary)),
-                        const SizedBox(height: 2),
-                        Text('Review, accept, and assign incoming clients transferred from other branches to a local Credit Officer and Solidarity Group.', style: TextStyle(fontSize: 12, color: tokens.textMuted)),
+                        if (!IcareSpacing.isMobile(context)) ...[
+                          const SizedBox(height: 2),
+                          Text('Review, accept, and assign incoming clients transferred from other branches to a local Credit Officer and Solidarity Group.', style: TextStyle(fontSize: 12, color: tokens.textMuted)),
+                        ],
                       ],
                     ),
                   ),
@@ -5923,7 +5932,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                 icon: const Icon(Icons.refresh_rounded, size: 16),
                 label: const Text('Refresh'),
               );
-              if (constraints.maxWidth < 520) {
+              if (IcareSpacing.isMobile(context)) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -5967,7 +5976,12 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                       const SizedBox(height: 12),
                       Text('No Pending Incoming Transfers', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: tokens.textSecondary)),
                       const SizedBox(height: 4),
-                      Text('All client transfers assigned to this branch have been accepted and finalized.', style: TextStyle(fontSize: 12, color: tokens.textMuted)),
+                      Text(
+                        IcareSpacing.isMobile(context)
+                            ? 'All transfers accepted.'
+                            : 'All client transfers assigned to this branch have been accepted and finalized.',
+                        style: TextStyle(fontSize: 12, color: tokens.textMuted),
+                      ),
                     ],
                   ),
                 );
@@ -6093,10 +6107,12 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
     String? selectedOfficerId;
     String? selectedGroupId;
 
-    await showIcareDialog(
+    await showIcareAdaptiveSheet<void>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => StatefulBuilder(
+      fitContent: true,
+      desktopConstraints: const BoxConstraints(maxWidth: 500, maxHeight: 580),
+      builder: (ctx, isDialog) => StatefulBuilder(
         builder: (ctx, setDialogState) {
           final tokens = IcareSurfaceTokens.of(ctx);
           if (isLoadingOptions) {
@@ -6127,157 +6143,139 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
             });
           }
 
-          return AlertDialog(
-            backgroundColor: tokens.surfaceElevated,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            title: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: tokens.infoBg,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Icon(Icons.assignment_ind_rounded, color: tokens.infoDot, size: 22),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Accept & Assign Incoming Client', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: tokens.textPrimary)),
-                      Text('$clientName ($clientCode) · From $sourceBranch', style: TextStyle(fontSize: 12, color: tokens.textMuted)),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            content: SizedBox(
-              width: 480,
-              child: isLoadingOptions
-                  ? const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 40),
-                      child: Center(child: CircularProgressIndicator()),
-                    )
-                  : optionsError != null
-                      ? Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 20),
-                          child: Text('Failed to load local options: $optionsError', style: TextStyle(color: tokens.dangerText, fontSize: 13)),
-                        )
-                      : Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
+          return IcareSheetContainer(
+            isDialog: isDialog,
+            title: isDialog ? 'Accept & Assign Incoming Client' : 'Accept Transfer',
+            metaLabel: '$clientName ($clientCode) · From $sourceBranch',
+            icon: Icons.assignment_ind_rounded,
+            iconColor: tokens.infoDot,
+            iconBg: tokens.infoBg,
+            onClose: isSubmitting ? () {} : () => Navigator.of(ctx).pop(),
+            showCloseButton: !isSubmitting,
+            body: isLoadingOptions
+                ? const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 40),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                : optionsError != null
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 20),
+                        child: Text('Failed to load local options: $optionsError', style: TextStyle(color: tokens.dangerText, fontSize: 13)),
+                      )
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (isDialog) ...[
                             Text(
                               'Assign this incoming client to an active Credit Officer and Solidarity Group in your branch to finalize the transfer and update their account ownership.',
                               style: TextStyle(fontSize: 12, color: tokens.textMuted, height: 1.4),
                             ),
                             const SizedBox(height: 16),
-
-                            // Assign Local Credit Officer
-                            Text('Assign Local Credit Officer *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textSecondary)),
-                            const SizedBox(height: 6),
-                            DropdownButtonFormField<String>(
-                              isExpanded: true,
-                              value: officers.any((o) => o['officer_id'] == selectedOfficerId) ? selectedOfficerId : null,
-                              dropdownColor: tokens.surfaceElevated,
-                              style: TextStyle(fontSize: 13, color: tokens.textPrimary),
-                              decoration: InputDecoration(
-                                filled: true,
-                                fillColor: tokens.surfaceSubtle,
-                                border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                                enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                hintText: 'Select Credit Officer',
-                                hintStyle: TextStyle(color: tokens.textMuted),
-                              ),
-                              items: officers.map((o) => DropdownMenuItem<String>(
-                                value: o['officer_id']?.toString(),
-                                child: Text(o['name']?.toString() ?? 'Credit Officer', style: TextStyle(color: tokens.textPrimary), overflow: TextOverflow.ellipsis),
-                              )).toList(),
-                              onChanged: (val) => setDialogState(() => selectedOfficerId = val),
-                            ),
-                            const SizedBox(height: 14),
-
-                            // Assign Local Solidarity Group
-                            Text('Assign Local Solidarity Group (Optional)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textSecondary)),
-                            const SizedBox(height: 6),
-                            DropdownButtonFormField<String>(
-                              isExpanded: true,
-                              value: selectedGroupId,
-                              dropdownColor: tokens.surfaceElevated,
-                              style: TextStyle(fontSize: 13, color: tokens.textPrimary),
-                              decoration: InputDecoration(
-                                filled: true,
-                                fillColor: tokens.surfaceSubtle,
-                                border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                                enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                hintText: 'Select solidarity group',
-                                hintStyle: TextStyle(color: tokens.textMuted),
-                              ),
-                              items: [
-                                DropdownMenuItem<String>(
-                                  value: null,
-                                  child: Text('None / Direct Client (Ungrouped)', style: TextStyle(color: tokens.textMuted)),
-                                ),
-                                ...groups.map((g) => DropdownMenuItem<String>(
-                                  value: g['group_id']?.toString(),
-                                  child: Text(g['name']?.toString() ?? 'Group', style: TextStyle(color: tokens.textPrimary), overflow: TextOverflow.ellipsis),
-                                )),
-                              ],
-                              onChanged: (val) => setDialogState(() => selectedGroupId = val),
-                            ),
                           ],
-                        ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('Cancel'),
-              ),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1D4ED8),
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                ),
-                onPressed: (isSubmitting || isLoadingOptions || selectedOfficerId == null)
-                    ? null
-                    : () async {
-                        setDialogState(() => isSubmitting = true);
-                        try {
-                          final api = ref.read(coApiServiceProvider);
-                          final res = await api.acceptIncomingTransfer(
-                            transferId: transferId,
-                            toOfficerId: selectedOfficerId!,
-                            toGroupId: selectedGroupId,
-                          );
-                          if (!ctx.mounted) return;
-                          Navigator.of(ctx).pop();
-                          if (!mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(res['message'] ?? 'Client accepted and assigned successfully!', style: const TextStyle(color: Colors.white)),
-                              backgroundColor: const Color(0xFF15803D),
+
+                          // Assign Local Credit Officer
+                          Text('Assign Local Credit Officer *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textSecondary)),
+                          const SizedBox(height: 6),
+                          DropdownButtonFormField<String>(
+                            isExpanded: true,
+                            value: officers.any((o) => o['officer_id'] == selectedOfficerId) ? selectedOfficerId : null,
+                            dropdownColor: tokens.surfaceElevated,
+                            style: TextStyle(fontSize: 13, color: tokens.textPrimary),
+                            decoration: InputDecoration(
+                              filled: true,
+                              fillColor: tokens.surfaceSubtle,
+                              border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
+                              enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              hintText: 'Select Credit Officer',
+                              hintStyle: TextStyle(color: tokens.textMuted),
                             ),
-                          );
-                          ref.invalidate(incomingTransfersProvider);
-                          ref.invalidate(portfolioDataProvider);
-                          final code = ref.read(selectedClientCodeProvider);
-                          if (code != null) ref.invalidate(clientDossierDataProvider(code));
-                        } catch (err) {
-                          if (ctx.mounted) {
-                            setDialogState(() => isSubmitting = false);
-                            AppErrorFormatter.showErrorDialog(ctx, err);
-                          }
-                        }
-                      },
-                child: isSubmitting
-                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                    : const Text('Confirm Acceptance & Reassign'),
+                            items: officers.map((o) => DropdownMenuItem<String>(
+                              value: o['officer_id']?.toString(),
+                              child: Text(o['name']?.toString() ?? 'Credit Officer', style: TextStyle(color: tokens.textPrimary), overflow: TextOverflow.ellipsis),
+                            )).toList(),
+                            onChanged: (val) => setDialogState(() => selectedOfficerId = val),
+                          ),
+                          const SizedBox(height: 14),
+
+                          // Assign Local Solidarity Group
+                          Text('Assign Local Solidarity Group (Optional)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textSecondary)),
+                          const SizedBox(height: 6),
+                          DropdownButtonFormField<String>(
+                            isExpanded: true,
+                            value: selectedGroupId,
+                            dropdownColor: tokens.surfaceElevated,
+                            style: TextStyle(fontSize: 13, color: tokens.textPrimary),
+                            decoration: InputDecoration(
+                              filled: true,
+                              fillColor: tokens.surfaceSubtle,
+                              border: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
+                              enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderStrong)),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              hintText: 'Select solidarity group',
+                              hintStyle: TextStyle(color: tokens.textMuted),
+                            ),
+                            items: [
+                              DropdownMenuItem<String>(
+                                value: null,
+                                child: Text('None / Direct Client (Ungrouped)', style: TextStyle(color: tokens.textMuted)),
+                              ),
+                              ...groups.map((g) => DropdownMenuItem<String>(
+                                value: g['group_id']?.toString(),
+                                child: Text(g['name']?.toString() ?? 'Group', style: TextStyle(color: tokens.textPrimary), overflow: TextOverflow.ellipsis),
+                              )),
+                            ],
+                            onChanged: (val) => setDialogState(() => selectedGroupId = val),
+                          ),
+                        ],
+                      ),
+            secondaryAction: OutlinedButton(
+              onPressed: isSubmitting ? null : () => Navigator.of(ctx).pop(),
+              style: IcareSheetContainer.secondaryButtonStyle(tokens, isDialog: isDialog),
+              child: const Text('Cancel'),
+            ),
+            primaryAction: ElevatedButton(
+              style: IcareSheetContainer.primaryButtonStyle(
+                tokens,
+                backgroundColor: const Color(0xFF1D4ED8),
+                isDialog: isDialog,
               ),
-            ],
+              onPressed: (isSubmitting || isLoadingOptions || selectedOfficerId == null)
+                  ? null
+                  : () async {
+                      setDialogState(() => isSubmitting = true);
+                      try {
+                        final api = ref.read(coApiServiceProvider);
+                        final res = await api.acceptIncomingTransfer(
+                          transferId: transferId,
+                          toOfficerId: selectedOfficerId!,
+                          toGroupId: selectedGroupId,
+                        );
+                        if (!ctx.mounted) return;
+                        Navigator.of(ctx).pop();
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(res['message'] ?? 'Client accepted and assigned successfully!', style: const TextStyle(color: Colors.white)),
+                            backgroundColor: const Color(0xFF15803D),
+                          ),
+                        );
+                        ref.invalidate(incomingTransfersProvider);
+                        ref.invalidate(portfolioDataProvider);
+                        final code = ref.read(selectedClientCodeProvider);
+                        if (code != null) ref.invalidate(clientDossierDataProvider(code));
+                      } catch (err) {
+                        if (ctx.mounted) {
+                          setDialogState(() => isSubmitting = false);
+                          AppErrorFormatter.showErrorDialog(ctx, err);
+                        }
+                      }
+                    },
+              child: isSubmitting
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  : Text(isDialog ? 'Confirm Acceptance & Reassign' : 'Confirm & Assign'),
+            ),
           );
         },
       ),
@@ -6314,7 +6312,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
           const SizedBox(height: 16),
           LayoutBuilder(
             builder: (context, constraints) {
-              if (constraints.maxWidth < 750) {
+              if (IcareSpacing.isMobile(context)) {
                 return Column(
                   children: auditTrail.map((a) {
                     return Container(
@@ -6398,6 +6396,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
 
   Widget _buildLoanScheduleSubtab(List<dynamic> loanSchedule) {
     final tokens = IcareSurfaceTokens.of(context);
+    final isMobile = IcareSpacing.isMobile(context);
     final totalInstallments = loanSchedule.length;
     final paidCount = loanSchedule.where((s) => (s['status']?.toString() ?? '').toLowerCase() == 'paid').length;
     final overdueCount = loanSchedule.where((s) => (s['status']?.toString() ?? '').toLowerCase() == 'overdue').length;
@@ -6406,7 +6405,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
     final totRem = loanSchedule.fold<double>(0.0, (sum, s) => sum + ((s['remaining_due'] as num?)?.toDouble() ?? 0.0));
 
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: EdgeInsets.all(isMobile ? 12 : 20),
       decoration: BoxDecoration(
         color: tokens.surface,
         borderRadius: BorderRadius.circular(8),
@@ -6427,25 +6426,174 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
               ),
             ],
           ),
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              SizedBox(width: 155, child: _buildSmallMetricCard('Installments', '$totalInstallments Total ($paidCount Paid)', tokens.infoDot)),
-              SizedBox(width: 155, child: _buildSmallMetricCard('Overdue Items', '$overdueCount Overdue', overdueCount > 0 ? tokens.dangerDot : tokens.brandPrimary)),
-              SizedBox(width: 175, child: _buildSmallMetricCard('Scheduled Total', CurrencyFormatter.formatNaira(totDue), tokens.textPrimary)),
-              SizedBox(width: 175, child: _buildSmallMetricCard('Paid to Date', CurrencyFormatter.formatNaira(totPaid), tokens.brandPrimary)),
-              SizedBox(width: 175, child: _buildSmallMetricCard('Remaining Due', CurrencyFormatter.formatNaira(totRem), totRem > 0 ? tokens.dangerDot : tokens.brandPrimary)),
-            ],
-          ),
-          const SizedBox(height: 16),
+          SizedBox(height: isMobile ? 12 : 16),
+          if (isMobile)
+            Column(
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: _buildSmallMetricCard('Installments', '$totalInstallments ($paidCount Paid)', tokens.infoDot)),
+                    const SizedBox(width: 8),
+                    Expanded(child: _buildSmallMetricCard('Overdue', '$overdueCount Items', overdueCount > 0 ? tokens.dangerDot : tokens.brandPrimary)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(child: _buildSmallMetricCard('Scheduled', CurrencyFormatter.formatNaira(totDue), tokens.textPrimary)),
+                    const SizedBox(width: 8),
+                    Expanded(child: _buildSmallMetricCard('Paid to Date', CurrencyFormatter.formatNaira(totPaid), tokens.brandPrimary)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: _buildSmallMetricCard('Remaining Due', CurrencyFormatter.formatNaira(totRem), totRem > 0 ? tokens.dangerDot : tokens.brandPrimary),
+                ),
+              ],
+            )
+          else
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                SizedBox(width: 155, child: _buildSmallMetricCard('Installments', '$totalInstallments Total ($paidCount Paid)', tokens.infoDot)),
+                SizedBox(width: 155, child: _buildSmallMetricCard('Overdue Items', '$overdueCount Overdue', overdueCount > 0 ? tokens.dangerDot : tokens.brandPrimary)),
+                SizedBox(width: 175, child: _buildSmallMetricCard('Scheduled Total', CurrencyFormatter.formatNaira(totDue), tokens.textPrimary)),
+                SizedBox(width: 175, child: _buildSmallMetricCard('Paid to Date', CurrencyFormatter.formatNaira(totPaid), tokens.brandPrimary)),
+                SizedBox(width: 175, child: _buildSmallMetricCard('Remaining Due', CurrencyFormatter.formatNaira(totRem), totRem > 0 ? tokens.dangerDot : tokens.brandPrimary)),
+              ],
+            ),
+          const SizedBox(height: 14),
           if (loanSchedule.isEmpty)
             Center(
               child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text('No repayment schedule records found for this client.', style: TextStyle(color: tokens.textMuted)),
+                padding: EdgeInsets.all(isMobile ? 16 : 24),
+                child: Text(
+                  isMobile
+                      ? 'No schedule records.'
+                      : 'No repayment schedule records found for this client.',
+                  style: TextStyle(color: tokens.textMuted),
+                ),
               ),
+            )
+          else if (isMobile)
+            Column(
+              children: loanSchedule.map((row) {
+                final st = row['status']?.toString() ?? 'Pending';
+                final stLower = st.toLowerCase();
+                Color badgeBg = tokens.surfaceSubtle;
+                Color badgeFg = tokens.textSecondary;
+                if (stLower == 'paid') {
+                  badgeBg = tokens.successBg;
+                  badgeFg = tokens.successText;
+                } else if (stLower == 'overdue') {
+                  badgeBg = tokens.dangerBg;
+                  badgeFg = tokens.dangerText;
+                } else if (stLower == 'partial') {
+                  badgeBg = tokens.warningBg;
+                  badgeFg = tokens.warningText;
+                }
+                final totalDue = (row['total_due'] as num?)?.toDouble() ?? 0.0;
+                final paid = (row['paid_amount'] as num?)?.toDouble() ?? 0.0;
+                final rem = (row['remaining_due'] as num?)?.toDouble() ?? 0.0;
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: tokens.surfaceSubtle,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: tokens.borderSubtle),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '#${row['installment_number'] ?? ''} · ${row['product_name']?.toString() ?? 'Loan'}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Due ${row['due_date']?.toString() ?? ''}',
+                                  style: TextStyle(fontSize: 11, color: tokens.textMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                CurrencyFormatter.formatNaira(totalDue),
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: tokens.textPrimary,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(color: badgeBg, borderRadius: BorderRadius.circular(10)),
+                                child: Text(st, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: badgeFg)),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Flexible(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                'Paid: ${CurrencyFormatter.formatNaira(paid)}',
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: tokens.brandPrimary,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerRight,
+                              child: Text(
+                                'Rem: ${CurrencyFormatter.formatNaira(rem)}',
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: rem > 0 ? tokens.dangerText : tokens.brandPrimary,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
             )
           else
             CoControlledHorizontalScroll(
@@ -6522,7 +6670,12 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
           border: Border.all(color: tokens.borderSubtle),
         ),
         child: Center(
-          child: Text('No behavioral risk rating telemetry available yet for this client.', style: TextStyle(color: tokens.textMuted)),
+          child: Text(
+            IcareSpacing.isMobile(context)
+                ? 'No risk rating data.'
+                : 'No behavioral risk rating telemetry available yet for this client.',
+            style: TextStyle(color: tokens.textMuted),
+          ),
         ),
       );
     }
@@ -6734,10 +6887,11 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
                     'Permanent Borrower Credit History',
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: tokens.textPrimary),
                   ),
-                  Text(
-                    'Cumulative repayment track record across all prior and current loans',
-                    style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
-                  ),
+                  if (!IcareSpacing.isMobile(context))
+                    Text(
+                      'Cumulative repayment track record across all prior and current loans',
+                      style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                    ),
                 ],
               ),
               IcareStatusBadge(

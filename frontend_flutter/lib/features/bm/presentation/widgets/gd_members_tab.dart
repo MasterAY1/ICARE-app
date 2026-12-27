@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/icare_card.dart';
@@ -61,7 +62,7 @@ class _GdMembersTabState extends ConsumerState<GdMembersTab> {
         onRetry: () => ref.invalidate(membersDirectoryListProvider),
       ),
       data: (data) {
-        final isMobile = MediaQuery.sizeOf(context).width < 760;
+        final isMobile = IcareSpacing.isMobile(context);
         final lc = data.lifecycleSummary;
         final canWrite = !widget.isReadOnly && !data.isReadOnly;
 

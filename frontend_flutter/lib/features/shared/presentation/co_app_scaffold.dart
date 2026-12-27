@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:animations/animations.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:motor/motor.dart';
@@ -11,6 +12,7 @@ import '../../../core/offline/connectivity_service.dart';
 import '../../../core/offline/offline_sync_manager.dart';
 import '../../../core/offline/offline_database_service.dart';
 import '../../../core/theme/icare_motion.dart';
+import '../../../core/theme/icare_spacing.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
 import '../../../core/theme/theme_controller.dart';
 import '../../../core/utils/currency_formatter.dart';
@@ -666,148 +668,216 @@ class CoAppScaffold extends ConsumerWidget {
 
 
     final screenWidth = MediaQuery.of(context).size.width;
-    final isDesktop = screenWidth >= 900;
-    final isMobile = screenWidth < 600;
+    final isDesktop = screenWidth >= IcareSpacing.breakpointTablet;
+    final isMobile = screenWidth < IcareSpacing.breakpointMobile;
     final compact = ref.watch(themeControllerProvider).compactDensity;
-    final contentPadding = screenWidth < 600
-        ? EdgeInsets.symmetric(horizontal: compact ? 10 : 14, vertical: compact ? 10 : 14)
-        : (screenWidth < 900
+    final contentPadding = isMobile
+        ? EdgeInsets.symmetric(horizontal: compact ? 10 : 12, vertical: compact ? 8 : 10)
+        : (screenWidth < IcareSpacing.breakpointTablet
             ? EdgeInsets.all(compact ? 14 : 20)
             : EdgeInsets.all(compact ? 20 : 28));
+    final mobileBranchSubLabel = _formatBranchLocation(
+      branchName,
+      isAdmin: isAdmin || isDirector,
+      isHeadOfficeOrArea: isHeadOfficeOrArea,
+      headOfficeUnitName: hoUnitName,
+    );
 
-    return Scaffold(
+    Future<void> runManualRefresh() async {
+      IcareFluidMotion.lightImpactHaptic(
+        ref.read(themeControllerProvider).hapticsEnabled,
+      );
+      await _triggerPageRefresh(
+        ref,
+        resolvedPage,
+        isBm,
+        isAm,
+        isAdmin: isAdmin,
+        isDirector: isDirector,
+        isAuditor: isAuditor,
+        isHr: isHr,
+        isAccountManager: isAccountManager,
+        isProcurement: isProcurement,
+      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Row(
+              children: [
+                Icon(Icons.check_circle_outline, color: Colors.white, size: 16),
+                SizedBox(width: 8),
+                Text('Page data refreshed.', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              ],
+            ),
+            backgroundColor: Color(0xFF065F46),
+            duration: Duration(seconds: 2),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    }
+
+    return _ScrollAwareMobileShell(
+      enabled: isMobile,
+      builder: (shellCtx, isMobileScrolled) => Scaffold(
       backgroundColor: tokens.canvas,
       appBar: isDesktop
           ? null
           : AppBar(
-              backgroundColor: tokens.isDark ? tokens.brandPrimaryDark : tokens.brandPrimary,
+              backgroundColor: isMobile
+                  ? tokens.canvas
+                  : (tokens.isDark ? tokens.brandPrimaryDark : tokens.brandPrimary),
+              surfaceTintColor: Colors.transparent,
               elevation: 0,
               scrolledUnderElevation: 0,
+              systemOverlayStyle: isMobile
+                  ? (tokens.isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+                  : SystemUiOverlayStyle.light,
+              bottom: isMobile
+                  ? PreferredSize(
+                      preferredSize: const Size.fromHeight(1),
+                      child: AnimatedContainer(
+                        duration: IcareMotion.resolve(context, IcareMotion.fast),
+                        height: 0.8,
+                        color: isMobileScrolled
+                            ? tokens.borderSubtle.withValues(alpha: tokens.isDark ? 0.85 : 0.9)
+                            : Colors.transparent,
+                      ),
+                    )
+                  : null,
               leadingWidth: 44,
               leading: Builder(
                 builder: (ctx) => IconButton(
-                  icon: const Icon(Icons.menu, color: Colors.white),
+                  icon: Icon(
+                    isMobile ? Icons.menu_rounded : Icons.menu,
+                    color: isMobile ? tokens.textPrimary : Colors.white,
+                  ),
                   onPressed: () => Scaffold.of(ctx).openDrawer(),
                   tooltip: 'Open Menu',
                 ),
               ),
               titleSpacing: 0,
-              title: Row(
-                children: [
-                  ClipOval(
-                    child: Image.asset(
-                      'assets/icare_logo.png',
-                      width: 24,
-                      height: 24,
-                      fit: BoxFit.contain,
-                      errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  const Text(
-                    'ICARE',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.4,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: badgeColor,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        roleBadge,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w700,
+              title: isMobile
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _mobilePageTitle(resolvedPage),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: tokens.textPrimary,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.3,
+                            height: 1.15,
+                          ),
                         ),
-                      ),
+                        Text(
+                          mobileBranchSubLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: tokens.textMuted,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                            height: 1.15,
+                          ),
+                        ),
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        ClipOval(
+                          child: Image.asset(
+                            'assets/icare_logo.png',
+                            width: 24,
+                            height: 24,
+                            fit: BoxFit.contain,
+                            errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        const Text(
+                          'ICARE',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.4,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: badgeColor,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              roleBadge,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ],
-              ),
               actions: [
-                // 1. Online / Offline Pill (Interactive Tap-to-Check)
+                // 1. Online / Offline Indicator (Compact Dot on Mobile, Pill on Tablet)
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 2),
-                  child: _buildOnlineStatusPill(
-                    context: context,
-                    ref: ref,
-                    activePage: resolvedPage,
-                    isBm: isBm,
-                    isAm: isAm,
-                    isAdmin: isAdmin,
-                    isDirector: isDirector,
-                    isAuditor: isAuditor,
-                    isHr: isHr,
-                    isAccountManager: isAccountManager,
-                    isProcurement: isProcurement,
+                  padding: EdgeInsets.symmetric(
+                    vertical: isMobile ? 0 : 13,
+                    horizontal: isMobile ? 4 : 2,
                   ),
-                ),
-
-                // 2. Explicit Refresh Action Button
-                IconButton(
-                  icon: const Icon(Icons.refresh, size: 19, color: Colors.white),
-                  tooltip: 'Refresh Page',
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                  style: IconButton.styleFrom(
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    minimumSize: const Size(32, 32),
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                  ),
-                  onPressed: () async {
-                    IcareFluidMotion.lightImpactHaptic(
-                      ref.read(themeControllerProvider).hapticsEnabled,
-                    );
-                    await _triggerPageRefresh(
-                      ref,
-                      resolvedPage,
-                      isBm,
-                      isAm,
+                  child: Center(
+                    child: _buildOnlineStatusPill(
+                      context: context,
+                      ref: ref,
+                      activePage: resolvedPage,
+                      isBm: isBm,
+                      isAm: isAm,
                       isAdmin: isAdmin,
                       isDirector: isDirector,
                       isAuditor: isAuditor,
                       isHr: isHr,
                       isAccountManager: isAccountManager,
                       isProcurement: isProcurement,
-                    );
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).hideCurrentSnackBar();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Row(
-                            children: [
-                              Icon(Icons.check_circle_outline, color: Colors.white, size: 16),
-                              SizedBox(width: 8),
-                              Text('Page data refreshed.', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                            ],
-                          ),
-                          backgroundColor: Color(0xFF065F46),
-                          duration: Duration(seconds: 2),
-                          behavior: SnackBarBehavior.floating,
-                        ),
-                      );
-                    }
-                  },
+                      compactMobile: isMobile,
+                    ),
+                  ),
                 ),
 
-                // 2. Outbox Pending Badge & Sync Action
+                // 2. Explicit Refresh Action Button (Tablet; mobile uses pull-to-refresh + Drawer)
+                if (!isMobile)
+                  IconButton(
+                    icon: const Icon(Icons.refresh, size: 19, color: Colors.white),
+                    tooltip: 'Refresh Page',
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                    style: IconButton.styleFrom(
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      minimumSize: const Size(32, 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                    ),
+                    onPressed: runManualRefresh,
+                  ),
+
+                // 3. Outbox Pending Badge & Sync Action (hidden when 0)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 2),
                   child: _buildOutboxSyncBadge(context, ref),
                 ),
 
-                // 3. User Avatar Pill / Direct Profile & Settings Trigger
+                // 4. User Avatar Pill / Direct Profile & Settings Trigger
                 Padding(
                   padding: const EdgeInsets.only(left: 4, right: 10),
                   child: Tooltip(
@@ -816,9 +886,9 @@ class CoAppScaffold extends ConsumerWidget {
                       fullName: displayName,
                       avatarUrl: user.avatarUrl,
                       size: 32,
-                      backgroundColor: tokens.brandPrimaryLight,
-                      borderColor: tokens.brandAccent.withValues(alpha: 0.75),
-                      borderWidth: 1.4,
+                      backgroundColor: isMobile ? tokens.brandPrimary : tokens.brandPrimaryLight,
+                      borderColor: isMobile ? tokens.borderSubtle : tokens.brandAccent.withValues(alpha: 0.75),
+                      borderWidth: isMobile ? 1.2 : 1.4,
                       onTap: () {
                         ref.read(activeCoPageProvider.notifier).state = 'Settings & Profile';
                       },
@@ -846,6 +916,7 @@ class CoAppScaffold extends ConsumerWidget {
                 isHoOversight: isAdmin || isDirector || isAuditor || isAccountManager,
                 isHeadOfficeOrArea: isHeadOfficeOrArea,
                 headOfficeUnitName: hoUnitName,
+                onRefresh: runManualRefresh,
               ),
             ),
       bottomNavigationBar: isDesktop
@@ -866,12 +937,13 @@ class CoAppScaffold extends ConsumerWidget {
             ),
       body: Column(
         children: [
-          // 1. Top Accent Running Bar
-          Container(
-            height: 3.0,
-            width: double.infinity,
-            color: tokens.brandPrimary,
-          ),
+          // 1. Top Accent Running Bar (Desktop & Tablet only; hidden on mobile)
+          if (!isMobile)
+            Container(
+              height: 3.0,
+              width: double.infinity,
+              color: tokens.brandPrimary,
+            ),
 
           // 2. Main Body (Sidebar + Content Area)
           Expanded(
@@ -1003,8 +1075,8 @@ class CoAppScaffold extends ConsumerWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // Welcome Banner
-                          if (resolvedPage != 'Settings & Profile' && (!isMobile || resolvedPage != 'Dashboard')) ...[
+                          // Welcome Banner (Desktop & Tablet only; hidden on mobile so content starts immediately)
+                          if (resolvedPage != 'Settings & Profile' && !isMobile) ...[
                             _buildWelcomeBanner(
                               context,
                               displayName,
@@ -1041,6 +1113,7 @@ class CoAppScaffold extends ConsumerWidget {
           ),
         ],
       ),
+    ),
     );
   }
 
@@ -1089,9 +1162,9 @@ class CoAppScaffold extends ConsumerWidget {
     } else if (isBm) {
       destinations = [
         (key: 'Dashboard', shortLabel: 'Dashboard', icon: Icons.dashboard_outlined, activeIcon: Icons.dashboard),
-        (key: 'Portfolio', shortLabel: 'Portfolio', icon: Icons.folder_shared_outlined, activeIcon: Icons.folder_shared),
         (key: 'Master Cashbook', shortLabel: 'Cashbook', icon: Icons.account_balance_outlined, activeIcon: Icons.account_balance),
-        (key: 'User Management', shortLabel: 'Users', icon: Icons.people_alt_outlined, activeIcon: Icons.people_alt),
+        (key: 'Stock Inventory', shortLabel: 'Stock', icon: Icons.inventory_2_outlined, activeIcon: Icons.inventory_2),
+        (key: 'Portfolio', shortLabel: 'Portfolio', icon: Icons.folder_shared_outlined, activeIcon: Icons.folder_shared),
         (key: 'Reports & Export', shortLabel: 'Reports', icon: Icons.analytics_outlined, activeIcon: Icons.analytics),
       ];
     } else if (isAm) {
@@ -1105,9 +1178,9 @@ class CoAppScaffold extends ConsumerWidget {
     } else {
       destinations = [
         (key: 'Dashboard', shortLabel: 'Dashboard', icon: Icons.dashboard_outlined, activeIcon: Icons.dashboard),
-        (key: 'Loan Origination', shortLabel: 'Origination', icon: Icons.person_add_alt_1_outlined, activeIcon: Icons.person_add_alt_1),
         (key: 'Collections', shortLabel: 'Collections', icon: Icons.payments_outlined, activeIcon: Icons.payments),
-        (key: 'Withdrawal Operations', shortLabel: 'Withdrawals', icon: Icons.currency_exchange_outlined, activeIcon: Icons.currency_exchange),
+        (key: 'CO Cashbook', shortLabel: 'Cashbook', icon: Icons.account_balance_wallet_outlined, activeIcon: Icons.account_balance_wallet),
+        (key: 'Loan Origination', shortLabel: 'Origination', icon: Icons.person_add_alt_1_outlined, activeIcon: Icons.person_add_alt_1),
         (key: 'Portfolio', shortLabel: 'Portfolio', icon: Icons.folder_shared_outlined, activeIcon: Icons.folder_shared),
       ];
     }
@@ -1117,73 +1190,109 @@ class CoAppScaffold extends ConsumerWidget {
     if (availableDests.isEmpty) return const SizedBox.shrink();
 
     final activeThemeColor = tokens.brandPrimary;
-    final activeBgColor = tokens.brandSoftBg;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final hMargin = screenWidth < 380 ? 8.0 : 12.0;
 
-    return Container(
-      decoration: BoxDecoration(
-        color: tokens.surface,
-        border: Border(top: BorderSide(color: tokens.borderSubtle, width: 1)),
-        boxShadow: [
-          BoxShadow(
-            color: tokens.isDark ? const Color(0x30000000) : const Color(0x0C0F172A),
-            blurRadius: 10,
-            offset: const Offset(0, -3),
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(hMargin, 4, hMargin, 8),
+        child: Container(
+          decoration: BoxDecoration(
+            color: tokens.isDark ? tokens.surfaceElevated : tokens.surface,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(
+              color: tokens.borderSubtle.withValues(alpha: 0.75),
+              width: 0.8,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: tokens.isDark ? const Color(0x4D000000) : const Color(0x140F172A),
+                blurRadius: 20,
+                offset: const Offset(0, 6),
+              ),
+              BoxShadow(
+                color: tokens.isDark ? const Color(0x26000000) : const Color(0x0A0F172A),
+                blurRadius: 4,
+                offset: const Offset(0, 1),
+              ),
+            ],
           ),
-        ],
-      ),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: availableDests.map((dest) {
-              final isSelected = activePage == dest.key;
-              return Expanded(
-                child: InkWell(
-                  onTap: () => _selectPage(ref, dest.key),
-                  borderRadius: BorderRadius.circular(10),
-                  child: AnimatedContainer(
-                    duration: IcareFluidMotion.resolveDuration(context, IcareFluidMotion.microDuration),
-                    curve: IcareFluidMotion.standardCurve,
-                    padding: const EdgeInsets.symmetric(vertical: 5),
-                    decoration: BoxDecoration(
-                      color: isSelected ? activeBgColor : Colors.transparent,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        SingleMotionBuilder(
-                          value: isSelected ? 1.0 : 0.94,
-                          motion: IcareFluidMotion.resolve(context, IcareFluidMotion.snappySpring),
-                          builder: (_, scale, iconChild) => Transform.scale(
-                            scale: scale,
-                            child: iconChild,
-                          ),
-                          child: Icon(
-                            isSelected ? dest.activeIcon : dest.icon,
-                            size: 22,
-                            color: isSelected ? activeThemeColor : tokens.textMuted,
-                          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: availableDests.map((dest) {
+                final isSelected = activePage == dest.key;
+                return Expanded(
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: () {
+                        IcareFluidMotion.lightImpactHaptic(
+                          ref.read(themeControllerProvider).hapticsEnabled,
+                        );
+                        _selectPage(ref, dest.key);
+                      },
+                      borderRadius: BorderRadius.circular(18),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 48),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            AnimatedContainer(
+                              duration: IcareFluidMotion.resolveDuration(
+                                context,
+                                IcareFluidMotion.tabDuration,
+                              ),
+                              curve: IcareFluidMotion.standardCurve,
+                              width: isSelected ? 52 : 32,
+                              height: 32,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? activeThemeColor.withValues(alpha: tokens.isDark ? 0.24 : 0.13)
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: SingleMotionBuilder(
+                                value: isSelected ? 1.0 : 0.94,
+                                motion: IcareFluidMotion.resolve(
+                                  context,
+                                  IcareFluidMotion.snappySpring,
+                                ),
+                                builder: (_, scale, iconChild) => Transform.scale(
+                                  scale: scale,
+                                  child: iconChild,
+                                ),
+                                child: Icon(
+                                  isSelected ? dest.activeIcon : dest.icon,
+                                  size: 21,
+                                  color: isSelected ? activeThemeColor : tokens.textMuted,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              dest.shortLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                letterSpacing: -0.1,
+                                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                                color: isSelected ? activeThemeColor : tokens.textMuted,
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 3),
-                        Text(
-                          dest.shortLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                            color: isSelected ? activeThemeColor : tokens.textMuted,
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
-                ),
-              );
-            }).toList(),
+                );
+              }).toList(),
+            ),
           ),
         ),
       ),
@@ -1208,6 +1317,52 @@ class CoAppScaffold extends ConsumerWidget {
     return '$clean Branch';
   }
 
+  static String _mobilePageTitle(String activePage) {
+    switch (activePage) {
+      case 'Dashboard':
+        return 'Dashboard';
+      case 'Collections':
+        return 'Collections';
+      case 'CO Cashbook':
+      case 'Master Cashbook':
+        return 'Cashbook';
+      case 'Loan Origination':
+        return 'Origination';
+      case 'Withdrawal Operations':
+        return 'Withdrawals';
+      case 'Portfolio':
+        return 'Portfolio';
+      case 'Overdues & Recoveries':
+        return 'Overdues';
+      case 'Stock Inventory':
+        return 'Stock';
+      case 'Groups & Members':
+        return 'Groups';
+      case 'User Management':
+        return 'Staff';
+      case 'Audit Ledger':
+      case 'Audit Center':
+        return 'Audit';
+      case 'Reports & Export':
+      case 'Reports':
+        return 'Reports';
+      case 'System Control':
+        return 'System';
+      case 'Asset & Procurement':
+        return 'Assets';
+      case 'Branch Onboarding':
+        return 'Onboarding';
+      case 'B/F Cutover Workbench':
+        return 'Cutover';
+      case 'Workforce Logs':
+        return 'Logs';
+      case 'Settings & Profile':
+        return 'Settings';
+      default:
+        return activePage;
+    }
+  }
+
   /// Modern Drawer Navigation
   Widget _buildDrawerContent(
     BuildContext context,
@@ -1224,6 +1379,7 @@ class CoAppScaffold extends ConsumerWidget {
     required bool isHoOversight,
     bool isHeadOfficeOrArea = false,
     String headOfficeUnitName = '',
+    VoidCallback? onRefresh,
   }) {
     final tokens = IcareSurfaceTokens.of(context);
     return Column(
@@ -1403,6 +1559,30 @@ class CoAppScaffold extends ConsumerWidget {
           ),
           child: Column(
             children: [
+              if (onRefresh != null) ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: tokens.surface,
+                      foregroundColor: tokens.textPrimary,
+                      side: BorderSide(color: tokens.borderStrong),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                    ),
+                    icon: Icon(Icons.refresh, size: 16, color: tokens.brandPrimary),
+                    label: const Text(
+                      'Refresh Data',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                    ),
+                    onPressed: () {
+                      Navigator.of(context).pop();
+                      onRefresh();
+                    },
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
@@ -1453,12 +1633,72 @@ class CoAppScaffold extends ConsumerWidget {
     bool isHr = false,
     bool isAccountManager = false,
     bool isProcurement = false,
+    bool compactMobile = false,
   }) {
     return Consumer(
       builder: (context, ref, child) {
         final isOnline = ref.watch(isOnlineProvider);
+        final tokens = IcareSurfaceTokens.of(context);
+        final Widget pillChild = (compactMobile && isOnline)
+            ? Tooltip(
+                message: 'Online · Tap to verify',
+                child: Container(
+                  width: 32,
+                  height: 32,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: tokens.successBg,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: tokens.successBorder.withValues(alpha: 0.55),
+                      width: 0.75,
+                    ),
+                  ),
+                  child: Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: tokens.successDot,
+                    ),
+                  ),
+                ),
+              )
+            : Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: isOnline ? const Color(0xFF065F46) : const Color(0xFF92400E),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: isOnline ? const Color(0xFFA7F3D0) : const Color(0xFFFDE68A),
+                    width: 0.8,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: isOnline ? const Color(0xFF34D399) : const Color(0xFFFBBF24),
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      isOnline ? 'Online' : 'Offline',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              );
         return InkWell(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(compactMobile && isOnline ? 16 : 12),
           onTap: () async {
             IcareFluidMotion.lightImpactHaptic(
               ref.read(themeControllerProvider).hapticsEnabled,
@@ -1476,9 +1716,12 @@ class CoAppScaffold extends ConsumerWidget {
                         size: 16,
                       ),
                       const SizedBox(width: 8),
-                      Text(
-                        connected ? 'Connection verified online. Synchronizing...' : 'No internet detected. Working in offline mode.',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      Expanded(
+                        child: Text(
+                          connected ? 'Online · Syncing data' : 'Offline mode · Working locally',
+                          softWrap: true,
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
                       ),
                     ],
                   ),
@@ -1504,39 +1747,7 @@ class CoAppScaffold extends ConsumerWidget {
               );
             }
           },
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: isOnline ? const Color(0xFF065F46) : const Color(0xFF92400E),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: isOnline ? const Color(0xFFA7F3D0) : const Color(0xFFFDE68A),
-                width: 0.8,
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 6,
-                  height: 6,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: isOnline ? const Color(0xFF34D399) : const Color(0xFFFBBF24),
-                  ),
-                ),
-                const SizedBox(width: 5),
-                Text(
-                  isOnline ? 'Online' : 'Offline',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-          ),
+          child: pillChild,
         );
       },
     );
@@ -3091,6 +3302,59 @@ class _SyncDialogState extends ConsumerState<_SyncDialog> {
           label: const Text('Sync Now', style: TextStyle(fontWeight: FontWeight.bold)),
         ),
       ],
+    );
+  }
+}
+
+class _ScrollAwareMobileShell extends StatefulWidget {
+  final bool enabled;
+  final Widget Function(BuildContext context, bool isScrolled) builder;
+
+  const _ScrollAwareMobileShell({
+    required this.enabled,
+    required this.builder,
+  });
+
+  @override
+  State<_ScrollAwareMobileShell> createState() => _ScrollAwareMobileShellState();
+}
+
+class _ScrollAwareMobileShellState extends State<_ScrollAwareMobileShell> {
+  bool _isScrolled = false;
+
+  @override
+  void didUpdateWidget(covariant _ScrollAwareMobileShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled && _isScrolled) {
+      _isScrolled = false;
+    }
+  }
+
+  bool _handleScroll(ScrollNotification notification) {
+    if (!widget.enabled) return false;
+    if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
+    if (notification is! ScrollUpdateNotification &&
+        notification is! ScrollEndNotification &&
+        notification is! OverscrollNotification) {
+      return false;
+    }
+    final scrolled = notification.metrics.pixels > 2.0;
+    if (scrolled != _isScrolled) {
+      setState(() => _isScrolled = scrolled);
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.enabled) {
+      return widget.builder(context, false);
+    }
+    return NotificationListener<ScrollNotification>(
+      onNotification: _handleScroll,
+      child: widget.builder(context, _isScrolled),
     );
   }
 }

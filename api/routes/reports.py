@@ -133,7 +133,7 @@ def _sanitize_bm_bank_statement_payload(
     expenses, operational totals, or equity reserves raises HTTP 403.
     """
     norm_st = (wf_status or "DRAFT").strip().upper()
-    if norm_st not in ("DRAFT", "RETURNED", ""):
+    if norm_st not in ("DRAFT", "RETURNED", "RETURNED_FOR_CORRECTION", ""):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Monthly statement is '{norm_st}' and locked from Branch Manager edits.",
@@ -1640,7 +1640,7 @@ def post_bank_reconciliation_item(
     wf_status = str(sub_state.get("status") or "DRAFT").upper()
     if wf_status == "ADMIN_LOCKED" and norm_role != "Admin":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Period is locked and cannot be modified.")
-    if norm_role == "Branch Manager" and wf_status not in ("DRAFT", "RETURNED", ""):
+    if norm_role == "Branch Manager" and wf_status not in ("DRAFT", "RETURNED", "RETURNED_FOR_CORRECTION", ""):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Monthly statement is submitted or locked.")
 
     res_b = uow.client.table("branches").select("name").eq("branch_id", bid).limit(1).execute()

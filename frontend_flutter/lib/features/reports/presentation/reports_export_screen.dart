@@ -8,9 +8,11 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/auth_state.dart';
 import '../../../core/auth/role_utils.dart';
 import '../../../core/errors/app_error_formatter.dart';
+import '../../../core/theme/icare_spacing.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
 import '../data/datasources/reports_api_service.dart';
 import '../data/models/report_models.dart';
+import '../../../core/widgets/icare_sheet_container.dart';
 import '../../../core/widgets/icare_skeleton_loader.dart';
 import 'widgets/admin_reports_export_view.dart';
 import 'widgets/am_reports_export_view.dart';
@@ -61,7 +63,6 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
       'All'; // 'All', 'Monthly', 'Weekly', 'Daily'
   String _selectedCreditProgramFilter =
       'Consolidated Total'; // 'Consolidated Total', 'Monthly', 'Weekly', 'Daily'
-  bool _showRawTableOnMobile = false;
   String _selectedTbSectionFilter = 'All';
   int _selectedRpSegmentIndex =
       0; // 0: All Movements, 1: Receipts (Inflows), 2: Payments (Outflows)
@@ -971,7 +972,7 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isMobile = constraints.maxWidth < 600;
+        final isMobile = IcareSpacing.isMobile(context);
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -979,33 +980,13 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
             if (isMobile)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8.0),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text('Credit Officers Summary',
-                        style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
-                            color: tokens.textPrimary)),
-                    IconButton(
-                      tooltip: _showRawTableOnMobile
-                          ? 'Switch to Cards'
-                          : 'Switch to Table',
-                      icon: Icon(
-                          _showRawTableOnMobile
-                              ? Icons.view_agenda_outlined
-                              : Icons.table_chart_outlined,
-                          color: tokens.brandPrimary),
-                      onPressed: () {
-                        setState(() {
-                          _showRawTableOnMobile = !_showRawTableOnMobile;
-                        });
-                      },
-                    ),
-                  ],
-                ),
+                child: Text('Credit Officers Summary',
+                    style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: tokens.textPrimary)),
               ),
-            if (isMobile && !_showRawTableOnMobile) ...[
+            if (isMobile) ...[
               // Mobile Cards per Officer
               ...officers.map((o) {
                 double getMetric(String m, [String? fallback]) {
@@ -1253,7 +1234,7 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
 
         return LayoutBuilder(
           builder: (context, constraints) {
-            final isMobile = constraints.maxWidth < 600;
+            final isMobile = IcareSpacing.isMobile(context);
             final cardW = isMobile
                 ? (constraints.maxWidth - 8) / 2
                 : (constraints.maxWidth - 24) / 4;
@@ -1319,27 +1300,11 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
                         },
                       ),
                     ),
-                    if (isMobile)
-                      IconButton(
-                        tooltip: _showRawTableOnMobile
-                            ? 'Switch to Cards'
-                            : 'Switch to Table',
-                        icon: Icon(
-                            _showRawTableOnMobile
-                                ? Icons.view_agenda_outlined
-                                : Icons.table_chart_outlined,
-                            color: tokens.brandPrimary),
-                        onPressed: () {
-                          setState(() {
-                            _showRawTableOnMobile = !_showRawTableOnMobile;
-                          });
-                        },
-                      ),
                   ],
                 ),
                 const SizedBox(height: 12),
 
-                if (isMobile && !_showRawTableOnMobile) ...[
+                if (isMobile) ...[
                   ...filteredRows.map((r) {
                     final isTot = r.programme == 'Total';
                     return Container(
@@ -1718,7 +1683,7 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
 
         return LayoutBuilder(
           builder: (context, constraints) {
-            final isMobile = constraints.maxWidth < 600;
+            final isMobile = IcareSpacing.isMobile(context);
             final cardW = isMobile
                 ? (constraints.maxWidth - 8) / 2
                 : (constraints.maxWidth - 24) / 4;
@@ -1761,27 +1726,11 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
                         },
                       ),
                     ),
-                    if (isMobile)
-                      IconButton(
-                        tooltip: _showRawTableOnMobile
-                            ? 'Switch to Cards'
-                            : 'Switch to Table',
-                        icon: Icon(
-                            _showRawTableOnMobile
-                                ? Icons.view_agenda_outlined
-                                : Icons.table_chart_outlined,
-                            color: tokens.brandPrimary),
-                        onPressed: () {
-                          setState(() {
-                            _showRawTableOnMobile = !_showRawTableOnMobile;
-                          });
-                        },
-                      ),
                   ],
                 ),
                 const SizedBox(height: 12),
 
-                if (isMobile && !_showRawTableOnMobile) ...[
+                if (isMobile) ...[
                   // Mobile Cards grouped by Section
                   _buildCreditSectionCard(cs.rows, '1. Disbursed Principal',
                       Icons.payments_outlined),
@@ -1986,7 +1935,7 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
 
         return LayoutBuilder(
           builder: (context, constraints) {
-            final isMobile = constraints.maxWidth < 600;
+            final isMobile = IcareSpacing.isMobile(context);
             final cardW = isMobile
                 ? (constraints.maxWidth - 8) / 2
                 : (constraints.maxWidth - 16) / 3;
@@ -2306,7 +2255,7 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
 
         return LayoutBuilder(
           builder: (context, constraints) {
-            final isMobile = constraints.maxWidth < 600;
+            final isMobile = IcareSpacing.isMobile(context);
             final isExpanded = constraints.maxWidth >= 1024;
             final cardW = isMobile
                 ? (constraints.maxWidth - 8) / 2
@@ -2396,28 +2345,11 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
                         ),
                       ),
                     ),
-                    if (isMobile)
-                      IconButton(
-                        tooltip: _showRawTableOnMobile
-                            ? 'Switch to Cards'
-                            : 'Switch to Table',
-                        icon: Icon(
-                          _showRawTableOnMobile
-                              ? Icons.view_agenda_outlined
-                              : Icons.table_chart_outlined,
-                          color: tokens.brandPrimary,
-                        ),
-                        onPressed: () {
-                          setState(() {
-                            _showRawTableOnMobile = !_showRawTableOnMobile;
-                          });
-                        },
-                      ),
                   ],
                 ),
                 const SizedBox(height: 14),
 
-                if (isMobile && !_showRawTableOnMobile) ...[
+                if (isMobile) ...[
                   // Mobile Cards grouped by Section
                   ...activeSections.entries.map((entry) {
                     final secName = entry.key;
@@ -2754,7 +2686,7 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
 
         return LayoutBuilder(
           builder: (context, constraints) {
-            final isMobile = constraints.maxWidth < 600;
+            final isMobile = IcareSpacing.isMobile(context);
             final isExpanded = constraints.maxWidth >= 1024;
 
             final cardW = isMobile
@@ -3222,7 +3154,7 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
                 !IcareRoleUtils.isAuditor(role) &&
                 !IcareRoleUtils.isAccountManager(role);
             final bool bmCanEditStatement =
-                isBm && (wfStatus == 'DRAFT' || wfStatus == 'RETURNED');
+                isBm && (wfStatus == 'DRAFT' || wfStatus == 'RETURNED' || wfStatus == 'RETURNED_FOR_CORRECTION');
             final bool amOrAdminCanEdit =
                 (isAm && wfStatus != 'ADMIN_LOCKED') || isAdminActor;
             final bool canEditBankStatement =
@@ -3255,19 +3187,31 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label,
-              style: TextStyle(fontSize: 12.5, color: tokens.textSecondary)),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: isAccent ? FontWeight.w800 : FontWeight.w600,
-              fontFeatures: const [FontFeature.tabularFigures()],
-              color: isDanger
-                  ? tokens.dangerText
-                  : (isAccent ? tokens.successText : tokens.textPrimary),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12.5, color: tokens.textSecondary),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: isAccent ? FontWeight.w800 : FontWeight.w600,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: isDanger
+                    ? tokens.dangerText
+                    : (isAccent ? tokens.successText : tokens.textPrimary),
+              ),
             ),
           ),
         ],
@@ -3311,139 +3255,120 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
 
   Future<void> _showBmSubmitDialog(MonthlyWorkflowStatusModel st) async {
     final notesController = TextEditingController();
-    final confirm = await showIcareDialog<bool>(
+    final confirm = await showIcareAdaptiveSheet<bool>(
       context: context,
-      builder: (ctx) {
+      enablePeekSnap: false,
+      mobileHeightFactor: 0.88,
+      desktopConstraints: const BoxConstraints(maxWidth: 520, maxHeight: 680),
+      builder: (ctx, isDialog) {
         final dTokens = IcareSurfaceTokens.of(ctx);
-        return AlertDialog(
-          backgroundColor: dTokens.surfaceElevated,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          title: Row(
+        final periodStr = '$_selectedExecYear-${_selectedExecMonth.toString().padLeft(2, '0')}';
+        return IcareSheetContainer(
+          isDialog: isDialog,
+          title: isDialog ? 'Verify & Submit Monthly Report' : 'Submit Report',
+          metaLabel: '${_selectedBranchName ?? "Current"} · $periodStr',
+          icon: Icons.assignment_turned_in_outlined,
+          iconColor: dTokens.successText,
+          iconBg: dTokens.successBg,
+          onClose: () => Navigator.pop(ctx, false),
+          body: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                    color: dTokens.successBg,
-                    borderRadius: BorderRadius.circular(6)),
-                child: Icon(Icons.assignment_turned_in_outlined,
-                    color: dTokens.successText, size: 20),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Verify & Submit Monthly Report',
+              if (isDialog) ...[
+                Text(
+                  'Branch: ${_selectedBranchName ?? "Current"} • Period: $periodStr',
                   style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                      color: dTokens.textPrimary),
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: dTokens.brandPrimary),
                 ),
+                const SizedBox(height: 12),
+              ],
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: dTokens.surfaceSubtle,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: dTokens.borderSubtle),
+                ),
+                child: Column(
+                  children: [
+                    _buildSnapshotRow('Disbursed Principal',
+                        _formatNgn(st.disbursedPrincipal)),
+                    _buildSnapshotRow('Upfront Fees Deducted',
+                        _formatNgn(st.upfrontFees)),
+                    _buildSnapshotRow('Period Loan Collections',
+                        _formatNgn(st.collections)),
+                    _buildSnapshotRow('Closing Active Credit',
+                        _formatNgn(st.closingCredit),
+                        isAccent: true),
+                    _buildSnapshotRow('Closing Savings Balance',
+                        _formatNgn(st.closingSavings)),
+                    _buildSnapshotRow('Physical Vault Cash',
+                        _formatNgn(st.vaultCashAcct1000)),
+                    const Divider(height: 12),
+                    _buildSnapshotRow(
+                      'General Ledger Status',
+                      st.isGlBalanced
+                          ? 'Balanced (₦0.00)'
+                          : 'Variance: ${_formatNgn(st.glVariance)}',
+                      isDanger: !st.isGlBalanced,
+                      isAccent: st.isGlBalanced,
+                    ),
+                  ],
+                ),
+              ),
+              if (isDialog) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: dTokens.infoBg,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: dTokens.infoBorder),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.info_outline,
+                          size: 16, color: dTokens.infoText),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Submitting certifies the branch books and locks the statement for Area Manager review.',
+                          style: TextStyle(
+                              fontSize: 11.5, color: dTokens.infoText),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              TextField(
+                controller: notesController,
+                decoration: InputDecoration(
+                  labelText: 'Manager Verification Notes (Optional)',
+                  hintText: isDialog ? 'Enter verification notes...' : 'Optional notes',
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                ),
+                maxLines: 2,
               ),
             ],
           ),
-          content: Container(
-            constraints: const BoxConstraints(maxWidth: 480),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Branch: ${_selectedBranchName ?? "Current"} • Period: $_selectedExecYear-${_selectedExecMonth.toString().padLeft(2, '0')}',
-                    style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: dTokens.brandPrimary),
-                  ),
-                  const SizedBox(height: 12),
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: dTokens.surfaceSubtle,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: dTokens.borderSubtle),
-                    ),
-                    child: Column(
-                      children: [
-                        _buildSnapshotRow('Disbursed Principal',
-                            _formatNgn(st.disbursedPrincipal)),
-                        _buildSnapshotRow('Upfront Fees Deducted',
-                            _formatNgn(st.upfrontFees)),
-                        _buildSnapshotRow('Period Loan Collections',
-                            _formatNgn(st.collections)),
-                        _buildSnapshotRow('Closing Active Credit',
-                            _formatNgn(st.closingCredit),
-                            isAccent: true),
-                        _buildSnapshotRow('Closing Savings Balance',
-                            _formatNgn(st.closingSavings)),
-                        _buildSnapshotRow('Physical Vault Cash',
-                            _formatNgn(st.vaultCashAcct1000)),
-                        const Divider(height: 12),
-                        _buildSnapshotRow(
-                          'General Ledger Status',
-                          st.isGlBalanced
-                              ? 'Balanced (₦0.00)'
-                              : 'Variance: ${_formatNgn(st.glVariance)}',
-                          isDanger: !st.isGlBalanced,
-                          isAccent: st.isGlBalanced,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: dTokens.infoBg,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: dTokens.infoBorder),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(Icons.info_outline,
-                            size: 16, color: dTokens.infoText),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Submitting certifies the branch books and locks the statement for Area Manager review.',
-                            style: TextStyle(
-                                fontSize: 11.5, color: dTokens.infoText),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: notesController,
-                    decoration: const InputDecoration(
-                      labelText: 'Manager Verification Notes (Optional)',
-                      hintText: 'Enter verification notes...',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                    maxLines: 2,
-                  ),
-                ],
-              ),
-            ),
+          secondaryAction: OutlinedButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            style: IcareSheetContainer.secondaryButtonStyle(dTokens, isDialog: isDialog),
+            child: const Text('Cancel'),
           ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Cancel')),
-            ElevatedButton.icon(
-              onPressed: () => Navigator.pop(ctx, true),
-              icon: const Icon(Icons.send, size: 14, color: Colors.white),
-              label: const Text('Certify & Submit',
-                  style: TextStyle(
-                      color: Colors.white, fontWeight: FontWeight.bold)),
-              style: ElevatedButton.styleFrom(
-                  backgroundColor: dTokens.brandPrimaryDark,
-                  foregroundColor: Colors.white),
-            ),
-          ],
+          primaryAction: ElevatedButton.icon(
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.send, size: 15, color: Colors.white),
+            label: Text(isDialog ? 'Certify & Submit' : 'Submit'),
+            style: IcareSheetContainer.primaryButtonStyle(dTokens, isDialog: isDialog),
+          ),
         );
       },
     );
@@ -3487,112 +3412,90 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
 
   Future<void> _showAmEndorseDialog(MonthlyWorkflowStatusModel st) async {
     final notesController = TextEditingController();
-    final confirm = await showIcareDialog<bool>(
+    final confirm = await showIcareAdaptiveSheet<bool>(
       context: context,
-      builder: (ctx) {
+      enablePeekSnap: false,
+      mobileHeightFactor: 0.88,
+      desktopConstraints: const BoxConstraints(maxWidth: 520, maxHeight: 650),
+      builder: (ctx, isDialog) {
         final dTokens = IcareSurfaceTokens.of(ctx);
-        return AlertDialog(
-          backgroundColor: dTokens.surfaceElevated,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          title: Row(
+        return IcareSheetContainer(
+          isDialog: isDialog,
+          title: isDialog ? 'Endorse & Sign Off Monthly Report' : 'Endorse Report',
+          metaLabel: '${_selectedBranchName ?? "Current"} · ${st.bmName ?? "Branch Manager"}',
+          icon: Icons.check_circle_outline,
+          iconColor: dTokens.successDot,
+          iconBg: dTokens.successBg,
+          onClose: () => Navigator.pop(ctx, false),
+          body: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                    color: dTokens.successBg,
-                    borderRadius: BorderRadius.circular(6)),
-                child: Icon(Icons.check_circle_outline,
-                    color: dTokens.successDot, size: 20),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Endorse & Sign Off Monthly Report',
+              if (isDialog) ...[
+                Text(
+                  'Branch: ${_selectedBranchName ?? "Current"} • Certified by: ${st.bmName ?? "Branch Manager"}',
                   style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                      color: dTokens.textPrimary),
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: dTokens.brandPrimary),
                 ),
+                const SizedBox(height: 12),
+              ],
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: dTokens.surfaceSubtle,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: dTokens.borderSubtle),
+                ),
+                child: Column(
+                  children: [
+                    _buildSnapshotRow('Disbursed Principal',
+                        _formatNgn(st.disbursedPrincipal)),
+                    _buildSnapshotRow('Period Loan Collections',
+                        _formatNgn(st.collections)),
+                    _buildSnapshotRow('Closing Active Credit',
+                        _formatNgn(st.closingCredit),
+                        isAccent: true),
+                    _buildSnapshotRow('Closing Savings Balance',
+                        _formatNgn(st.closingSavings)),
+                    _buildSnapshotRow('Physical Vault Cash',
+                        _formatNgn(st.vaultCashAcct1000)),
+                    _buildSnapshotRow(
+                      'General Ledger Status',
+                      st.isGlBalanced
+                          ? 'Balanced (₦0.00)'
+                          : 'Variance: ${_formatNgn(st.glVariance)}',
+                      isDanger: !st.isGlBalanced,
+                      isAccent: st.isGlBalanced,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: notesController,
+                decoration: InputDecoration(
+                  labelText: 'Area Supervisory Remarks (Optional)',
+                  hintText: isDialog ? 'Enter supervisory remarks...' : 'Optional remarks',
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                ),
+                maxLines: 2,
               ),
             ],
           ),
-          content: Container(
-            constraints: const BoxConstraints(maxWidth: 480),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Branch: ${_selectedBranchName ?? "Current"} • Certified by: ${st.bmName ?? "Branch Manager"}',
-                    style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: dTokens.brandPrimary),
-                  ),
-                  const SizedBox(height: 12),
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: dTokens.surfaceSubtle,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: dTokens.borderSubtle),
-                    ),
-                    child: Column(
-                      children: [
-                        _buildSnapshotRow('Disbursed Principal',
-                            _formatNgn(st.disbursedPrincipal)),
-                        _buildSnapshotRow('Period Loan Collections',
-                            _formatNgn(st.collections)),
-                        _buildSnapshotRow('Closing Active Credit',
-                            _formatNgn(st.closingCredit),
-                            isAccent: true),
-                        _buildSnapshotRow('Closing Savings Balance',
-                            _formatNgn(st.closingSavings)),
-                        _buildSnapshotRow('Physical Vault Cash',
-                            _formatNgn(st.vaultCashAcct1000)),
-                        _buildSnapshotRow(
-                          'General Ledger Status',
-                          st.isGlBalanced
-                              ? 'Balanced (₦0.00)'
-                              : 'Variance: ${_formatNgn(st.glVariance)}',
-                          isDanger: !st.isGlBalanced,
-                          isAccent: st.isGlBalanced,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: notesController,
-                    decoration: const InputDecoration(
-                      labelText: 'Area Supervisory Remarks (Optional)',
-                      hintText: 'Enter supervisory remarks...',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                    maxLines: 2,
-                  ),
-                ],
-              ),
-            ),
+          secondaryAction: OutlinedButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            style: IcareSheetContainer.secondaryButtonStyle(dTokens, isDialog: isDialog),
+            child: const Text('Cancel'),
           ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Cancel')),
-            ElevatedButton.icon(
-              onPressed: () => Navigator.pop(ctx, true),
-              icon: const Icon(Icons.check, size: 14, color: Colors.white),
-              label: const Text('Confirm Endorsement',
-                  style: TextStyle(
-                      color: Colors.white, fontWeight: FontWeight.bold)),
-              style: ElevatedButton.styleFrom(
-                  backgroundColor: dTokens.brandPrimaryDark,
-                  foregroundColor: Colors.white),
-            ),
-          ],
+          primaryAction: ElevatedButton.icon(
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.check, size: 15, color: Colors.white),
+            label: Text(isDialog ? 'Confirm Endorsement' : 'Endorse'),
+            style: IcareSheetContainer.primaryButtonStyle(dTokens, isDialog: isDialog),
+          ),
         );
       },
     );
@@ -3636,79 +3539,62 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
 
   Future<void> _showAmReturnDialog(MonthlyWorkflowStatusModel st) async {
     final queryController = TextEditingController();
-    final confirm = await showIcareDialog<bool>(
+    final confirm = await showIcareAdaptiveSheet<bool>(
       context: context,
-      builder: (ctx) {
+      fitContent: true,
+      desktopConstraints: const BoxConstraints(maxWidth: 480, maxHeight: 420),
+      builder: (ctx, isDialog) {
         final dTokens = IcareSurfaceTokens.of(ctx);
-        return AlertDialog(
-          backgroundColor: dTokens.surfaceElevated,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          title: Row(
+        return IcareSheetContainer(
+          isDialog: isDialog,
+          title: isDialog ? 'Return Report with Queries' : 'Return Report',
+          metaLabel: '${_selectedBranchName ?? "Current"} · ${st.bmName ?? "Branch Manager"}',
+          icon: Icons.assignment_return_outlined,
+          iconColor: dTokens.dangerDot,
+          iconBg: dTokens.dangerBg,
+          onClose: () => Navigator.pop(ctx, false),
+          body: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                    color: dTokens.dangerBg,
-                    borderRadius: BorderRadius.circular(6)),
-                child: Icon(Icons.assignment_return_outlined,
-                    color: dTokens.dangerDot, size: 20),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Return Report with Queries',
-                  style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                      color: dTokens.textPrimary),
-                ),
-              ),
-            ],
-          ),
-          content: Container(
-            constraints: const BoxConstraints(maxWidth: 480),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+              if (isDialog) ...[
                 Text(
                   'Specify corrections or discrepancies required from ${st.bmName ?? "Branch Manager"} before endorsement.',
                   style:
                       TextStyle(fontSize: 12.5, color: dTokens.textSecondary),
                 ),
                 const SizedBox(height: 14),
-                TextField(
-                  controller: queryController,
-                  decoration: const InputDecoration(
-                    labelText: 'Supervisory Query Notes (Required)',
-                    hintText: 'Enter supervisory query notes...',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  maxLines: 3,
-                ),
               ],
+              TextField(
+                controller: queryController,
+                decoration: InputDecoration(
+                  labelText: 'Supervisory Query Notes (Required)',
+                  hintText: isDialog ? 'Enter supervisory query notes...' : 'Required corrections',
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                ),
+                maxLines: 3,
+              ),
+            ],
+          ),
+          secondaryAction: OutlinedButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            style: IcareSheetContainer.secondaryButtonStyle(dTokens, isDialog: isDialog),
+            child: const Text('Cancel'),
+          ),
+          primaryAction: ElevatedButton.icon(
+            onPressed: () {
+              if (queryController.text.trim().isEmpty) return;
+              Navigator.pop(ctx, true);
+            },
+            icon: const Icon(Icons.send, size: 15, color: Colors.white),
+            label: Text(isDialog ? 'Return to Branch' : 'Return'),
+            style: IcareSheetContainer.primaryButtonStyle(
+              dTokens,
+              backgroundColor: const Color(0xFFDC2626),
+              isDialog: isDialog,
             ),
           ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Cancel')),
-            ElevatedButton.icon(
-              onPressed: () {
-                if (queryController.text.trim().isEmpty) return;
-                Navigator.pop(ctx, true);
-              },
-              icon: const Icon(Icons.send, size: 14, color: Colors.white),
-              label: const Text('Return to Branch',
-                  style: TextStyle(
-                      color: Colors.white, fontWeight: FontWeight.bold)),
-              style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFDC2626),
-                  foregroundColor: Colors.white),
-            ),
-          ],
         );
       },
     );
@@ -3803,78 +3689,61 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
 
   Future<void> _showAdminLockDialog(MonthlyWorkflowStatusModel st) async {
     final notesController = TextEditingController();
-    final confirm = await showIcareDialog<bool>(
+    final confirm = await showIcareAdaptiveSheet<bool>(
       context: context,
-      builder: (ctx) {
+      fitContent: true,
+      desktopConstraints: const BoxConstraints(maxWidth: 480, maxHeight: 420),
+      builder: (ctx, isDialog) {
         final dTokens = IcareSurfaceTokens.of(ctx);
-        return AlertDialog(
-          backgroundColor: dTokens.surfaceElevated,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          title: Row(
+        return IcareSheetContainer(
+          isDialog: isDialog,
+          title: isDialog ? 'Institutional Lock & Permanent Archival' : 'Lock Report',
+          metaLabel: '${_selectedBranchName ?? "Current"} · $_selectedExecYear-${_selectedExecMonth.toString().padLeft(2, '0')}',
+          icon: Icons.lock,
+          iconColor: dTokens.textPrimary,
+          iconBg: dTokens.surfaceHover,
+          onClose: () => Navigator.pop(ctx, false),
+          body: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                    color: dTokens.surfaceHover,
-                    borderRadius: BorderRadius.circular(6)),
-                child: Icon(Icons.lock, color: dTokens.textPrimary, size: 20),
+              Text(
+                isDialog
+                    ? 'This executive action permanently locks the monthly statements into institutional archive records. Once locked, no further adjustments or operational entries can be posted.'
+                    : 'Permanently locks this period. No further entries allowed.',
+                style:
+                    TextStyle(fontSize: 12.5, color: dTokens.textSecondary),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Institutional Lock & Permanent Archival',
-                  style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                      color: dTokens.textPrimary),
+              const SizedBox(height: 14),
+              TextField(
+                controller: notesController,
+                decoration: InputDecoration(
+                  labelText: 'Executive Archival Remarks (Optional)',
+                  hintText: isDialog ? 'Enter archival remarks...' : 'Optional remarks',
+                  border: const OutlineInputBorder(),
+                  isDense: true,
                 ),
+                maxLines: 2,
               ),
             ],
           ),
-          content: Container(
-            constraints: const BoxConstraints(maxWidth: 480),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'This executive action permanently locks the monthly statements into institutional archive records. Once locked, no further adjustments or operational entries can be posted.',
-                  style:
-                      TextStyle(fontSize: 12.5, color: dTokens.textSecondary),
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: notesController,
-                  decoration: const InputDecoration(
-                    labelText: 'Executive Archival Remarks (Optional)',
-                    hintText: 'Enter archival remarks...',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  maxLines: 2,
-                ),
-              ],
+          secondaryAction: OutlinedButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            style: IcareSheetContainer.secondaryButtonStyle(dTokens, isDialog: isDialog),
+            child: const Text('Cancel'),
+          ),
+          primaryAction: ElevatedButton.icon(
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.lock, size: 15, color: Colors.white),
+            label: Text(isDialog ? 'Execute Lock' : 'Lock'),
+            style: IcareSheetContainer.primaryButtonStyle(
+              dTokens,
+              backgroundColor: dTokens.isDark
+                  ? const Color(0xFF1E293B)
+                  : const Color(0xFF0F172A),
+              isDialog: isDialog,
             ),
           ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Cancel')),
-            ElevatedButton.icon(
-              onPressed: () => Navigator.pop(ctx, true),
-              icon: const Icon(Icons.lock, size: 14, color: Colors.white),
-              label: const Text('Execute Lock',
-                  style: TextStyle(
-                      color: Colors.white, fontWeight: FontWeight.bold)),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: dTokens.isDark
-                    ? const Color(0xFF1E293B)
-                    : const Color(0xFF0F172A),
-                foregroundColor: Colors.white,
-              ),
-            ),
-          ],
         );
       },
     );
@@ -3982,7 +3851,7 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
     required Widget child,
     String? hint,
   }) {
-    final isMobile = MediaQuery.of(context).size.width < 750;
+    final isMobile = IcareSpacing.isMobile(context);
     final tokens = IcareSurfaceTokens.of(context);
     return Container(
       width: double.infinity,

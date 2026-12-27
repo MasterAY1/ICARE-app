@@ -96,6 +96,53 @@ class IcareDashboardSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isMobile = IcareSpacing.isMobile(context);
+    if (isMobile) {
+      final tokens = IcareSurfaceTokens.of(context);
+      return SingleChildScrollView(
+        padding: padding ?? IcareSpacing.screenPadding(context),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            IcareSkeletonLoader(
+              height: 152,
+              borderRadius: IcareSpacing.roundedHeroMobile,
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: List.generate(4, (idx) {
+                return Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IcareSkeletonLoader(
+                        width: 48,
+                        height: 48,
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      const SizedBox(height: 6),
+                      IcareSkeletonLoader(
+                        width: 44,
+                        height: 10,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ),
+            const SizedBox(height: 14),
+            IcareSkeletonLoader(
+              height: 40,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            const SizedBox(height: 14),
+            _buildMobileGroupedFeedSkeleton(tokens, rowCount: 4),
+          ],
+        ),
+      );
+    }
+
     return SingleChildScrollView(
       padding: padding ?? IcareSpacing.screenPadding(context),
       child: const Column(
@@ -130,6 +177,85 @@ class IcareDashboardSkeleton extends StatelessWidget {
   }
 }
 
+Widget _buildMobileGroupedFeedSkeleton(
+  IcareSurfaceTokens tokens, {
+  required int rowCount,
+}) {
+  return Container(
+    decoration: BoxDecoration(
+      color: tokens.surface,
+      borderRadius: IcareSpacing.roundedCardMobile,
+      border: Border.all(
+        color: tokens.borderSubtle.withValues(alpha: 0.7),
+        width: 0.75,
+      ),
+    ),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (int i = 0; i < rowCount; i++) ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                IcareSkeletonLoader(
+                  width: 38,
+                  height: 38,
+                  borderRadius: BorderRadius.circular(19),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      IcareSkeletonLoader(
+                        width: 128,
+                        height: 13,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      const SizedBox(height: 6),
+                      IcareSkeletonLoader(
+                        width: 88,
+                        height: 10,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    IcareSkeletonLoader(
+                      width: 66,
+                      height: 13,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    const SizedBox(height: 6),
+                    IcareSkeletonLoader(
+                      width: 44,
+                      height: 14,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          if (i < rowCount - 1)
+            Divider(
+              height: 0.5,
+              thickness: 0.5,
+              indent: 64,
+              endIndent: 14,
+              color: tokens.borderSubtle.withValues(alpha: 0.75),
+            ),
+        ],
+      ],
+    ),
+  );
+}
+
 /// Table loading skeleton for audit screens, cashbooks, lists, and reports
 class IcareTableSkeleton extends StatelessWidget {
   final int rowCount;
@@ -146,6 +272,27 @@ class IcareTableSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
+    final isMobile = IcareSpacing.isMobile(context);
+
+    if (isMobile) {
+      return SingleChildScrollView(
+        padding: padding ?? IcareSpacing.screenPadding(context),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (hasFilterBar) ...[
+              IcareSkeletonLoader(
+                height: 44,
+                borderRadius: IcareSpacing.roundedInputMobile,
+              ),
+              const SizedBox(height: 12),
+            ],
+            _buildMobileGroupedFeedSkeleton(tokens, rowCount: rowCount),
+          ],
+        ),
+      );
+    }
+
     return SingleChildScrollView(
       padding: padding ?? IcareSpacing.screenPadding(context),
       child: Column(
@@ -228,7 +375,7 @@ class IcareCardGridSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isMobile = MediaQuery.of(context).size.width < 600;
+    final isMobile = IcareSpacing.isMobile(context);
     return Padding(
       padding: padding ?? EdgeInsets.zero,
       child: isMobile

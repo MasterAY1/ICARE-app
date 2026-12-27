@@ -255,6 +255,51 @@ class OnboardingApiService {
     return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
   }
 
+  /// Generates a unique idempotency key for an admin onboarding activation attempt.
+  static String generateApprovalIdempotencyKey(String sessionId) {
+    final clean = sessionId.trim();
+    return 'ONB-APPROVE-$clean-${DateTime.now().microsecondsSinceEpoch}';
+  }
+
+  /// Queries backend transaction status to verify whether an interrupted approval committed.
+  Future<Map<String, dynamic>?> checkApprovalStatus(String idempotencyKey) async {
+    return _client.checkTransactionStatus(idempotencyKey);
+  }
+
+  /// Executes an onboarding approval call with safe network-dropout recovery semantics.
+  Future<OnboardingApprovalOutcome> executeIdempotentApproval({
+    required String idempotencyKey,
+    required Future<Map<String, dynamic>> Function(String key) approveCall,
+  }) async {
+    try {
+      final res = await approveCall(idempotencyKey);
+      return OnboardingApprovalOutcome(isConfirmed: true, result: res);
+    } on DioException catch (e) {
+      if (ApiClient.isPermanentError(e) || e.response?.statusCode == 404) {
+        rethrow;
+      }
+      try {
+        final check = await checkApprovalStatus(idempotencyKey);
+        final st = check?['status']?.toString() ?? 'NotFound';
+        if (st == 'Confirmed') {
+          return OnboardingApprovalOutcome(isConfirmed: true, result: check);
+        }
+        if (st == 'Processing') {
+          return const OnboardingApprovalOutcome(
+            isConfirmed: false,
+            message: 'Activation is still processing on the server. Tap Verify Status before retrying.',
+          );
+        }
+      } catch (_) {
+        // Fall through to uncertain outcome so the UI prompts status verification before retry.
+      }
+      return const OnboardingApprovalOutcome(
+        isConfirmed: false,
+        message: 'Network interruption during activation. Tap Verify Status before retrying.',
+      );
+    }
+  }
+
   /// POST /api/v1/onboarding/admin/sessions/{session_id}/approve
   Future<Map<String, dynamic>> approveAdminSession(
     String sessionId, {
@@ -263,7 +308,10 @@ class OnboardingApiService {
     String? contactPhone,
     List<Map<String, dynamic>>? coOpeningBalances,
     String? cutoverDate,
+    String? idempotencyKey,
   }) async {
+    final cleanKey = idempotencyKey?.trim();
+    final hasKey = cleanKey != null && cleanKey.isNotEmpty;
     final response = await _client.post(
       '/api/v1/onboarding/admin/sessions/$sessionId/approve',
       data: {
@@ -276,7 +324,11 @@ class OnboardingApiService {
           'co_opening_balances': coOpeningBalances,
         if (cutoverDate != null && cutoverDate.trim().isNotEmpty)
           'cutover_date': cutoverDate.trim(),
+        if (hasKey) 'idempotency_key': cleanKey,
       },
+      options: hasKey
+          ? Options(headers: {'X-Idempotency-Key': cleanKey})
+          : null,
     );
     return response.data as Map<String, dynamic>;
   }
@@ -286,5 +338,18 @@ class OnboardingApiService {
     final response = await _client.delete('/api/v1/onboarding/admin/sessions/$sessionId');
     return response.data as Map<String, dynamic>;
   }
+}
+
+/// Outcome returned by [OnboardingApiService.executeIdempotentApproval].
+class OnboardingApprovalOutcome {
+  final bool isConfirmed;
+  final Map<String, dynamic>? result;
+  final String? message;
+
+  const OnboardingApprovalOutcome({
+    required this.isConfirmed,
+    this.result,
+    this.message,
+  });
 }
 

@@ -1732,11 +1732,17 @@ class ReportService:
                 curr_data["tb_fund_internal"] = internal_fund_auto
 
             tot_entered_bank = sum(float(b.get("closing_balance") or 0.0) for b in (curr_banks or []) if isinstance(b, dict))
+            tot_entered_charges = round(sum(float(b.get("bank_charges") or 0.0) for b in (curr_banks or []) if isinstance(b, dict)), 2)
+            tot_entered_interest = round(sum(float(b.get("bank_interest") or 0.0) for b in (curr_banks or []) if isinstance(b, dict)), 2)
             curr_data["bank1_book_balance"] = gl["bank1_book_balance"]
             curr_data["bank2_book_balance"] = gl["bank2_book_balance"]
             curr_data["book_bank_balance"] = book_bank_balance
             curr_data["book_vault_balance"] = book_vault_balance
             curr_data["bank_variance"] = round(tot_entered_bank - book_bank_balance, 2)
+            curr_data["statement_bank_charges_total"] = tot_entered_charges
+            curr_data["statement_bank_interest_total"] = tot_entered_interest
+            curr_data["unposted_bank_charges_diff"] = round(tot_entered_charges - gl["gl_bank_charges"], 2)
+            curr_data["unposted_bank_interest_diff"] = round(tot_entered_interest - gl["gl_bank_interest"], 2)
             curr_data["live_overdue_cf"] = live_overdue_cf
             curr_data["ledger_salaries_month"] = gl["gl_salary"]
             curr_data["ledger_expenses_month"] = gl["gl_office_expenses"]
@@ -1829,6 +1835,10 @@ class ReportService:
             "book_bank_balance": book_bank_balance,
             "book_vault_balance": book_vault_balance,
             "bank_variance": round(0.0 - book_bank_balance, 2),
+            "statement_bank_charges_total": 0.0,
+            "statement_bank_interest_total": 0.0,
+            "unposted_bank_charges_diff": round(0.0 - gl["gl_bank_charges"], 2),
+            "unposted_bank_interest_diff": round(0.0 - gl["gl_bank_interest"], 2),
             "live_overdue_cf": live_overdue_cf,
             "ledger_salaries_month": gl["gl_salary"],
             "ledger_expenses_month": gl["gl_office_expenses"],

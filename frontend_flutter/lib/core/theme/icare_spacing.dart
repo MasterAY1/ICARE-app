@@ -19,14 +19,20 @@ class IcareSpacing {
   static const double radiusSm = 6.0;
   static const double radiusMd = 8.0;
   static const double radiusLg = 12.0;
+  static const double radiusInputMobile = 12.0;
+  static const double radiusCardMobile = 16.0;
+  static const double radiusHeroMobile = 20.0;
 
   static final BorderRadius roundedSm = BorderRadius.circular(radiusSm);
   static final BorderRadius roundedMd = BorderRadius.circular(radiusMd);
   static final BorderRadius roundedLg = BorderRadius.circular(radiusLg);
+  static final BorderRadius roundedInputMobile = BorderRadius.circular(radiusInputMobile);
+  static final BorderRadius roundedCardMobile = BorderRadius.circular(radiusCardMobile);
+  static final BorderRadius roundedHeroMobile = BorderRadius.circular(radiusHeroMobile);
   static final BorderRadius roundedPill = BorderRadius.circular(radiusPill);
 
   // Responsive Breakpoints
-  static const double breakpointMobile = 600.0;
+  static const double breakpointMobile = 680.0;
   static const double breakpointTablet = 900.0;
 
   static bool isMobile(BuildContext context) =>
@@ -45,7 +51,7 @@ class IcareSpacing {
     final mobile = isMobile(context);
     return EdgeInsets.symmetric(
       horizontal: mobile ? 12.0 : 20.0,
-      vertical: mobile ? 12.0 : 18.0,
+      vertical: mobile ? 10.0 : 18.0,
     );
   }
 

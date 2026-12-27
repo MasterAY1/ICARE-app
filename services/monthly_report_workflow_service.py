@@ -7,7 +7,7 @@ Tier 3: Executive Admin Institutional Archival & Period Lock
 Enforces Account 1000 vault cash invariants (Rule 1) and ledger immutability (Rule 4).
 """
 from typing import Dict, Any, List, Optional
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 import uuid
 from interfaces.unit_of_work import UnitOfWork
 from services.report_service import ReportService
@@ -236,6 +236,7 @@ class MonthlyReportWorkflowService:
                 posting_date=m_end_date,
                 actor_id=bm_user_id,
                 is_month_end_guard=True,
+                evaluation_date=m_end_date + timedelta(days=1),
             )
         except Exception:
             pass

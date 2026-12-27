@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../../core/auth/role_utils.dart';
 import '../../../../core/errors/app_error_formatter.dart';
+import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_status_badge.dart';
@@ -86,6 +87,12 @@ Widget buildUmErrorCard(
 
 InputDecoration umInputDecoration(BuildContext context, {String? hint, String? label, Widget? prefixIcon, Widget? suffixIcon}) {
   final tokens = IcareSurfaceTokens.of(context);
+  final isMobile = IcareSpacing.isMobile(context);
+  final radius = isMobile ? IcareSpacing.roundedInputMobile : BorderRadius.circular(8);
+  final restingBorder = BorderSide(
+    color: isMobile ? tokens.borderSubtle.withValues(alpha: 0.9) : tokens.borderStrong,
+    width: isMobile ? 0.8 : 1.0,
+  );
   return InputDecoration(
     labelText: label,
     hintText: hint,
@@ -93,18 +100,21 @@ InputDecoration umInputDecoration(BuildContext context, {String? hint, String? l
     suffixIcon: suffixIcon,
     hintStyle: TextStyle(fontSize: 13, color: tokens.textLight),
     filled: true,
-    fillColor: tokens.surfaceSubtle,
-    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+    fillColor: isMobile ? tokens.surfaceHover : tokens.surfaceSubtle,
+    contentPadding: EdgeInsets.symmetric(
+      horizontal: isMobile ? 14 : 12,
+      vertical: isMobile ? 13 : 12,
+    ),
     border: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(8),
-      borderSide: BorderSide(color: tokens.borderStrong),
+      borderRadius: radius,
+      borderSide: restingBorder,
     ),
     enabledBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(8),
-      borderSide: BorderSide(color: tokens.borderStrong),
+      borderRadius: radius,
+      borderSide: restingBorder,
     ),
     focusedBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: radius,
       borderSide: BorderSide(color: tokens.brandPrimary, width: 1.5),
     ),
   );

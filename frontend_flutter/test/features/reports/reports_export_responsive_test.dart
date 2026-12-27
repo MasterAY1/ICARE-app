@@ -896,8 +896,8 @@ void main() {
       expect(find.text('Re-verify & Resubmit'), findsOneWidget);
       expect(find.text('Preview & Print PDF'), findsOneWidget);
       expect(find.text('Share Workbook'), findsOneWidget);
-      expect(find.byType(BarChart), findsOneWidget);
-      expect(find.byType(PieChart), findsOneWidget);
+      expect(find.byType(BarChart), findsNothing);
+      expect(find.byType(PieChart), findsNothing);
 
       // Zero emojis & zero leaked internal account codes
       final emojiRe =
@@ -1075,6 +1075,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Verify & Submit to Area Manager'), findsOneWidget);
+      expect(find.byType(BarChart), findsOneWidget);
+      expect(find.byType(PieChart), findsOneWidget);
       final pdfBtn = find.text('Preview & Print PDF').first;
       await Scrollable.ensureVisible(tester.element(pdfBtn));
       await tester.pump();

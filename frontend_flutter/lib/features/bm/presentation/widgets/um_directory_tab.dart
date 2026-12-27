@@ -7,11 +7,13 @@ import '../../../../core/auth/auth_state.dart';
 import '../../../../core/auth/role_utils.dart';
 import '../../../../core/errors/app_error_formatter.dart';
 import '../../../../core/theme/icare_motion.dart';
+import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_data_table.dart';
 import '../../../../core/widgets/icare_metric_card.dart';
 import '../../../../core/widgets/icare_section_header.dart';
+import '../../../../core/widgets/icare_sheet_container.dart';
 import '../../../../core/widgets/icare_skeleton_loader.dart';
 import '../../data/datasources/user_management_api_service.dart';
 import '../../data/models/user_management_models.dart';
@@ -185,7 +187,7 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
         return LayoutBuilder(
           builder: (context, constraints) {
             final width = constraints.maxWidth;
-            final isMobile = width < 720;
+            final isMobile = IcareSpacing.isMobile(context);
 
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -196,9 +198,11 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
                       : (widget.isAm
                           ? 'Supervised Staff Directory'
                           : 'Enterprise User Directory'),
-                  subtitle: widget.isBm
-                      ? 'Inspect Credit Officer status, active sessions, and branch account access.'
-                      : 'Manage user accounts, role distribution, session security, and operational status.',
+                  subtitle: isMobile
+                      ? null
+                      : (widget.isBm
+                          ? 'Inspect Credit Officer status, active sessions, and branch account access.'
+                          : 'Manage user accounts, role distribution, session security, and operational status.'),
                 ),
                 const SizedBox(height: 14),
 
@@ -213,8 +217,8 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
                 ),
                 const SizedBox(height: 14),
 
-                // Live Role Distribution Chart
-                if (scopedUsers.isNotEmpty) ...[
+                // Live Role Distribution Chart (hidden on mobile phones)
+                if (scopedUsers.isNotEmpty && !isMobile) ...[
                   _buildRoleDistributionChart(scopedUsers, tokens, isMobile),
                   const SizedBox(height: 14),
                 ],
@@ -1146,37 +1150,40 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
   }
 
   Future<void> _handleRevokeSessions(UserListItemModel u) async {
-    final confirm = await showIcareDialog<bool>(
+    final confirm = await showIcareAdaptiveSheet<bool>(
       context: context,
-      builder: (ctx) {
+      fitContent: true,
+      desktopConstraints: const BoxConstraints(maxWidth: 440, maxHeight: 360),
+      builder: (ctx, isDialog) {
         final tokens = IcareSurfaceTokens.of(ctx);
-        return AlertDialog(
-          backgroundColor: tokens.surfaceElevated,
-          title: Text(
-            'Revoke Active Sessions',
-            style: TextStyle(
-              fontWeight: FontWeight.w700,
-              color: tokens.textPrimary,
-            ),
+        return IcareSheetContainer(
+          isDialog: isDialog,
+          title: isDialog ? 'Revoke Active Sessions' : 'Revoke Sessions',
+          metaLabel: isDialog ? null : '@${u.username}',
+          icon: Icons.logout_rounded,
+          iconColor: const Color(0xFFD97706),
+          iconBg: tokens.warningBg,
+          onClose: () => Navigator.of(ctx).pop(false),
+          body: Text(
+            isDialog
+                ? 'Immediately terminate all active authentication tokens for ${u.username} (${u.fullName})? They will be required to sign in again.'
+                : 'Sign out ${u.fullName} on all active devices.',
+            style: TextStyle(fontSize: 13.5, color: tokens.textSecondary),
           ),
-          content: Text(
-            'Immediately terminate all active authentication tokens for ${u.username} (${u.fullName})? They will be required to sign in again.',
-            style: TextStyle(fontSize: 13, color: tokens.textSecondary),
+          secondaryAction: OutlinedButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            style: IcareSheetContainer.secondaryButtonStyle(tokens, isDialog: isDialog),
+            child: const Text('Cancel'),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Cancel'),
+          primaryAction: ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: IcareSheetContainer.primaryButtonStyle(
+              tokens,
+              backgroundColor: const Color(0xFFD97706),
+              isDialog: isDialog,
             ),
-            ElevatedButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFD97706),
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Revoke Sessions'),
-            ),
-          ],
+            child: const Text('Revoke Sessions'),
+          ),
         );
       },
     );
@@ -1200,31 +1207,40 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
   }
 
   Future<void> _handleResetUserMfa(UserListItemModel u) async {
-    final confirm = await showIcareDialog<bool>(
+    final confirm = await showIcareAdaptiveSheet<bool>(
       context: context,
-      builder: (ctx) {
+      fitContent: true,
+      desktopConstraints: const BoxConstraints(maxWidth: 440, maxHeight: 360),
+      builder: (ctx, isDialog) {
         final tokens = IcareSurfaceTokens.of(ctx);
-        return AlertDialog(
-          backgroundColor: tokens.surfaceElevated,
-          title: Text(
-            'Reset Two-Factor Authentication',
-            style: TextStyle(fontWeight: FontWeight.w700, color: tokens.textPrimary),
+        return IcareSheetContainer(
+          isDialog: isDialog,
+          title: isDialog ? 'Reset Two-Factor Authentication' : 'Reset 2FA',
+          metaLabel: isDialog ? null : '@${u.username}',
+          icon: Icons.phonelink_erase_outlined,
+          iconColor: const Color(0xFFD97706),
+          iconBg: tokens.warningBg,
+          onClose: () => Navigator.of(ctx).pop(false),
+          body: Text(
+            isDialog
+                ? 'Clear two-factor authentication credentials for ${u.username} (${u.fullName})? They will sign in with their password and re-enroll if required.'
+                : 'Clear 2FA enrollment for ${u.fullName}.',
+            style: TextStyle(fontSize: 13.5, color: tokens.textSecondary),
           ),
-          content: Text(
-            'Clear two-factor authentication credentials for ${u.username} (${u.fullName})? They will sign in with their password and re-enroll if required.',
-            style: TextStyle(fontSize: 13, color: tokens.textSecondary),
+          secondaryAction: OutlinedButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            style: IcareSheetContainer.secondaryButtonStyle(tokens, isDialog: isDialog),
+            child: const Text('Cancel'),
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFD97706),
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Reset 2FA'),
+          primaryAction: ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: IcareSheetContainer.primaryButtonStyle(
+              tokens,
+              backgroundColor: const Color(0xFFD97706),
+              isDialog: isDialog,
             ),
-          ],
+            child: const Text('Reset 2FA'),
+          ),
         );
       },
     );
@@ -1264,78 +1280,70 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
     }
 
     UserListItemModel selected = eligible.first;
-    final picked = await showDialog<UserListItemModel>(
+    final picked = await showIcareAdaptiveSheet<UserListItemModel>(
       context: context,
-      builder: (ctx) {
+      fitContent: true,
+      desktopConstraints: const BoxConstraints(maxWidth: 460, maxHeight: 420),
+      builder: (ctx, isDialog) {
         final tokens = IcareSurfaceTokens.of(ctx);
         return StatefulBuilder(
-          builder: (ctx, setDlg) => AlertDialog(
-            backgroundColor: tokens.surfaceElevated,
-            title: Text(
-              'Post / Transfer Staff Member',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w800,
-                color: tokens.textPrimary,
-              ),
-            ),
-            content: SizedBox(
-              width: 420,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
+          builder: (ctx, setDlg) => IcareSheetContainer(
+            isDialog: isDialog,
+            title: isDialog ? 'Post / Transfer Staff Member' : 'Transfer Staff',
+            icon: Icons.transfer_within_a_station_rounded,
+            onClose: () => Navigator.pop(ctx),
+            body: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (isDialog) ...[
                   Text(
                     'Select an eligible staff member to update their branch posting, unit, or role.',
                     style: TextStyle(fontSize: 12.5, color: tokens.textMuted),
                   ),
                   const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    value: selected.id,
-                    isExpanded: true,
-                    dropdownColor: tokens.surfaceElevated,
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      labelText: 'Staff Member',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: eligible
-                        .map(
-                          (u) => DropdownMenuItem(
-                            value: u.id,
-                            child: Text(
-                              '${u.fullName} (@${u.username}) · ${u.role} · ${u.displayLocationLabel}',
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (id) {
-                      if (id == null) return;
-                      final match = eligible.firstWhere(
-                        (x) => x.id == id,
-                        orElse: () => selected,
-                      );
-                      setDlg(() => selected = match);
-                    },
-                  ),
                 ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel'),
-              ),
-              ElevatedButton(
-                onPressed: () => Navigator.pop(ctx, selected),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: tokens.brandPrimaryDark,
-                  foregroundColor: Colors.white,
+                DropdownButtonFormField<String>(
+                  value: selected.id,
+                  isExpanded: true,
+                  dropdownColor: tokens.surfaceElevated,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    labelText: 'Staff Member',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: eligible
+                      .map(
+                        (u) => DropdownMenuItem(
+                          value: u.id,
+                          child: Text(
+                            '${u.fullName} (@${u.username}) · ${u.role} · ${u.displayLocationLabel}',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (id) {
+                    if (id == null) return;
+                    final match = eligible.firstWhere(
+                      (x) => x.id == id,
+                      orElse: () => selected,
+                    );
+                    setDlg(() => selected = match);
+                  },
                 ),
-                child: const Text('Continue'),
-              ),
-            ],
+              ],
+            ),
+            secondaryAction: OutlinedButton(
+              onPressed: () => Navigator.pop(ctx),
+              style: IcareSheetContainer.secondaryButtonStyle(tokens, isDialog: isDialog),
+              child: const Text('Cancel'),
+            ),
+            primaryAction: ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, selected),
+              style: IcareSheetContainer.primaryButtonStyle(tokens, isDialog: isDialog),
+              child: const Text('Continue'),
+            ),
           ),
         );
       },
@@ -1422,184 +1430,192 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
     String? dialogError;
     bool saving = false;
 
-    final updated = await showIcareDialog<bool>(
+    final updated = await showIcareAdaptiveSheet<bool>(
       context: context,
-      builder: (ctx) {
+      enablePeekSnap: false,
+      mobileHeightFactor: 0.90,
+      desktopConstraints: const BoxConstraints(maxWidth: 500, maxHeight: 680),
+      builder: (ctx, isDialog) {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
             final tokens = IcareSurfaceTokens.of(ctx);
             final needsBranch = IcareRoleUtils.requiresOperationalBranch(selectedRole);
-            return AlertDialog(
-              backgroundColor: tokens.surfaceElevated,
-              title: Text(
-                'Edit Staff Account (${u.username})',
-                style: TextStyle(fontWeight: FontWeight.w800, color: tokens.textPrimary),
-              ),
-              content: SizedBox(
-                width: 460,
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (dialogError != null) ...[
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: tokens.dangerBg,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            dialogError!,
-                            style: TextStyle(color: tokens.dangerText, fontSize: 12.5),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                      ],
-                      TextField(
-                        controller: usernameCtrl,
-                        decoration: umInputDecoration(ctx, hint: 'Username').copyWith(labelText: 'Username'),
+            return IcareSheetContainer(
+              isDialog: isDialog,
+              title: isDialog ? 'Edit Staff Account (${u.username})' : 'Edit Staff',
+              metaLabel: isDialog ? null : '@${u.username}',
+              icon: Icons.manage_accounts_outlined,
+              onClose: saving ? () {} : () => Navigator.of(ctx).pop(false),
+              showCloseButton: !saving,
+              body: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (dialogError != null) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: tokens.dangerBg,
+                        borderRadius: BorderRadius.circular(8),
                       ),
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: fullNameCtrl,
-                        decoration: umInputDecoration(ctx, hint: 'Full Name').copyWith(labelText: 'Full Name'),
+                      child: Text(
+                        dialogError!,
+                        style: TextStyle(color: tokens.dangerText, fontSize: 12.5),
                       ),
-                      const SizedBox(height: 10),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  TextField(
+                    controller: usernameCtrl,
+                    decoration: umInputDecoration(ctx, hint: 'Username').copyWith(labelText: 'Username'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: fullNameCtrl,
+                    decoration: umInputDecoration(ctx, hint: 'Full Name').copyWith(labelText: 'Full Name'),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    value: selectedRole,
+                    isExpanded: true,
+                    dropdownColor: tokens.surfaceElevated,
+                    decoration: umInputDecoration(ctx, hint: 'Role').copyWith(labelText: 'Role'),
+                    items: roleOptions
+                        .map((r) => DropdownMenuItem<String>(value: r, child: Text(r)))
+                        .toList(),
+                    onChanged: saving
+                        ? null
+                        : (v) {
+                            if (v != null) {
+                              setModalState(() {
+                                selectedRole = v;
+                                if (!IcareRoleUtils.requiresOperationalBranch(v)) {
+                                  selectedHoUnitId = defaultHoIdForRole(v);
+                                } else if (selectedBranchId == null && branches.isNotEmpty) {
+                                  selectedBranchId = branches.first.branchId;
+                                }
+                              });
+                            }
+                          },
+                  ),
+                  const SizedBox(height: 10),
+                  if (needsBranch) ...[
+                    if (branches.isNotEmpty)
                       DropdownButtonFormField<String>(
-                        value: selectedRole,
+                        value: branches.any((b) => b.branchId == selectedBranchId)
+                            ? selectedBranchId
+                            : branches.first.branchId,
                         isExpanded: true,
-                        decoration: umInputDecoration(ctx, hint: 'Role').copyWith(labelText: 'Role'),
-                        items: roleOptions
-                            .map((r) => DropdownMenuItem<String>(value: r, child: Text(r)))
+                        dropdownColor: tokens.surfaceElevated,
+                        decoration: umInputDecoration(ctx, hint: 'Operational Branch')
+                            .copyWith(labelText: 'Assigned Operational Branch'),
+                        items: branches
+                            .map((b) => DropdownMenuItem<String>(value: b.branchId, child: Text(b.name)))
                             .toList(),
                         onChanged: saving
                             ? null
-                            : (v) {
-                                if (v != null) {
-                                  setModalState(() {
-                                    selectedRole = v;
-                                    if (!IcareRoleUtils.requiresOperationalBranch(v)) {
-                                      selectedHoUnitId = defaultHoIdForRole(v);
-                                    } else if (selectedBranchId == null && branches.isNotEmpty) {
-                                      selectedBranchId = branches.first.branchId;
-                                    }
-                                  });
-                                }
-                              },
+                            : (v) => setModalState(() => selectedBranchId = v),
+                      )
+                    else
+                      buildUmInfoCard(
+                        ctx,
+                        isDialog
+                            ? 'No operational branches available to assign this branch role.'
+                            : 'No operational branches available.',
                       ),
-                      const SizedBox(height: 10),
-                      if (needsBranch) ...[
-                        if (branches.isNotEmpty)
-                          DropdownButtonFormField<String>(
-                            value: branches.any((b) => b.branchId == selectedBranchId)
-                                ? selectedBranchId
-                                : branches.first.branchId,
-                            isExpanded: true,
-                            decoration: umInputDecoration(ctx, hint: 'Operational Branch')
-                                .copyWith(labelText: 'Assigned Operational Branch'),
-                            items: branches
-                                .map((b) => DropdownMenuItem<String>(value: b.branchId, child: Text(b.name)))
-                                .toList(),
-                            onChanged: saving
-                                ? null
-                                : (v) => setModalState(() => selectedBranchId = v),
-                          )
-                        else
-                          buildUmInfoCard(
-                            ctx,
-                            'No operational branches available to assign this branch role.',
-                          ),
-                      ] else ...[
-                        if (_availableHoUnits.isNotEmpty)
-                          DropdownButtonFormField<String>(
-                            value: _availableHoUnits.any((hu) => hu.unitId == selectedHoUnitId)
-                                ? selectedHoUnitId
-                                : _availableHoUnits.first.unitId,
-                            isExpanded: true,
-                            decoration: umInputDecoration(ctx, hint: 'Head Office Unit')
-                                .copyWith(labelText: 'Head Office Controlling Unit'),
-                            items: _availableHoUnits
-                                .map((hu) => DropdownMenuItem<String>(
-                                      value: hu.unitId,
-                                      child: Text('${hu.name} (${hu.code})'),
-                                    ))
-                                .toList(),
-                            onChanged: saving
-                                ? null
-                                : (v) => setModalState(() => selectedHoUnitId = v),
-                          )
-                        else
-                          buildUmInfoCard(
-                            ctx,
-                            'Assigned to Head Office controlling unit (any prior retail branch assignment will be cleared).',
-                          ),
-                      ],
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: reasonCtrl,
-                        decoration: umInputDecoration(
-                          ctx,
-                          hint: 'e.g. Branch transfer or promotion',
-                        ).copyWith(labelText: 'Posting / Role Change Reason (Optional)'),
+                  ] else ...[
+                    if (_availableHoUnits.isNotEmpty)
+                      DropdownButtonFormField<String>(
+                        value: _availableHoUnits.any((hu) => hu.unitId == selectedHoUnitId)
+                            ? selectedHoUnitId
+                            : _availableHoUnits.first.unitId,
+                        isExpanded: true,
+                        dropdownColor: tokens.surfaceElevated,
+                        decoration: umInputDecoration(ctx, hint: 'Head Office Unit')
+                            .copyWith(labelText: 'Head Office Controlling Unit'),
+                        items: _availableHoUnits
+                            .map((hu) => DropdownMenuItem<String>(
+                                  value: hu.unitId,
+                                  child: Text('${hu.name} (${hu.code})'),
+                                ))
+                            .toList(),
+                        onChanged: saving
+                            ? null
+                            : (v) => setModalState(() => selectedHoUnitId = v),
+                      )
+                    else
+                      buildUmInfoCard(
+                        ctx,
+                        isDialog
+                            ? 'Assigned to Head Office controlling unit (any prior retail branch assignment will be cleared).'
+                            : 'Assigned to Head Office unit.',
                       ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Changing role, assignment, or username immediately signs the user out on active devices.',
-                        style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
-                      ),
-                    ],
+                  ],
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: reasonCtrl,
+                    decoration: umInputDecoration(
+                      ctx,
+                      hint: isDialog ? 'e.g. Branch transfer or promotion' : 'Optional reason',
+                    ).copyWith(labelText: 'Posting / Role Change Reason (Optional)'),
                   ),
-                ),
+                  if (isDialog) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'Changing role, assignment, or username immediately signs the user out on active devices.',
+                      style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                    ),
+                  ],
+                ],
               ),
-              actions: [
-                TextButton(
-                  onPressed: saving ? null : () => Navigator.of(ctx).pop(false),
-                  child: const Text('Cancel'),
-                ),
-                ElevatedButton(
-                  onPressed: (saving || (needsBranch && branches.isEmpty))
-                      ? null
-                      : () async {
-                          final uname = usernameCtrl.text.trim();
-                          final fname = fullNameCtrl.text.trim();
-                          if (uname.length < 2 || fname.length < 2) {
-                            setModalState(() => dialogError = 'Username and Full Name must be at least 2 characters.');
-                            return;
-                          }
+              secondaryAction: OutlinedButton(
+                onPressed: saving ? null : () => Navigator.of(ctx).pop(false),
+                style: IcareSheetContainer.secondaryButtonStyle(tokens, isDialog: isDialog),
+                child: const Text('Cancel'),
+              ),
+              primaryAction: ElevatedButton(
+                onPressed: (saving || (needsBranch && branches.isEmpty))
+                    ? null
+                    : () async {
+                        final uname = usernameCtrl.text.trim();
+                        final fname = fullNameCtrl.text.trim();
+                        if (uname.length < 2 || fname.length < 2) {
+                          setModalState(() => dialogError = 'Username and Full Name must be at least 2 characters.');
+                          return;
+                        }
+                        setModalState(() {
+                          saving = true;
+                          dialogError = null;
+                        });
+                        try {
+                          final effectiveBid = needsBranch
+                              ? (branches.any((b) => b.branchId == selectedBranchId)
+                                  ? selectedBranchId
+                                  : (branches.isNotEmpty ? branches.first.branchId : null))
+                              : null;
+                          final res = await ref.read(userManagementApiServiceProvider).updateUserProfile(
+                                userId: u.id,
+                                username: uname,
+                                fullName: fname,
+                                role: selectedRole,
+                                branchId: effectiveBid,
+                                headOfficeUnitId: needsBranch ? null : selectedHoUnitId,
+                                clearBranch: !needsBranch,
+                                reason: reasonCtrl.text.trim(),
+                              );
+                          widget.onFlash(res.message, isError: false);
+                          if (ctx.mounted) Navigator.of(ctx).pop(true);
+                        } catch (e) {
                           setModalState(() {
-                            saving = true;
-                            dialogError = null;
+                            dialogError = AppErrorDetails.from(e).message;
+                            saving = false;
                           });
-                          try {
-                            final effectiveBid = needsBranch
-                                ? (branches.any((b) => b.branchId == selectedBranchId)
-                                    ? selectedBranchId
-                                    : (branches.isNotEmpty ? branches.first.branchId : null))
-                                : null;
-                            final res = await ref.read(userManagementApiServiceProvider).updateUserProfile(
-                                  userId: u.id,
-                                  username: uname,
-                                  fullName: fname,
-                                  role: selectedRole,
-                                  branchId: effectiveBid,
-                                  headOfficeUnitId: needsBranch ? null : selectedHoUnitId,
-                                  clearBranch: !needsBranch,
-                                  reason: reasonCtrl.text.trim(),
-                                );
-                            widget.onFlash(res.message, isError: false);
-                            if (ctx.mounted) Navigator.of(ctx).pop(true);
-                          } catch (e) {
-                            setModalState(() {
-                              dialogError = AppErrorDetails.from(e).message;
-                              saving = false;
-                            });
-                          }
-                        },
-                  child: Text(saving ? 'Saving...' : 'Save Changes'),
-                ),
-              ],
+                        }
+                      },
+                style: IcareSheetContainer.primaryButtonStyle(tokens, isDialog: isDialog),
+                child: Text(saving ? 'Saving...' : 'Save Changes'),
+              ),
             );
           },
         );
@@ -1618,90 +1634,83 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
     final confirmCtrl = TextEditingController();
     bool ackPermanent = false;
 
-    final approved = await showIcareDialog<bool>(
+    final approved = await showIcareAdaptiveSheet<bool>(
       context: context,
-      builder: (ctx) {
+      fitContent: true,
+      desktopConstraints: const BoxConstraints(maxWidth: 460, maxHeight: 500),
+      builder: (ctx, isDialog) {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
             final tokens = IcareSurfaceTokens.of(ctx);
             final canDelete = ackPermanent &&
                 confirmCtrl.text.trim() == u.username.trim();
-            return AlertDialog(
-              backgroundColor: tokens.surfaceElevated,
-              title: Row(
+            return IcareSheetContainer(
+              isDialog: isDialog,
+              title: isDialog ? 'Permanently Delete ${u.username}' : 'Delete Account',
+              metaLabel: isDialog ? null : '@${u.username}',
+              titleColor: tokens.dangerText,
+              icon: Icons.warning_amber_rounded,
+              iconColor: tokens.dangerDot,
+              iconBg: tokens.dangerBg,
+              onClose: () => Navigator.of(ctx).pop(false),
+              body: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.warning_amber_rounded, color: tokens.dangerDot),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Permanently Delete ${u.username}',
+                  Text(
+                    isDialog
+                        ? 'This permanently deletes account "${u.username}" (${u.fullName}). If historical financial records reference this user, deactivation should be used instead.'
+                        : 'Permanent action. Use deactivate if tied to records.',
+                    style: TextStyle(fontSize: 13, color: tokens.textSecondary),
+                  ),
+                  const SizedBox(height: 12),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: ackPermanent,
+                    onChanged: (v) =>
+                        setModalState(() => ackPermanent = v ?? false),
+                    title: Text(
+                      'I confirm permanent deletion is required.',
                       style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 16,
-                        color: tokens.dangerText,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.textPrimary,
                       ),
                     ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Type "${u.username}" to unlock deletion:',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: tokens.textMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: confirmCtrl,
+                    onChanged: (_) => setModalState(() {}),
+                    decoration: umInputDecoration(ctx, hint: u.username),
                   ),
                 ],
               ),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'This permanently deletes account "${u.username}" (${u.fullName}). If historical financial records reference this user, deactivation should be used instead.',
-                      style: TextStyle(fontSize: 13, color: tokens.textSecondary),
-                    ),
-                    const SizedBox(height: 12),
-                    CheckboxListTile(
-                      contentPadding: EdgeInsets.zero,
-                      controlAffinity: ListTileControlAffinity.leading,
-                      value: ackPermanent,
-                      onChanged: (v) =>
-                          setModalState(() => ackPermanent = v ?? false),
-                      title: Text(
-                        'I confirm permanent deletion is required.',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: tokens.textPrimary,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Type "${u.username}" to unlock deletion:',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: tokens.textMuted,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    TextField(
-                      controller: confirmCtrl,
-                      onChanged: (_) => setModalState(() {}),
-                      decoration: umInputDecoration(ctx, hint: u.username),
-                    ),
-                  ],
-                ),
+              secondaryAction: OutlinedButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                style: IcareSheetContainer.secondaryButtonStyle(tokens, isDialog: isDialog),
+                child: const Text('Cancel'),
               ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(false),
-                  child: const Text('Cancel'),
+              primaryAction: ElevatedButton(
+                onPressed:
+                    canDelete ? () => Navigator.of(ctx).pop(true) : null,
+                style: IcareSheetContainer.primaryButtonStyle(
+                  tokens,
+                  backgroundColor: const Color(0xFFDC2626),
+                  isDialog: isDialog,
                 ),
-                ElevatedButton(
-                  onPressed:
-                      canDelete ? () => Navigator.of(ctx).pop(true) : null,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFDC2626),
-                    foregroundColor: Colors.white,
-                  ),
-                  child: const Text('Confirm Permanent Delete'),
-                ),
-              ],
+                child: Text(isDialog ? 'Confirm Permanent Delete' : 'Delete'),
+              ),
             );
           },
         );

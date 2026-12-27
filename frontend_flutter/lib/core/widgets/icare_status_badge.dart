@@ -101,12 +101,17 @@ class IcareStatusBadge extends StatelessWidget {
         break;
     }
 
+    final isMobile = IcareSpacing.isMobile(context);
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      padding: EdgeInsets.symmetric(
+        horizontal: isMobile ? 8 : 9,
+        vertical: isMobile ? 3.5 : 4,
+      ),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: IcareSpacing.roundedPill,
-        border: Border.all(color: border, width: 1),
+        border: isMobile ? null : Border.all(color: border, width: 1),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -114,14 +119,14 @@ class IcareStatusBadge extends StatelessWidget {
         children: [
           if (showDot) ...[
             Container(
-              width: 6,
-              height: 6,
+              width: isMobile ? 5 : 6,
+              height: isMobile ? 5 : 6,
               decoration: BoxDecoration(
                 color: dot,
                 shape: BoxShape.circle,
               ),
             ),
-            const SizedBox(width: 5),
+            SizedBox(width: isMobile ? 4.5 : 5),
           ],
           Flexible(
             child: Text(
@@ -130,8 +135,9 @@ class IcareStatusBadge extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: IcareTypography.statusBadge.copyWith(
                 color: text,
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
+                fontSize: isMobile ? 10.5 : 11,
+                fontWeight: isMobile ? FontWeight.w700 : FontWeight.w600,
+                letterSpacing: isMobile ? 0.05 : 0.1,
               ),
             ),
           ),

@@ -654,7 +654,10 @@ void main() {
             );
             await tester.pumpAndSettle();
 
-            expect(find.text('Enterprise User & Security Control'), findsOneWidget);
+            expect(
+              find.text(width < 680 ? 'User Control' : 'Enterprise User & Security Control'),
+              findsOneWidget,
+            );
             expect(find.textContaining('Sagamu Branch'), findsWidgets);
             expect(tester.takeException(), isNull);
           },

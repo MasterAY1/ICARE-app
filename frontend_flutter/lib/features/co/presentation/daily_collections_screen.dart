@@ -20,6 +20,8 @@ import '../../../core/widgets/icare_status_badge.dart';
 
 import '../../../core/theme/icare_motion.dart';
 
+import '../../../core/theme/icare_spacing.dart';
+
 import '../../../core/theme/icare_theme_tokens.dart';
 
 import 'widgets/co_collections_charts.dart';
@@ -1279,10 +1281,12 @@ class _DailyCollectionsScreenState extends ConsumerState<DailyCollectionsScreen>
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const IcareSectionHeader(
-              title: 'Daily Collections',
-            ),
-            const SizedBox(height: 12),
+            if (!IcareSpacing.isMobile(context)) ...[
+              const IcareSectionHeader(
+                title: 'Daily Collections',
+              ),
+              const SizedBox(height: 12),
+            ],
 
             // Notification / Flash Alert Banner
             if (_statusBannerText != null) ...[
@@ -1766,7 +1770,7 @@ class _DailyCollectionsScreenState extends ConsumerState<DailyCollectionsScreen>
         ],
         LayoutBuilder(
           builder: (context, constraints) {
-            final isMobile = constraints.maxWidth < 650;
+            final isMobile = IcareSpacing.isMobile(context);
             return _buildCompactOperationsBar(
               mode: mode,
               activeDate: activeDate,
@@ -1945,7 +1949,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                 final m2 = _buildReceiptMetaItem('Group / Source', groupName);
                 final m3 = _buildReceiptMetaItem('Officer / Branch', ofcStr);
                 final m4 = _buildReceiptMetaItem('Recorded At', recordedAt);
-                if (constraints.maxWidth < 600) {
+                if (IcareSpacing.isMobile(context)) {
                   return Column(
                     children: [
                       Row(
@@ -2335,7 +2339,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
 
               builder: (context, constraints) {
 
-                final isCompact = constraints.maxWidth < 500;
+                final isCompact = IcareSpacing.isMobile(context);
 
                 final nextBtn = SizedBox(
 
@@ -2771,7 +2775,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
           children: [
             // Group Selection Card & Meeting Day
             Container(
-              padding: const EdgeInsets.all(16),
+              padding: EdgeInsets.all(IcareSpacing.isMobile(context) ? 10 : 16),
               decoration: BoxDecoration(
                 color: tokens.surface,
                 borderRadius: BorderRadius.circular(8),
@@ -2779,51 +2783,62 @@ Status: CONFIRMED & POSTED TO LEDGER''';
               ),
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  if (constraints.maxWidth < 600) {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                  final isMobile = IcareSpacing.isMobile(context);
+                  if (isMobile) {
+                    return Row(
                       children: [
-                        Text('Select Solidarity Group', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textSecondary)),
-                        const SizedBox(height: 6),
-                        DropdownButtonFormField<String>(
-                          isExpanded: true,
-                          value: availableGroups.contains(currentGroup) ? currentGroup : availableGroups.first,
-                          dropdownColor: tokens.surfaceElevated,
-                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tokens.textPrimary),
-                          decoration: InputDecoration(
-                            filled: true,
-                            fillColor: tokens.surfaceSubtle,
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: tokens.borderStrong)),
-                            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: tokens.borderStrong)),
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            isExpanded: true,
+                            value: availableGroups.contains(currentGroup) ? currentGroup : availableGroups.first,
+                            dropdownColor: tokens.surfaceElevated,
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                            decoration: InputDecoration(
+                              isDense: true,
+                              filled: true,
+                              fillColor: tokens.surfaceSubtle,
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: tokens.borderStrong)),
+                              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: tokens.borderStrong)),
+                            ),
+                            items: availableGroups.map((g) => DropdownMenuItem(value: g, child: Text(g, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tokens.textPrimary), overflow: TextOverflow.ellipsis))).toList(),
+                            onChanged: (val) {
+                              if (val != null) {
+                                ref.read(collectionsSelectedGroupProvider.notifier).state = val;
+                                setState(() {
+                                  _expandedMemberCards.clear();
+                                  _groupOverdueOnlyFilter = false;
+                                });
+                              }
+                            },
                           ),
-                          items: availableGroups.map((g) => DropdownMenuItem(value: g, child: Text(g, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tokens.textPrimary), overflow: TextOverflow.ellipsis))).toList(),
-                          onChanged: (val) {
-                            if (val != null) {
-                              ref.read(collectionsSelectedGroupProvider.notifier).state = val;
-                              setState(() {
-                                _expandedMemberCards.clear();
-                                _groupOverdueOnlyFilter = false;
-                              });
-                            }
-                          },
                         ),
-                        const SizedBox(height: 12),
-                        Text('Meeting Day', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.textSecondary)),
-                        const SizedBox(height: 6),
+                        const SizedBox(width: 8),
                         Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
                           decoration: BoxDecoration(
-                            color: tokens.surfaceSubtle,
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: tokens.borderStrong),
+                            color: (!isGroupMeetingToday && groupMeetingDay != null && groupMeetingDay.isNotEmpty)
+                                ? tokens.warningBg
+                                : tokens.surfaceSubtle,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: (!isGroupMeetingToday && groupMeetingDay != null && groupMeetingDay.isNotEmpty)
+                                  ? tokens.warningBorder
+                                  : tokens.borderSubtle,
+                            ),
                           ),
                           child: Text(
                             (groupMeetingDay != null && groupMeetingDay.isNotEmpty && !isGroupMeetingToday)
-                                ? '$meetingDay (${DateFormat('dd MMM').format(selectedDate)}) • Meets $groupMeetingDay'
-                                : '$meetingDay (${DateFormat('dd MMM').format(selectedDate)})',
-                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tokens.textPrimary),
+                                ? 'Off-Day · $groupMeetingDay'
+                                : DateFormat('EEE, d MMM').format(selectedDate),
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: (!isGroupMeetingToday && groupMeetingDay != null && groupMeetingDay.isNotEmpty)
+                                  ? tokens.warningText
+                                  : tokens.textSecondary,
+                            ),
                           ),
                         ),
                       ],
@@ -2894,29 +2909,36 @@ Status: CONFIRMED & POSTED TO LEDGER''';
               ),
             ),
             if (!isGroupMeetingToday && groupMeetingDay != null && groupMeetingDay.isNotEmpty) ...[
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                padding: EdgeInsets.symmetric(
+                  horizontal: IcareSpacing.isMobile(context) ? 11 : 14,
+                  vertical: IcareSpacing.isMobile(context) ? 9 : 11,
+                ),
                 decoration: BoxDecoration(
                   color: overdueMembers.isNotEmpty ? tokens.warningBg : tokens.dangerBg,
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: overdueMembers.isNotEmpty ? tokens.warningBorder : tokens.dangerBorder),
                 ),
                 child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: IcareSpacing.isMobile(context) ? CrossAxisAlignment.center : CrossAxisAlignment.start,
                   children: [
                     Icon(
                       overdueMembers.isNotEmpty ? Icons.event_busy_outlined : Icons.lock_outline_rounded,
-                      size: 18,
+                      size: IcareSpacing.isMobile(context) ? 16 : 18,
                       color: overdueMembers.isNotEmpty ? tokens.warningDot : tokens.dangerDot,
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        overdueMembers.isNotEmpty
-                            ? 'Off-Meeting Day (Group meets $groupMeetingDay) — ${overdueMembers.length} member(s) have overdue arrears open for recovery alongside flexible savings. Non-overdue members remain locked until $groupMeetingDay.'
-                            : 'Off-Meeting Day (Group meets $groupMeetingDay) — No overdue arrears to recover today. All repayment and savings inputs are locked until $groupMeetingDay.',
+                        IcareSpacing.isMobile(context)
+                            ? (overdueMembers.isNotEmpty
+                                ? 'Off-meeting · ${overdueMembers.length} arrears open'
+                                : 'Off-meeting · Locked until $groupMeetingDay')
+                            : (overdueMembers.isNotEmpty
+                                ? 'Off-Meeting Day (Group meets $groupMeetingDay) — ${overdueMembers.length} member(s) have overdue arrears open for recovery alongside flexible savings. Non-overdue members remain locked until $groupMeetingDay.'
+                                : 'Off-Meeting Day (Group meets $groupMeetingDay) — No overdue arrears to recover today. All repayment and savings inputs are locked until $groupMeetingDay.'),
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
@@ -2928,11 +2950,11 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                 ),
               ),
             ],
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
 
             // Communal Group Savings Row
             Container(
-              padding: const EdgeInsets.all(16),
+              padding: EdgeInsets.all(IcareSpacing.isMobile(context) ? 12 : 16),
               decoration: BoxDecoration(
                 color: tokens.surface,
                 borderRadius: BorderRadius.circular(10),
@@ -2943,7 +2965,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
               ),
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  final isMobile = constraints.maxWidth < 600;
+                  final isMobile = IcareSpacing.isMobile(context);
                   final headerSection = Row(
                     children: [
                       Container(
@@ -2981,7 +3003,9 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'Available Vault Reserve: ${CurrencyFormatter.formatNaira(grpSavingsBal)}',
+                              isMobile
+                                  ? 'Reserve: ${CurrencyFormatter.formatNaira(grpSavingsBal)}'
+                                  : 'Available Vault Reserve: ${CurrencyFormatter.formatNaira(grpSavingsBal)}',
                               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.brandAccent, fontFeatures: const [FontFeature.tabularFigures()]),
                             ),
                           ],
@@ -2994,14 +3018,14 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                     child: TextField(
                       controller: _grpSavingsCtrl,
                       enabled: !isGroupSavingsLocked && isOpen,
-                      keyboardType: TextInputType.number,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       style: TextStyle(color: isGroupSavingsLocked ? tokens.textMuted : tokens.textPrimary),
                       decoration: InputDecoration(
                         filled: true,
                         fillColor: isGroupSavingsLocked ? tokens.surfaceElevated : tokens.surfaceSubtle,
                         labelText: 'Group Savings (₦)',
                         hintText: isGroupSavingsLocked ? 'Locked until ${groupMeetingDay ?? "meeting"}' : '0',
-                        helperText: (!isGroupMeetingToday && !isGroupSavingsLocked)
+                        helperText: (!isMobile && !isGroupMeetingToday && !isGroupSavingsLocked)
                             ? 'Optional alongside member arrears recovery'
                             : null,
                         helperMaxLines: 2,
@@ -3246,6 +3270,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                   final liveTotal = liveRep + liveSav;
                   final totalTarget = members.fold<double>(0.0, (acc, m) => acc + ((m['expected_repayment'] as num?)?.toDouble() ?? 0.0));
                   final progressPct = totalTarget > 0 ? (liveRep / totalTarget).clamp(0.0, 1.0) : 0.0;
+                  final isMobile = IcareSpacing.isMobile(context);
 
                   return Container(
                     margin: const EdgeInsets.only(bottom: 14),
@@ -3261,26 +3286,40 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Row(
-                              children: [
-                                Container(
-                                  width: 8,
-                                  height: 8,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: tokens.successDot,
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 8,
+                                    height: 8,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: tokens.successDot,
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  'Live Collection Progress',
-                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.successText),
-                                ),
-                              ],
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      isMobile ? 'Progress' : 'Live Collection Progress',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tokens.successText),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                            Text(
-                              '$accountedCount / ${members.length} Accounted',
-                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: tokens.successText),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                isMobile
+                                    ? '$accountedCount/${members.length}'
+                                    : '$accountedCount / ${members.length} Accounted',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.right,
+                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: tokens.successText),
+                              ),
                             ),
                           ],
                         ),
@@ -3298,13 +3337,28 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              'Collected: ${CurrencyFormatter.formatNaira(liveTotal)}',
-                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: tokens.successText),
+                            Flexible(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  'Collected: ${CurrencyFormatter.formatNaira(liveTotal)}',
+                                  maxLines: 1,
+                                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: tokens.successText),
+                                ),
+                              ),
                             ),
-                            Text(
-                              'Target: ${CurrencyFormatter.formatNaira(totalTarget)}',
-                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: tokens.textMuted),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerRight,
+                                child: Text(
+                                  'Target: ${CurrencyFormatter.formatNaira(totalTarget)}',
+                                  maxLines: 1,
+                                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: tokens.textMuted),
+                                ),
+                              ),
                             ),
                           ],
                         ),
@@ -3358,6 +3412,136 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                     }
                   }
                   final liveTotal = liveRep + liveSav;
+                  if (IcareSpacing.isMobile(context)) {
+                    return Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: tokens.surfaceElevated,
+                        borderRadius: IcareSpacing.roundedCardMobile,
+                        border: Border.all(
+                          color: tokens.brandPrimary.withValues(
+                            alpha: tokens.isDark ? 0.36 : 0.22,
+                          ),
+                          width: 1.0,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(
+                              alpha: tokens.isDark ? 0.34 : 0.10,
+                            ),
+                            blurRadius: 18,
+                            offset: const Offset(0, 6),
+                          ),
+                          BoxShadow(
+                            color: Colors.black.withValues(
+                              alpha: tokens.isDark ? 0.18 : 0.04,
+                            ),
+                            blurRadius: 4,
+                            offset: const Offset(0, 1),
+                          ),
+                        ],
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Total Collected',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: tokens.textMuted,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Rep ${CurrencyFormatter.formatNaira(liveRep)} · Sav ${CurrencyFormatter.formatNaira(liveSav)}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w500,
+                                        color: tokens.textSecondary,
+                                        fontFeatures: const [FontFeature.tabularFigures()],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Flexible(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerRight,
+                                  child: Text(
+                                    CurrencyFormatter.formatNaira(liveTotal),
+                                    style: TextStyle(
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: -0.5,
+                                      color: tokens.textPrimary,
+                                      fontFeatures: const [FontFeature.tabularFigures()],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          SizedBox(
+                            width: double.infinity,
+                            height: 48,
+                            child: ElevatedButton.icon(
+                              onPressed: allMembersLocked
+                                  ? null
+                                  : () {
+                                      IcareFluidMotion.lightImpactHaptic(
+                                        !IcareFluidMotion.isReduced(context),
+                                      );
+                                      _calculateAndReviewGroup(
+                                        members,
+                                        currentGroup,
+                                        dateStr,
+                                        isOpen,
+                                        openReason,
+                                        isGroupMeetingToday,
+                                        groupMeetingDay,
+                                      );
+                                    },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: tokens.brandPrimaryDark,
+                                foregroundColor: Colors.white,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: IcareSpacing.roundedInputMobile,
+                                ),
+                                elevation: 0,
+                              ),
+                              icon: Icon(
+                                allMembersLocked
+                                    ? Icons.lock_outline_rounded
+                                    : Icons.check_circle_outline,
+                                size: 18,
+                              ),
+                              label: Text(
+                                allMembersLocked
+                                    ? 'Locked Until ${groupMeetingDay ?? "Meeting Day"}'
+                                    : 'Review & Submit',
+                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
                   return SizedBox(
                     width: double.infinity,
                     height: 50,
@@ -3685,6 +3869,127 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                   ),
                 ),
 
+                if (!isExpanded &&
+                    IcareSpacing.isMobile(context) &&
+                    hasActiveLoan &&
+                    !isOffMeetingLocked &&
+                    prefillRep > 0) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      InkWell(
+                        key: Key('exact_due_btn_$cid'),
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () {
+                          IcareFluidMotion.lightImpactHaptic(
+                            !IcareFluidMotion.isReduced(context),
+                          );
+                          setState(() {
+                            _memberNotPaidFlags[cid] = false;
+                            repCtrl.text = prefillRep.toStringAsFixed(0);
+                          });
+                        },
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 34),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: (!isNotPaid && (currentRep - prefillRep).abs() < 0.01)
+                                ? tokens.successBg
+                                : tokens.brandSoftBg,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.bolt_rounded,
+                                size: 14,
+                                color: (!isNotPaid && (currentRep - prefillRep).abs() < 0.01)
+                                    ? tokens.successText
+                                    : tokens.brandPrimary,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                'Exact Due',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: (!isNotPaid && (currentRep - prefillRep).abs() < 0.01)
+                                      ? tokens.successText
+                                      : tokens.brandPrimary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (currentRep > 0 || isNotPaid)
+                        InkWell(
+                          key: Key('clear_rep_btn_$cid'),
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () {
+                            IcareFluidMotion.selectionHaptic(
+                              !IcareFluidMotion.isReduced(context),
+                            );
+                            setState(() {
+                              _memberNotPaidFlags[cid] = false;
+                              repCtrl.text = '0';
+                            });
+                          },
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 34),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: tokens.surfaceHover,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              'Clear',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: tokens.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (!canOffMeeting && isLoanMeetingToday)
+                        InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () {
+                            IcareFluidMotion.selectionHaptic(
+                              !IcareFluidMotion.isReduced(context),
+                            );
+                            setState(() {
+                              final nextVal = !isNotPaid;
+                              _memberNotPaidFlags[cid] = nextVal;
+                              repCtrl.text = nextVal ? '0' : expRep.toStringAsFixed(0);
+                            });
+                          },
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 34),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: isNotPaid ? tokens.dangerBg : tokens.surfaceHover,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              'Unpaid',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: isNotPaid ? tokens.dangerText : tokens.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+
                 if (isExpanded) ...[
                   const SizedBox(height: 10),
 
@@ -3857,6 +4162,9 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                             if (prefillRep > 0)
                               InkWell(
                                 onTap: () {
+                                  IcareFluidMotion.lightImpactHaptic(
+                                    !IcareFluidMotion.isReduced(context),
+                                  );
                                   setState(() {
                                     _memberNotPaidFlags[cid] = false;
                                     repCtrl.text = prefillRep.toStringAsFixed(0);
@@ -3871,9 +4179,11 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                                     border: Border.all(color: canOffMeeting ? tokens.warningBorder : tokens.successBorder),
                                   ),
                                   child: Text(
-                                    canOffMeeting
-                                        ? 'Arrears Due: ₦${prefillRep.toStringAsFixed(0)}'
-                                        : 'Expected: ₦${expRep.toStringAsFixed(0)}',
+                                    IcareSpacing.isMobile(context)
+                                        ? 'Exact Due (${CurrencyFormatter.formatNaira(prefillRep)})'
+                                        : (canOffMeeting
+                                            ? 'Arrears Due: ₦${prefillRep.toStringAsFixed(0)}'
+                                            : 'Expected: ₦${expRep.toStringAsFixed(0)}'),
                                     style: TextStyle(
                                       fontSize: 10.5,
                                       fontWeight: FontWeight.w700,
@@ -3957,7 +4267,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                     controller: repCtrl,
                     enabled: hasActiveLoan && !isNotPaid && !isOffMeetingLocked,
                     readOnly: !hasActiveLoan || isOffMeetingLocked,
-                    keyboardType: TextInputType.number,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     style: TextStyle(color: (hasActiveLoan && !isNotPaid && !isOffMeetingLocked) ? tokens.textPrimary : tokens.textMuted),
                     onChanged: (_) => setState(() {}),
                     decoration: InputDecoration(
@@ -4049,7 +4359,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                     controller: savCtrl,
                     enabled: !isOffMeetingLocked,
                     readOnly: isOffMeetingLocked,
-                    keyboardType: TextInputType.number,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     style: TextStyle(color: isOffMeetingLocked ? tokens.textMuted : tokens.textPrimary),
                     onChanged: (_) => setState(() {}),
                     decoration: InputDecoration(
@@ -4058,7 +4368,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                       prefixText: '₦ ',
                       prefixStyle: TextStyle(fontWeight: FontWeight.w700, color: isOffMeetingLocked ? tokens.textMuted : tokens.textPrimary),
                       hintText: isOffMeetingLocked ? 'Locked until group meeting day' : '0',
-                      helperText: canOffMeeting ? 'Optional flexible savings alongside arrears recovery' : null,
+                      helperText: (!IcareSpacing.isMobile(context) && canOffMeeting) ? 'Optional flexible savings alongside arrears recovery' : null,
                       helperMaxLines: 2,
                       helperStyle: TextStyle(fontSize: 10.5, color: tokens.textMuted),
                       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
@@ -4162,7 +4472,9 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          'Operations Suspended ($openReason) — Collections and field receipts cannot be posted on closed days or weekends.',
+                          IcareSpacing.isMobile(context)
+                              ? 'Branch closed · $openReason'
+                              : 'Operations Suspended ($openReason) — Collections and field receipts cannot be posted on closed days or weekends.',
                           style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: tokens.warningText),
                         ),
                       ),
@@ -4301,17 +4613,19 @@ Status: CONFIRMED & POSTED TO LEDGER''';
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Single Client Quick Entry',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: tokens.textPrimary),
-            ),
-            const SizedBox(height: 16),
+            if (!IcareSpacing.isMobile(context)) ...[
+              Text(
+                'Single Client Quick Entry',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: tokens.textPrimary),
+              ),
+              const SizedBox(height: 16),
+            ],
 
             if (!canPostClientTx)
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(14),
-                margin: const EdgeInsets.only(bottom: 16),
+                padding: EdgeInsets.all(IcareSpacing.isMobile(context) ? 10 : 14),
+                margin: EdgeInsets.only(bottom: IcareSpacing.isMobile(context) ? 12 : 16),
                 decoration: BoxDecoration(
                   color: tokens.warningBg,
                   borderRadius: BorderRadius.circular(8),
@@ -4323,7 +4637,9 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Operations Suspended ($openReason) — Collections and field receipts cannot be posted on closed days or weekends.',
+                        IcareSpacing.isMobile(context)
+                            ? 'Branch closed · $openReason'
+                            : 'Operations Suspended ($openReason) — Collections and field receipts cannot be posted on closed days or weekends.',
                         style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: tokens.warningText),
                       ),
                     ),
@@ -4333,7 +4649,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
 
             // Search & Group Filter Card
             Container(
-              padding: const EdgeInsets.all(16),
+              padding: EdgeInsets.all(IcareSpacing.isMobile(context) ? 12 : 16),
               decoration: BoxDecoration(
                 color: tokens.surface,
                 borderRadius: BorderRadius.circular(8),
@@ -4342,8 +4658,10 @@ Status: CONFIRMED & POSTED TO LEDGER''';
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Filter & Search Clients', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: tokens.textPrimary)),
-                  const SizedBox(height: 12),
+                  if (!IcareSpacing.isMobile(context)) ...[
+                    Text('Filter & Search Clients', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: tokens.textPrimary)),
+                    const SizedBox(height: 12),
+                  ],
                   LayoutBuilder(
                     builder: (context, constraints) {
                       final groupDropdown = DropdownButtonFormField<String>(
@@ -4402,7 +4720,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                         },
                       );
 
-                      if (constraints.maxWidth < 600) {
+                      if (IcareSpacing.isMobile(context)) {
                         return Column(
                           children: [
                             groupDropdown,
@@ -4781,19 +5099,31 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                         ),
                         const SizedBox(height: 3),
                         Text(
-                          scIsRecordedToday
-                              ? (scTodayStat == 'NOT_PAID'
-                                  ? 'Client attendance logged with ₦0 payment. Overdue tracked in arrears.'
-                                  : 'Loan Repayment: ${CurrencyFormatter.formatNaira(scTodayRep)} · Personal Savings: ${CurrencyFormatter.formatNaira(scTodaySav)} · Confirmed to Primary Vault Cash.')
-                              : (scIsOffMeetingLocked
-                                  ? '$scLockReason Client fees below remain available if needed.'
-                                  : (scCanOffMeeting
-                                      ? 'Off-Meeting Recovery Mode: Overdue Arrears Due ${CurrencyFormatter.formatNaira(scEffectiveExpected)}. Flexible savings may be recorded alongside arrears recovery.'
-                                      : (expRep > 0
-                                          ? (scHasOverdue
-                                              ? 'Total Due Today: ${CurrencyFormatter.formatNaira(expRep)} (Installment: ${CurrencyFormatter.formatNaira(scCurrentInstallment)} + Overdue Arrears: ${CurrencyFormatter.formatNaira(scOverdueArrears)}).'
-                                              : 'Expected loan repayment for this meeting cycle: ${CurrencyFormatter.formatNaira(expRep)}.')
-                                          : 'No scheduled installment due today. You may record savings deposit or custom repayment below.'))),
+                          IcareSpacing.isMobile(context)
+                              ? (scIsRecordedToday
+                                  ? (scTodayStat == 'NOT_PAID'
+                                      ? 'Marked unpaid · ₦0'
+                                      : 'Recorded today · Rep ${CurrencyFormatter.formatNaira(scTodayRep)} · Sav ${CurrencyFormatter.formatNaira(scTodaySav)}')
+                                  : (scIsOffMeetingLocked
+                                      ? 'Off-meeting · Fees available below'
+                                      : (scCanOffMeeting
+                                          ? 'Off-meeting · Arrears: ${CurrencyFormatter.formatNaira(scEffectiveExpected)}'
+                                          : (expRep > 0
+                                              ? 'Due today: ${CurrencyFormatter.formatNaira(expRep)}'
+                                              : 'No installment due today'))))
+                              : (scIsRecordedToday
+                                  ? (scTodayStat == 'NOT_PAID'
+                                      ? 'Client attendance logged with ₦0 payment. Overdue tracked in arrears.'
+                                      : 'Loan Repayment: ${CurrencyFormatter.formatNaira(scTodayRep)} · Personal Savings: ${CurrencyFormatter.formatNaira(scTodaySav)} · Confirmed to Primary Vault Cash.')
+                                  : (scIsOffMeetingLocked
+                                      ? '$scLockReason Client fees below remain available if needed.'
+                                      : (scCanOffMeeting
+                                          ? 'Off-Meeting Recovery Mode: Overdue Arrears Due ${CurrencyFormatter.formatNaira(scEffectiveExpected)}. Flexible savings may be recorded alongside arrears recovery.'
+                                          : (expRep > 0
+                                              ? (scHasOverdue
+                                                  ? 'Total Due Today: ${CurrencyFormatter.formatNaira(expRep)} (Installment: ${CurrencyFormatter.formatNaira(scCurrentInstallment)} + Overdue Arrears: ${CurrencyFormatter.formatNaira(scOverdueArrears)}).'
+                                                  : 'Expected loan repayment for this meeting cycle: ${CurrencyFormatter.formatNaira(expRep)}.')
+                                              : 'No scheduled installment due today. You may record savings deposit or custom repayment below.')))),
                           style: TextStyle(
                             fontSize: 11.5,
                             color: scIsRecordedToday
@@ -4985,7 +5315,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                         disabledBorder: OutlineInputBorder(borderSide: BorderSide(color: tokens.borderSubtle)),
                       );
 
-                      if (constraints.maxWidth < 600) {
+                      if (IcareSpacing.isMobile(context)) {
                         return Column(
                           children: [
                             TextField(
@@ -5091,11 +5421,13 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                             ),
                           ],
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Record App Fee, Pass Book, Misc Fee (Misc Savings pool), Credit Form Damage, or Bonus directly for this client—standalone or alongside savings/repayment.',
-                          style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
-                        ),
+                        if (!IcareSpacing.isMobile(context)) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            'Record App Fee, Pass Book, Misc Fee (Misc Savings pool), Credit Form Damage, or Bonus directly for this client—standalone or alongside savings/repayment.',
+                            style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                          ),
+                        ],
                         const SizedBox(height: 12),
                         LayoutBuilder(
                           builder: (context, constraints) {
@@ -5117,21 +5449,26 @@ Status: CONFIRMED & POSTED TO LEDGER''';
 
                             final appField = TextField(
                               controller: _scAppFeeCtrl,
-                              keyboardType: TextInputType.number,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
                               style: TextStyle(color: tokens.textPrimary),
                               decoration: feeDeco('Credit Form / App Fee (₦)'),
                             );
                             final pbField = TextField(
                               controller: _scPbFeeCtrl,
-                              keyboardType: TextInputType.number,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
                               style: TextStyle(color: tokens.textPrimary),
                               decoration: feeDeco('Pass Book (₦)'),
                             );
                             final miscField = TextField(
                               controller: _scMiscFeeCtrl,
-                              keyboardType: TextInputType.number,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
                               style: TextStyle(color: tokens.textPrimary),
-                              decoration: feeDeco('Misc Fee (₦)', helper: 'Routed to branch Misc Savings custody'),
+                              decoration: feeDeco(
+                                'Misc Fee (₦)',
+                                helper: IcareSpacing.isMobile(context)
+                                    ? null
+                                    : 'Routed to branch Misc Savings custody',
+                              ),
                             );
                             final cfdField = TextField(
                               controller: _scCfdFeeCtrl,
@@ -5146,7 +5483,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                               decoration: feeDeco('Bonus (₦)'),
                             );
 
-                            if (constraints.maxWidth < 600) {
+                            if (IcareSpacing.isMobile(context)) {
                               return Column(
                                 children: [
                                   appField,
@@ -5486,7 +5823,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
           ),
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final isMobile = constraints.maxWidth < 650;
+              final isMobile = IcareSpacing.isMobile(context);
               final datePicker = InkWell(
                 onTap: () async {
                   final picked = await showDatePicker(
@@ -5679,7 +6016,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                     final kFees = _buildHistoryKpiCard('Total Client Fees', CurrencyFormatter.formatNaira(totFees), '${fees.length} ${fees.length == 1 ? 'Fee Entry' : 'Fee Entries'}', accentColor: tokens.warningDot, icon: Icons.receipt_long_outlined);
                     final k3 = _buildHistoryKpiCard('Grand Total Inflow', CurrencyFormatter.formatNaira(grandTotal), 'Total Cash Collected', isGrand: true, accentColor: tokens.brandPrimary, icon: Icons.payments_outlined);
                     final k4 = _buildHistoryKpiCard('Active Groups', '${groups.length} ${groups.length == 1 ? 'Group' : 'Groups'}', '${repayments.length + savings.length + fees.length} Total Txns', accentColor: tokens.brandAccent, icon: Icons.groups_outlined);
-                    if (constraints.maxWidth < 600) {
+                    if (IcareSpacing.isMobile(context)) {
                       return Column(
                         children: [
                           IntrinsicHeight(
@@ -5757,14 +6094,16 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                 const SizedBox(height: 20),
 
                 // Group Summary Section (if groups exist)
-                CoCollectionsHistoryAnalyticsSection(
-                  totalRepayments: totReps,
-                  totalSavings: totSav,
-                  groups: groups,
-                  paidCount: paidCnt is int ? paidCnt : int.tryParse('$paidCnt') ?? 0,
-                  notPaidCount: notPaidCnt is int ? notPaidCnt : int.tryParse('$notPaidCnt') ?? 0,
-                ),
-                const SizedBox(height: 16),
+                if (!IcareSpacing.isMobile(context)) ...[
+                  CoCollectionsHistoryAnalyticsSection(
+                    totalRepayments: totReps,
+                    totalSavings: totSav,
+                    groups: groups,
+                    paidCount: paidCnt is int ? paidCnt : int.tryParse('$paidCnt') ?? 0,
+                    notPaidCount: notPaidCnt is int ? notPaidCnt : int.tryParse('$notPaidCnt') ?? 0,
+                  ),
+                  const SizedBox(height: 16),
+                ],
 
                 if (groups.isNotEmpty) ...[
                   _buildGroupSummarySection(groups, repayments.length, savings.length),
@@ -5802,7 +6141,76 @@ Status: CONFIRMED & POSTED TO LEDGER''';
                           style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: tokens.dangerText),
                         ),
                         children: [
-                          CoControlledHorizontalScroll(
+                          if (IcareSpacing.isMobile(context))
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                              child: Column(
+                                children: reversals.map((rev) {
+                                  final reason = (rev['reason'] ?? rev['note'] ?? '').toString();
+                                  final refId = (rev['ref_id'] ?? '').toString();
+                                  return Container(
+                                    margin: const EdgeInsets.only(bottom: 8),
+                                    padding: const EdgeInsets.all(10),
+                                    decoration: BoxDecoration(
+                                      color: tokens.surfaceSubtle,
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(color: tokens.dangerBorder.withValues(alpha: 0.6)),
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    (rev['client'] ?? '').toString(),
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                                                  ),
+                                                  Text(
+                                                    (rev['type'] ?? '').toString(),
+                                                    style: TextStyle(fontSize: 11, color: tokens.textMuted),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Column(
+                                              crossAxisAlignment: CrossAxisAlignment.end,
+                                              children: [
+                                                Text(
+                                                  CurrencyFormatter.formatNaira((rev['amount'] as num?)?.toDouble() ?? 0),
+                                                  style: coTabularStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: tokens.textPrimary),
+                                                ),
+                                                const SizedBox(height: 2),
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                  decoration: BoxDecoration(color: tokens.dangerBg, borderRadius: BorderRadius.circular(4)),
+                                                  child: Text('Reversed', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: tokens.dangerText)),
+                                                ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                        if (refId.isNotEmpty || reason.isNotEmpty) ...[
+                                          const SizedBox(height: 6),
+                                          Text(
+                                            [if (refId.isNotEmpty) 'Ref: $refId', if (reason.isNotEmpty) reason].join(' · '),
+                                            style: TextStyle(fontSize: 11, color: tokens.textSecondary),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                            )
+                          else
+                            CoControlledHorizontalScroll(
                             child: ConstrainedBox(
                               constraints: const BoxConstraints(minWidth: 680),
                               child: Table(
@@ -6002,7 +6410,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
           const SizedBox(height: 12),
           LayoutBuilder(
             builder: (context, constraints) {
-              final isMobile = constraints.maxWidth < 600;
+              final isMobile = IcareSpacing.isMobile(context);
               if (isMobile) {
                 return Column(
                   children: groups.map((g) {
@@ -6378,7 +6786,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
           else
             LayoutBuilder(
               builder: (context, constraints) {
-                final isMobile = constraints.maxWidth < 600;
+                final isMobile = IcareSpacing.isMobile(context);
                 if (isMobile) {
                   return Column(
                     children: pageItems.map((c) => _buildMobileClientHistoryCard(c)).toList(),
@@ -6983,7 +7391,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
           const SizedBox(height: 12),
           LayoutBuilder(
             builder: (context, constraints) {
-              final isMobile = constraints.maxWidth < 600;
+              final isMobile = IcareSpacing.isMobile(context);
               final itemWidth = isMobile
                   ? ((constraints.maxWidth - 10) / 2).floorToDouble()
                   : (constraints.maxWidth >= 900
@@ -7265,7 +7673,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
 
                 builder: (context, constraints) {
 
-                  final isMobile = constraints.maxWidth < 650;
+                  final isMobile = IcareSpacing.isMobile(context);
 
                   final datePicker = InkWell(
 
@@ -7769,7 +8177,7 @@ Status: CONFIRMED & POSTED TO LEDGER''';
 
                           builder: (context, constraints) {
 
-                            final isMobile = constraints.maxWidth < 500;
+                            final isMobile = IcareSpacing.isMobile(context);
 
                             final kpi1 = _buildReversalDetailKpi('Amount', CurrencyFormatter.formatNaira((selItem['amount'] as num?)?.toDouble() ?? 0), isAmount: true);
 

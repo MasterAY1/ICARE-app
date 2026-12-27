@@ -43,8 +43,8 @@ class IcareMetricCard extends StatelessWidget {
           width: 1,
         ),
         padding: EdgeInsets.symmetric(
-          horizontal: isMobile ? 12 : 16,
-          vertical: isMobile ? 12 : 14,
+          horizontal: isMobile ? 10 : 16,
+          vertical: isMobile ? 10 : 14,
         ),
         onTap: onTap,
         child: Column(
@@ -56,10 +56,10 @@ class IcareMetricCard extends StatelessWidget {
                 Expanded(
                   child: Text(
                     label.toUpperCase(),
-                    style: const TextStyle(
-                      fontSize: 11,
+                    style: TextStyle(
+                      fontSize: isMobile ? 10 : 11,
                       fontWeight: FontWeight.w600,
-                      color: Color(0xFFA7F3D0), // Soft Mint
+                      color: const Color(0xFFA7F3D0), // Soft Mint
                       letterSpacing: 0.5,
                     ),
                     maxLines: 1,
@@ -68,22 +68,22 @@ class IcareMetricCard extends StatelessWidget {
                 ),
                 if (icon != null) ...[
                   const SizedBox(width: 6),
-                  Icon(icon, size: 16, color: const Color(0xFFA7F3D0)),
+                  Icon(icon, size: isMobile ? 14 : 16, color: const Color(0xFFA7F3D0)),
                 ],
               ],
             ),
-            const SizedBox(height: 6),
+            SizedBox(height: isMobile ? 4 : 6),
             FittedBox(
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerLeft,
               child: Text(
                 value,
-                style: const TextStyle(
-                  fontSize: 19,
+                style: TextStyle(
+                  fontSize: isMobile ? 16.5 : 19,
                   fontWeight: FontWeight.w800,
                   color: Colors.white,
                   letterSpacing: -0.3,
-                  fontFeatures: [FontFeature.tabularFigures()],
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
                 maxLines: 1,
                 softWrap: false,
@@ -93,10 +93,10 @@ class IcareMetricCard extends StatelessWidget {
               const SizedBox(height: 4),
               Text(
                 delta!,
-                style: const TextStyle(
-                  fontSize: 11,
+                style: TextStyle(
+                  fontSize: isMobile ? 10.5 : 11,
                   fontWeight: FontWeight.w500,
-                  color: Color(0xFFD1FAE5),
+                  color: const Color(0xFFD1FAE5),
                 ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -113,8 +113,8 @@ class IcareMetricCard extends StatelessWidget {
       topAccentColor: topBorderColor,
       topAccentHeight: topBorderColor != null ? 3.0 : 0.0,
       padding: EdgeInsets.symmetric(
-        horizontal: isMobile ? 12 : 16,
-        vertical: isMobile ? 12 : 14,
+        horizontal: isMobile ? 10 : 16,
+        vertical: isMobile ? 10 : 14,
       ),
       onTap: onTap,
       child: Column(
@@ -126,18 +126,21 @@ class IcareMetricCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   label.toUpperCase(),
-                  style: IcareTypography.cardLabel.copyWith(color: tokens.textMuted),
+                  style: IcareTypography.cardLabel.copyWith(
+                    color: tokens.textMuted,
+                    fontSize: isMobile ? 10 : 11.5,
+                  ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
               if (icon != null) ...[
                 const SizedBox(width: 6),
-                Icon(icon, size: 15, color: tokens.textMuted),
+                Icon(icon, size: isMobile ? 14 : 15, color: tokens.textMuted),
               ],
             ],
           ),
-          const SizedBox(height: 6),
+          SizedBox(height: isMobile ? 4 : 6),
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
@@ -145,7 +148,7 @@ class IcareMetricCard extends StatelessWidget {
               value,
               style: IcareTypography.metricValue.copyWith(
                 color: valueColor,
-                fontSize: isMobile ? 17 : 18,
+                fontSize: isMobile ? 16.5 : 18,
               ),
               maxLines: 1,
               softWrap: false,
@@ -156,7 +159,7 @@ class IcareMetricCard extends StatelessWidget {
             Text(
               delta!,
               style: TextStyle(
-                fontSize: 11,
+                fontSize: isMobile ? 10.5 : 11,
                 fontWeight: FontWeight.w500,
                 color: isInverseDelta ? tokens.dangerText : tokens.textMuted,
               ),

@@ -564,6 +564,29 @@ class SystemAdminApiService {
     return Map<String, dynamic>.from(res.data as Map);
   }
 
+  Future<Map<String, dynamic>> runOverdueSweep({
+    String? branchId,
+    bool dryRun = false,
+    bool includeGlReclassification = true,
+  }) async {
+    final q = <String, dynamic>{
+      'dry_run': dryRun,
+      'include_gl_reclassification': includeGlReclassification,
+    };
+    if (branchId != null && branchId.isNotEmpty && branchId != 'ALL') q['branch_id'] = branchId;
+    final res = await _client.post('/api/v1/admin/system/technical/batch/overdue-sweep', queryParameters: q);
+    return Map<String, dynamic>.from(res.data as Map);
+  }
+
+  Future<List<Map<String, dynamic>>> getOverdueSweepHistory({int limit = 5}) async {
+    final res = await _client.get(
+      '/api/v1/admin/system/technical/batch/overdue-sweep/history',
+      queryParameters: {'limit': limit},
+    );
+    final raw = (res.data as Map)['items'] as List<dynamic>? ?? const [];
+    return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+  }
+
   Future<Map<String, dynamic>> deleteStorageObject({
     required String bucket,
     required String path,
