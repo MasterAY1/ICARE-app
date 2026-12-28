@@ -393,5 +393,75 @@ void main() {
       expect(legacyOutbox.length, 1);
       expect(legacyOutbox.first['idempotency_key'], 'legacy-key-1');
     });
+
+    test('AuthController translates cold-start, DNS offline, reset, and TLS errors cleanly', () async {
+      Future<String> runLoginError(Future<ResponseBody> Function(RequestOptions options) handler) async {
+        final adapter = _FakeHttpAdapter(handler);
+        final apiClient = ApiClient(
+          baseUrl: 'http://localhost:8000',
+          adapter: adapter,
+          isWebOverride: false,
+        );
+        final controller = AuthController(
+          apiClient,
+          OfflineDatabaseService(useMemoryStore: true),
+          _InMemorySessionStorage(),
+          false,
+          (_) => Duration.zero,
+        );
+        await controller.login(username: 'co_test', password: 'secret');
+        expect(controller.state, isA<AuthStateError>());
+        return (controller.state as AuthStateError).message;
+      }
+
+      // HTML 502 gateway response
+      final msg502 = await runLoginError((options) async => ResponseBody.fromBytes(
+            Uint8List.fromList(utf8.encode('<html>502 Bad Gateway</html>')),
+            502,
+            headers: {
+              Headers.contentTypeHeader: ['text/html'],
+            },
+          ));
+      expect(msg502, contains('waking up from standby'));
+      expect(msg502, isNot(contains('Connection error (502)')));
+
+      // Timeout
+      final msgTimeout = await runLoginError((options) async {
+        throw DioException(
+          requestOptions: options,
+          type: DioExceptionType.connectionTimeout,
+        );
+      });
+      expect(msgTimeout, contains('timed out while waking up'));
+
+      // DNS / device offline
+      final msgOffline = await runLoginError((options) async {
+        throw DioException(
+          requestOptions: options,
+          type: DioExceptionType.connectionError,
+          error: 'SocketException: Failed host lookup: icare-app.onrender.com',
+        );
+      });
+      expect(msgOffline, contains('No internet connection detected'));
+
+      // Interrupted connection during wake-up
+      final msgReset = await runLoginError((options) async {
+        throw DioException(
+          requestOptions: options,
+          type: DioExceptionType.unknown,
+          error: 'HttpException: Connection closed before full header was received',
+        );
+      });
+      expect(msgReset, contains('interrupted while the banking server was waking up'));
+
+      // TLS / bad certificate
+      final msgTls = await runLoginError((options) async {
+        throw DioException(
+          requestOptions: options,
+          type: DioExceptionType.badCertificate,
+        );
+      });
+      expect(msgTls, contains('Secure connection verification failed'));
+    });
   });
 }

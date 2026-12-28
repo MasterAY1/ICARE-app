@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,7 @@ import 'package:frontend_flutter/core/auth/session_storage_base.dart';
 import 'package:frontend_flutter/core/network/api_client.dart';
 import 'package:frontend_flutter/core/offline/connectivity_service.dart';
 import 'package:frontend_flutter/core/offline/offline_database_service.dart';
+import 'package:frontend_flutter/core/theme/icare_theme.dart';
 import 'package:frontend_flutter/features/auth/presentation/login_screen.dart';
 import 'package:frontend_flutter/features/auth/presentation/splash_screen.dart';
 import 'package:frontend_flutter/features/auth/presentation/widgets/auth_entry_components.dart';
@@ -25,6 +27,7 @@ class _MemorySessionStorage implements SessionStorage {
 class _FakeAuthController extends AuthController {
   String? lastLoginUsername;
   String? lastLoginPassword;
+  int loginCalls = 0;
   String? lastMfaCode;
   String? lastNewPassword;
   int resendMfaCalls = 0;
@@ -45,6 +48,9 @@ class _FakeAuthController extends AuthController {
   }
 
   @override
+  Future<bool> warmUpServer({CancelToken? cancelToken}) async => true;
+
+  @override
   Future<void> restoreSession() async {
     state = const AuthStateInitial();
   }
@@ -54,6 +60,7 @@ class _FakeAuthController extends AuthController {
     required String username,
     required String password,
   }) async {
+    loginCalls++;
     lastLoginUsername = username;
     lastLoginPassword = password;
     state = const AuthStateInitial();
@@ -149,6 +156,7 @@ Widget _wrapWithHost({
   Size viewport = const Size(390, 844),
   bool disableAnimations = false,
   double textScale = 1.0,
+  ThemeData? theme,
 }) {
   return ProviderScope(
     overrides: [
@@ -169,6 +177,7 @@ Widget _wrapWithHost({
         textScaler: TextScaler.linear(textScale),
       ),
       child: MaterialApp(
+        theme: theme ?? IcareTheme.lightTheme,
         home: child,
       ),
     ),
@@ -402,6 +411,7 @@ void main() {
 
       // Switch back via inline helper link
       await tester.ensureVisible(find.text('Go to Staff Sign-In'));
+      await tester.pump();
       await tester.tap(find.text('Go to Staff Sign-In'));
       await tester.pumpAndSettle();
 
@@ -546,6 +556,103 @@ void main() {
       expect(auth.lastForgotCode, '123456');
       expect(auth.lastForgotNewPw, 'StrongReset#2026');
       expect(find.text('Staff Workspace Sign-In'), findsOneWidget);
+      _expectNoEmojis(tester);
+    });
+
+    testWidgets(
+        'LoginScreen renders cleanly on 360x800 mobile in Light and Dark modes without overflow',
+        (
+      WidgetTester tester,
+    ) async {
+      final _FakeAuthController auth = _FakeAuthController();
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      for (final theme in [IcareTheme.lightTheme, IcareTheme.darkTheme]) {
+        await tester.pumpWidget(
+          _wrapWithHost(
+            authController: auth,
+            viewport: const Size(360, 800),
+            textScale: 1.2,
+            theme: theme,
+            child: const LoginScreen(),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 600));
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('ICARE'), findsOneWidget);
+        expect(find.text('Staff Workspace Sign-In'), findsOneWidget);
+        expect(find.text('Sign In to Core Banking'), findsOneWidget);
+        expect(find.text('Forgot password?'), findsOneWidget);
+        _expectNoEmojis(tester);
+      }
+    });
+
+    testWidgets(
+        'LoginScreen displays live server wake-up status pill during cold-start login',
+        (
+      WidgetTester tester,
+    ) async {
+      final _FakeAuthController auth = _FakeAuthController(
+        const AuthStateLoading(statusMessage: 'Waking banking server...'),
+      );
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        _wrapWithHost(
+          authController: auth,
+          viewport: const Size(390, 844),
+          child: const LoginScreen(),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Waking banking server...'), findsOneWidget);
+      expect(find.text('Waking server...'), findsOneWidget);
+      _expectNoEmojis(tester);
+    });
+
+    testWidgets(
+        'LoginScreen renders inline Retry button on connection error and re-submits login',
+        (
+      WidgetTester tester,
+    ) async {
+      final _FakeAuthController auth = _FakeAuthController(
+        const AuthStateError(
+          'The banking server is waking up from standby. Please wait a few seconds and tap Retry.',
+        ),
+      );
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        _wrapWithHost(
+          authController: auth,
+          viewport: const Size(390, 844),
+          child: const LoginScreen(),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+
+      final fields = find.byType(TextField);
+      await tester.enterText(fields.at(0), 'co_ada');
+      await tester.enterText(fields.at(1), 'Secret123');
+      await tester.pump();
+
+      expect(find.text('Retry'), findsOneWidget);
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+
+      expect(auth.loginCalls, 1);
+      expect(auth.lastLoginUsername, 'co_ada');
+      expect(auth.lastLoginPassword, 'Secret123');
       _expectNoEmojis(tester);
     });
   });

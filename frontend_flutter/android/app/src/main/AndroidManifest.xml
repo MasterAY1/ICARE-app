@@ -5,7 +5,8 @@
         android:label="ICARE"
         android:name="${applicationName}"
         android:icon="@mipmap/launcher_icon"
-        android:usesCleartextTraffic="true">
+        android:usesCleartextTraffic="true"
+        android:networkSecurityConfig="@xml/network_security_config">
         <activity
             android:name="com.trustmicro.icare.MainActivity"
             android:exported="true"

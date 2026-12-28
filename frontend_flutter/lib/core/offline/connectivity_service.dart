@@ -68,8 +68,8 @@ class OnlineStatusNotifier extends StateNotifier<bool> {
 class ConnectivityService {
   final Connectivity _connectivity = Connectivity();
   final Dio _healthClient = Dio(BaseOptions(
-    connectTimeout: const Duration(seconds: 5),
-    receiveTimeout: const Duration(seconds: 5),
+    connectTimeout: const Duration(seconds: 15),
+    receiveTimeout: const Duration(seconds: 20),
   ));
 
   final StreamController<bool> _controller = StreamController<bool>.broadcast();
@@ -144,8 +144,8 @@ class ConnectivityService {
       final healthRes = await _healthClient.get(
         _healthUrl,
         options: Options(
-          sendTimeout: const Duration(seconds: 10),
-          receiveTimeout: const Duration(seconds: 10),
+          sendTimeout: const Duration(seconds: 15),
+          receiveTimeout: const Duration(seconds: 20),
         ),
       );
       final isHealthy = healthRes.statusCode == 200;
@@ -179,5 +179,34 @@ class ConnectivityService {
     _connectivitySub?.cancel();
     _controller.close();
     _healthClient.close();
+  }
+}
+
+/// Non-breaking background warm-up helper for waking a sleeping backend from idle standby
+/// without forcing the app offline during a cold-start boot window.
+extension ConnectivityServiceWarmUp on ConnectivityService {
+  Future<bool> warmUpInBackground() async {
+    try {
+      final res = await _connectivity.checkConnectivity();
+      if (res.every((r) => r == ConnectivityResult.none)) {
+        _consecutiveFailures = 2;
+        _updateStatus(false);
+        return false;
+      }
+      final healthRes = await _healthClient.get(
+        ConnectivityService._healthUrl,
+        options: Options(
+          sendTimeout: const Duration(seconds: 15),
+          receiveTimeout: const Duration(seconds: 45),
+        ),
+      );
+      if (healthRes.statusCode == 200) {
+        reportOnline();
+        return true;
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
   }
 }

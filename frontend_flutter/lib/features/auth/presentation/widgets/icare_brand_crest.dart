@@ -2,12 +2,12 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../../../../core/theme/icare_colors.dart';
+import '../../../../core/theme/icare_theme_tokens.dart';
 
 /// Shared institutional ICARE crest medallion used across Welcome Splash and Auth Entry.
 ///
 /// Preserves the official `assets/icare_logo.png` asset with Hero continuity,
-/// optional reduced-motion-aware halo/sweep, and crisp monogram fallback.
+/// theme-aware ring/glow tokens, optional reduced-motion-aware sweep, and monogram fallback.
 class IcareBrandCrest extends StatefulWidget {
   final double size;
   final String? heroTag;
@@ -76,6 +76,7 @@ class _IcareBrandCrestState extends State<IcareBrandCrest>
 
   @override
   Widget build(BuildContext context) {
+    final tokens = IcareSurfaceTokens.of(context);
     final double innerSize = widget.size;
     final Widget medallion = Semantics(
       label: 'ICARE Core Banking Institutional Crest',
@@ -83,31 +84,31 @@ class _IcareBrandCrestState extends State<IcareBrandCrest>
       child: Container(
         width: innerSize,
         height: innerSize,
-        padding: EdgeInsets.all(innerSize * 0.06),
+        padding: EdgeInsets.all(innerSize * 0.055),
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          gradient: const LinearGradient(
+          gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: [
-              Color(0xFF0A684F),
-              IcareColors.primaryDark,
+              tokens.brandPrimary,
+              tokens.brandPrimaryDark,
             ],
           ),
           border: Border.all(
             color: widget.showAccentRing
-                ? const Color(0xFF34D399).withValues(alpha: 0.48)
+                ? tokens.brandAccent.withValues(alpha: tokens.isDark ? 0.55 : 0.45)
                 : Colors.white.withValues(alpha: 0.22),
             width: innerSize >= 88 ? 2.0 : 1.5,
           ),
           boxShadow: [
             BoxShadow(
-              color: const Color(0xFF10B981).withValues(alpha: 0.22),
+              color: tokens.brandPrimary.withValues(alpha: tokens.isDark ? 0.28 : 0.18),
               blurRadius: innerSize * 0.28,
               spreadRadius: 1,
             ),
             BoxShadow(
-              color: IcareColors.primaryDark.withValues(alpha: 0.45),
+              color: Colors.black.withValues(alpha: tokens.isDark ? 0.40 : 0.14),
               blurRadius: 14,
               offset: const Offset(0, 6),
             ),
@@ -132,7 +133,7 @@ class _IcareBrandCrestState extends State<IcareBrandCrest>
                     child: Text(
                       'IC',
                       style: TextStyle(
-                        color: IcareColors.primary,
+                        color: tokens.brandPrimary,
                         fontSize: innerSize * 0.30,
                         fontWeight: FontWeight.w800,
                         letterSpacing: -0.5,
@@ -207,12 +208,16 @@ class _IcareBrandCrestState extends State<IcareBrandCrest>
   }
 }
 
-/// Crisp, lightweight custom painter rendering subtle institutional emerald rings
+/// Crisp, lightweight custom painter rendering subtle institutional rings
 /// and grid accents across dark brand canopies without expensive blur layers.
 class IcareEmeraldBackdropPainter extends CustomPainter {
   final double? alignmentYFactor;
+  final Color? accentColor;
 
-  const IcareEmeraldBackdropPainter({this.alignmentYFactor = 0.28});
+  const IcareEmeraldBackdropPainter({
+    this.alignmentYFactor = 0.28,
+    this.accentColor,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -221,11 +226,12 @@ class IcareEmeraldBackdropPainter extends CustomPainter {
       size.height * (alignmentYFactor ?? 0.28),
     );
     final double baseRadius = math.min(size.width, size.height) * 0.28;
+    final Color ringTone = accentColor ?? const Color(0xFF34D399);
 
     final Paint ringPaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.0
-      ..color = const Color(0xFF34D399).withValues(alpha: 0.09);
+      ..color = ringTone.withValues(alpha: 0.12);
 
     for (int i = 1; i <= 4; i++) {
       canvas.drawCircle(center, baseRadius * i * 0.72, ringPaint);
@@ -234,7 +240,7 @@ class IcareEmeraldBackdropPainter extends CustomPainter {
     final Paint fineGridPaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 0.6
-      ..color = Colors.white.withValues(alpha: 0.03);
+      ..color = Colors.white.withValues(alpha: 0.035);
 
     const double step = 48.0;
     for (double x = 0; x < size.width; x += step) {
@@ -247,6 +253,7 @@ class IcareEmeraldBackdropPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant IcareEmeraldBackdropPainter oldDelegate) {
-    return oldDelegate.alignmentYFactor != alignmentYFactor;
+    return oldDelegate.alignmentYFactor != alignmentYFactor ||
+        oldDelegate.accentColor != accentColor;
   }
 }

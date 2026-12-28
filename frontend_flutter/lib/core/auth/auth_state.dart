@@ -188,7 +188,8 @@ class AuthStateInitial extends AuthState {
 }
 
 class AuthStateLoading extends AuthState {
-  const AuthStateLoading();
+  final String? statusMessage;
+  const AuthStateLoading({this.statusMessage});
 }
 
 class AuthStateAuthenticated extends AuthState {

@@ -165,7 +165,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
 
     try {
       final connService = ref.read(connectivityServiceProvider);
-      await connService.checkActualConnection();
+      unawaited(connService.warmUpInBackground());
     } catch (_) {
       // Offline mode continues seamlessly if connectivity check throws
     }

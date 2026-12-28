@@ -32,13 +32,12 @@ class IcareAuthModeSegmentedBar extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: tokens.surfaceSubtle,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: tokens.borderSubtle, width: 1.0),
+        color: tokens.surfaceHover,
+        borderRadius: BorderRadius.circular(14),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final double segmentWidth = (constraints.maxWidth) / 2;
+          final double segmentWidth = constraints.maxWidth / 2;
           return Stack(
             children: [
               AnimatedAlign(
@@ -49,18 +48,15 @@ class IcareAuthModeSegmentedBar extends StatelessWidget {
                     : Alignment.centerRight,
                 child: Container(
                   width: segmentWidth,
-                  height: 40,
+                  height: 44,
                   decoration: BoxDecoration(
                     color: tokens.surface,
-                    borderRadius: BorderRadius.circular(7),
-                    border: Border.all(
-                      color: tokens.brandPrimary.withValues(alpha: 0.35),
-                      width: 1.0,
-                    ),
+                    borderRadius: BorderRadius.circular(11),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black.withValues(alpha: tokens.isDark ? 0.24 : 0.05),
-                        blurRadius: 6,
+                        color: Colors.black
+                            .withValues(alpha: tokens.isDark ? 0.28 : 0.07),
+                        blurRadius: 10,
                         offset: const Offset(0, 2),
                       ),
                     ],
@@ -121,8 +117,8 @@ class _SegmentButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
-    final Color foreground =
-        selected ? tokens.brandPrimary : tokens.textMuted;
+    final Color iconColor = selected ? tokens.brandPrimary : tokens.textMuted;
+    final Color textColor = selected ? tokens.textPrimary : tokens.textMuted;
 
     return Semantics(
       button: true,
@@ -131,16 +127,16 @@ class _SegmentButton extends StatelessWidget {
       label: label,
       child: InkWell(
         onTap: enabled ? onTap : null,
-        borderRadius: BorderRadius.circular(7),
+        borderRadius: BorderRadius.circular(11),
         child: Container(
-          height: 40,
+          height: 44,
           padding: const EdgeInsets.symmetric(horizontal: 8),
           alignment: Alignment.center,
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 15, color: foreground),
+              Icon(icon, size: 15, color: iconColor),
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
@@ -150,7 +146,7 @@ class _SegmentButton extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                    color: foreground,
+                    color: textColor,
                   ),
                 ),
               ),
@@ -162,10 +158,11 @@ class _SegmentButton extends StatelessWidget {
   }
 }
 
-/// Institutional high-contrast text input field built for bright sunlight & desktop web.
-class IcareAuthField extends StatelessWidget {
+/// Modern soft-filled, focus-aware input field built for bright sunlight & desktop web.
+class IcareAuthField extends StatefulWidget {
   final TextEditingController controller;
   final String label;
+  final Widget? labelTrailing;
   final String hint;
   final IconData prefixIcon;
   final bool obscureText;
@@ -183,6 +180,7 @@ class IcareAuthField extends StatelessWidget {
     super.key,
     required this.controller,
     required this.label,
+    this.labelTrailing,
     required this.hint,
     required this.prefixIcon,
     this.obscureText = false,
@@ -198,67 +196,155 @@ class IcareAuthField extends StatelessWidget {
   });
 
   @override
+  State<IcareAuthField> createState() => _IcareAuthFieldState();
+}
+
+class _IcareAuthFieldState extends State<IcareAuthField> {
+  FocusNode? _internalFocusNode;
+  bool _isFocused = false;
+
+  FocusNode get _effectiveFocusNode =>
+      widget.focusNode ?? (_internalFocusNode ??= FocusNode());
+
+  @override
+  void initState() {
+    super.initState();
+    _effectiveFocusNode.addListener(_handleFocusChange);
+    _isFocused = _effectiveFocusNode.hasFocus;
+  }
+
+  @override
+  void didUpdateWidget(covariant IcareAuthField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      final oldNode = oldWidget.focusNode ?? _internalFocusNode;
+      oldNode?.removeListener(_handleFocusChange);
+      if (widget.focusNode != null && _internalFocusNode != null) {
+        _internalFocusNode!.dispose();
+        _internalFocusNode = null;
+      }
+      _effectiveFocusNode.addListener(_handleFocusChange);
+      _isFocused = _effectiveFocusNode.hasFocus;
+    }
+  }
+
+  void _handleFocusChange() {
+    if (!mounted) return;
+    final hasFocus = _effectiveFocusNode.hasFocus;
+    if (_isFocused != hasFocus) {
+      setState(() => _isFocused = hasFocus);
+    }
+  }
+
+  @override
+  void dispose() {
+    (widget.focusNode ?? _internalFocusNode)
+        ?.removeListener(_handleFocusChange);
+    _internalFocusNode?.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
+    final Color fillColor = !widget.enabled
+        ? tokens.surfaceHover.withValues(alpha: 0.65)
+        : (_isFocused ? tokens.surface : tokens.surfaceHover);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
-            color: tokens.textPrimary,
-            letterSpacing: 0.1,
-          ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Text(
+                widget.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: tokens.textPrimary,
+                  letterSpacing: 0.05,
+                ),
+              ),
+            ),
+            if (widget.labelTrailing != null) ...[
+              const SizedBox(width: 8),
+              Flexible(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: widget.labelTrailing!,
+                ),
+              ),
+            ],
+          ],
         ),
         const SizedBox(height: 6),
         TextField(
-          controller: controller,
-          focusNode: focusNode,
-          enabled: enabled,
-          obscureText: obscureText,
-          textInputAction: textInputAction,
-          keyboardType: keyboardType,
-          autofillHints: autofillHints,
-          onSubmitted: onSubmitted,
-          onChanged: onChanged,
+          controller: widget.controller,
+          focusNode: _effectiveFocusNode,
+          enabled: widget.enabled,
+          obscureText: widget.obscureText,
+          textInputAction: widget.textInputAction,
+          keyboardType: widget.keyboardType,
+          autofillHints: widget.autofillHints,
+          onSubmitted: widget.onSubmitted,
+          onChanged: widget.onChanged,
           cursorColor: tokens.brandPrimary,
           style: TextStyle(
             color: tokens.textPrimary,
-            fontSize: 14,
+            fontSize: 14.5,
             fontWeight: FontWeight.w500,
-            fontFeatures:
-                tabularDigits ? const [FontFeature.tabularFigures()] : null,
+            fontFeatures: widget.tabularDigits
+                ? const [FontFeature.tabularFigures()]
+                : null,
           ),
           decoration: InputDecoration(
-            hintText: hint,
+            hintText: widget.hint,
             hintStyle: TextStyle(
               color: tokens.textLight,
               fontSize: 13.5,
               fontWeight: FontWeight.w400,
             ),
             filled: true,
-            fillColor: enabled ? tokens.surface : tokens.surfaceHover,
+            fillColor: fillColor,
             contentPadding:
-                const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-            prefixIcon:
-                Icon(prefixIcon, size: 18, color: tokens.brandPrimary),
-            suffixIcon: suffixIcon,
+                const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+            prefixIcon: Icon(
+              widget.prefixIcon,
+              size: 18,
+              color: _isFocused ? tokens.brandPrimary : tokens.textMuted,
+            ),
+            suffixIcon: widget.suffixIcon,
             border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide:
-                  BorderSide(color: tokens.borderStrong, width: 1.0),
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(
+                color: tokens.borderSubtle.withValues(alpha: 0.9),
+                width: 0.8,
+              ),
             ),
             enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide:
-                  BorderSide(color: tokens.borderStrong, width: 1.0),
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(
+                color: tokens.borderSubtle.withValues(alpha: 0.9),
+                width: 0.8,
+              ),
+            ),
+            disabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(
+                color: tokens.borderSubtle.withValues(alpha: 0.5),
+                width: 0.8,
+              ),
             ),
             focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide:
-                  BorderSide(color: tokens.brandPrimary, width: 1.8),
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(
+                color: tokens.brandPrimary,
+                width: 1.6,
+              ),
             ),
           ),
         ),
@@ -267,10 +353,11 @@ class IcareAuthField extends StatelessWidget {
   }
 }
 
-/// Tactile primary CTA button with immediate press micro-scale and loading pill morph.
+/// Tactile full-width primary CTA button with press micro-scale and inline loading state.
 class IcareTactilePrimaryButton extends StatefulWidget {
   final bool isLoading;
   final String label;
+  final String? loadingLabel;
   final VoidCallback onPressed;
   final IconData trailingIcon;
 
@@ -278,6 +365,7 @@ class IcareTactilePrimaryButton extends StatefulWidget {
     super.key,
     required this.isLoading,
     required this.label,
+    this.loadingLabel,
     required this.onPressed,
     this.trailingIcon = Icons.arrow_forward_rounded,
   });
@@ -299,8 +387,8 @@ class _IcareTactilePrimaryButtonState extends State<IcareTactilePrimaryButton>
       vsync: this,
       duration: const Duration(milliseconds: 80),
     );
-    _scaleAnim = Tween<double>(begin: 1.0, end: 0.985).animate(
-      CurvedAnimation(parent: _pressController, curve: Curves.linear),
+    _scaleAnim = Tween<double>(begin: 1.0, end: 0.982).animate(
+      CurvedAnimation(parent: _pressController, curve: Curves.easeOut),
     );
   }
 
@@ -312,125 +400,132 @@ class _IcareTactilePrimaryButtonState extends State<IcareTactilePrimaryButton>
 
   @override
   Widget build(BuildContext context) {
+    final tokens = IcareSurfaceTokens.of(context);
     final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final Duration morphDuration =
-        reduceMotion ? Duration.zero : const Duration(milliseconds: 240);
     final Duration switchDuration =
         reduceMotion ? Duration.zero : const Duration(milliseconds: 180);
+    final String activeLoadingLabel = widget.loadingLabel ?? 'Signing in...';
 
     return Semantics(
       button: true,
       enabled: !widget.isLoading,
-      label: widget.label,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final double targetWidth =
-              widget.isLoading ? 52.0 : constraints.maxWidth;
-
-          return Center(
-            child: AnimatedBuilder(
-              animation: _scaleAnim,
-              builder: (context, child) {
-                return Transform.scale(
-                  scale: reduceMotion ? 1.0 : _scaleAnim.value,
-                  child: child,
-                );
-              },
-              child: MouseRegion(
-                cursor: widget.isLoading
-                    ? SystemMouseCursors.basic
-                    : SystemMouseCursors.click,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTapDown: widget.isLoading || reduceMotion
-                      ? null
-                      : (_) => _pressController.forward(),
-                  onTapUp: widget.isLoading
-                      ? null
-                      : (_) {
-                          if (!reduceMotion) {
-                            _pressController.reverse();
-                          }
-                          HapticFeedback.mediumImpact();
-                          widget.onPressed();
-                        },
-                  onTapCancel: () {
+      label: widget.isLoading ? activeLoadingLabel : widget.label,
+      child: AnimatedBuilder(
+        animation: _scaleAnim,
+        builder: (context, child) {
+          return Transform.scale(
+            scale: reduceMotion ? 1.0 : _scaleAnim.value,
+            child: child,
+          );
+        },
+        child: MouseRegion(
+          cursor: widget.isLoading
+              ? SystemMouseCursors.basic
+              : SystemMouseCursors.click,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: widget.isLoading || reduceMotion
+                ? null
+                : (_) => _pressController.forward(),
+            onTapUp: widget.isLoading
+                ? null
+                : (_) {
                     if (!reduceMotion) {
                       _pressController.reverse();
                     }
+                    HapticFeedback.mediumImpact();
+                    widget.onPressed();
                   },
-                  child: AnimatedContainer(
-                    duration: morphDuration,
-                    curve: Curves.easeInOutCubic,
-                    height: 48,
-                    width: targetWidth,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [
-                          IcareSurfaceTokens.of(context).brandPrimaryDark,
-                          IcareSurfaceTokens.of(context).brandPrimary,
+            onTapCancel: () {
+              if (!reduceMotion) {
+                _pressController.reverse();
+              }
+            },
+            child: Container(
+              height: 52,
+              width: double.infinity,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    tokens.brandPrimaryDark,
+                    tokens.brandPrimary,
+                  ],
+                ),
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: [
+                  BoxShadow(
+                    color: tokens.brandPrimary
+                        .withValues(alpha: tokens.isDark ? 0.34 : 0.24),
+                    blurRadius: 14,
+                    offset: const Offset(0, 5),
+                  ),
+                ],
+              ),
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: AnimatedSwitcher(
+                duration: switchDuration,
+                child: widget.isLoading
+                    ? Row(
+                        key: ValueKey('btn_loading_$activeLoadingLabel'),
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              valueColor:
+                                  AlwaysStoppedAnimation<Color>(Colors.white),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Flexible(
+                            child: Text(
+                              activeLoadingLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.1,
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
+                    : Row(
+                        key: ValueKey('btn_idle_${widget.label}'),
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              widget.label,
+                              softWrap: true,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.15,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Icon(
+                            widget.trailingIcon,
+                            size: 17,
+                            color: Colors.white,
+                          ),
                         ],
                       ),
-                      borderRadius: BorderRadius.circular(
-                        widget.isLoading ? 24.0 : 10.0,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: IcareSurfaceTokens.of(context)
-                              .brandPrimary
-                              .withValues(alpha: 0.28),
-                          blurRadius: 12,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    alignment: Alignment.center,
-                    child: AnimatedSwitcher(
-                      duration: switchDuration,
-                      child: widget.isLoading
-                          ? const SizedBox(
-                              key: ValueKey('btn_loading'),
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.2,
-                                valueColor:
-                                    AlwaysStoppedAnimation<Color>(Colors.white),
-                              ),
-                            )
-                          : Row(
-                              key: ValueKey('btn_idle_${widget.label}'),
-                              mainAxisSize: MainAxisSize.min,
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    widget.label,
-                                    softWrap: true,
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: 0.15,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Icon(
-                                  widget.trailingIcon,
-                                  size: 16,
-                                  color: Colors.white,
-                                ),
-                              ],
-                            ),
-                    ),
-                  ),
-                ),
               ),
             ),
-          );
-        },
+          ),
+        ),
       ),
     );
   }
@@ -460,11 +555,14 @@ class PasswordRequirementsChecklist extends StatelessWidget {
         trimmed.isNotEmpty && trimmed == confirmPassword.trim();
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: tokens.surfaceSubtle,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: tokens.borderSubtle),
+        color: tokens.surfaceHover,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: tokens.borderSubtle.withValues(alpha: 0.9),
+          width: 0.8,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -478,17 +576,17 @@ class PasswordRequirementsChecklist extends StatelessWidget {
               letterSpacing: 0.7,
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           _RequirementItem(
             label: 'At least 8 characters',
             met: hasMinLength,
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 5),
           _RequirementItem(
             label: 'Different from your temporary password',
             met: differsFromTemp,
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 5),
           _RequirementItem(
             label: 'Matches confirmation field',
             met: matchesConfirm,
@@ -508,10 +606,8 @@ class _RequirementItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
-    final Color iconColor =
-        met ? tokens.successDot : tokens.textLight;
-    final Color textColor =
-        met ? tokens.successText : tokens.textMuted;
+    final Color iconColor = met ? tokens.successDot : tokens.textLight;
+    final Color textColor = met ? tokens.successText : tokens.textMuted;
 
     return Row(
       children: [
@@ -519,7 +615,7 @@ class _RequirementItem extends StatelessWidget {
           met
               ? Icons.check_circle_rounded
               : Icons.radio_button_unchecked_rounded,
-          size: 14,
+          size: 15,
           color: iconColor,
         ),
         const SizedBox(width: 8),
@@ -570,14 +666,14 @@ class OnboardingAccessPanel extends StatelessWidget {
           textInputAction: TextInputAction.done,
           onSubmitted: (_) => onSubmitToken(),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 12),
         IcareTactilePrimaryButton(
           isLoading: false,
           label: 'Open Onboarding Workspace',
           trailingIcon: Icons.launch_rounded,
           onPressed: onSubmitToken,
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
         Row(
           children: [
             Expanded(
@@ -592,7 +688,7 @@ class OnboardingAccessPanel extends StatelessWidget {
             Expanded(
               child: _PortalShortcutButton(
                 title: 'Officer Portal',
-                subtitle: 'Credit officer workspace',
+                subtitle: 'Officer workspace',
                 icon: Icons.person_pin_outlined,
                 onTap: onOpenOfficerPortal,
               ),
@@ -601,11 +697,10 @@ class OnboardingAccessPanel extends StatelessWidget {
         ),
         const SizedBox(height: 14),
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
           decoration: BoxDecoration(
             color: tokens.infoBg,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: tokens.infoBorder),
+            borderRadius: BorderRadius.circular(12),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -625,13 +720,13 @@ class OnboardingAccessPanel extends StatelessWidget {
                       softWrap: true,
                       style: TextStyle(
                         color: tokens.infoText,
-                        fontSize: 11.5,
+                        fontSize: 12,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Sign in on Staff Sign-In with your temporary password to activate your account and set your personal password.',
+                      'Sign in with your temporary password to activate your account.',
                       softWrap: true,
                       style: TextStyle(
                         color: tokens.textSecondary,
@@ -642,13 +737,14 @@ class OnboardingAccessPanel extends StatelessWidget {
                     const SizedBox(height: 4),
                     InkWell(
                       onTap: onSwitchToSignIn,
+                      borderRadius: BorderRadius.circular(6),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 2),
                         child: Text(
                           'Go to Staff Sign-In',
                           style: TextStyle(
                             color: tokens.infoText,
-                            fontSize: 11.5,
+                            fontSize: 12,
                             fontWeight: FontWeight.w700,
                             decoration: TextDecoration.underline,
                           ),
@@ -682,48 +778,65 @@ class _PortalShortcutButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
-    return OutlinedButton(
-      onPressed: () {
-        HapticFeedback.lightImpact();
-        onTap();
-      },
-      style: OutlinedButton.styleFrom(
-        backgroundColor: tokens.surfaceSubtle,
-        foregroundColor: tokens.textPrimary,
-        side: BorderSide(color: tokens.borderSubtle),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, size: 18, color: tokens.brandPrimary),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  title,
-                  softWrap: true,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: tokens.textPrimary,
-                  ),
-                ),
-                Text(
-                  subtitle,
-                  softWrap: true,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    color: tokens.textMuted,
-                  ),
-                ),
-              ],
+    return Material(
+      color: tokens.surfaceHover,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: () {
+          HapticFeedback.lightImpact();
+          onTap();
+        },
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: tokens.borderSubtle.withValues(alpha: 0.9),
+              width: 0.8,
             ),
           ),
-        ],
+          child: Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: tokens.brandSoftBg,
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: Icon(icon, size: 17, color: tokens.brandPrimary),
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      softWrap: true,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: tokens.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      softWrap: true,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: tokens.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

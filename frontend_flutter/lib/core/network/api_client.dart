@@ -121,8 +121,9 @@ class ApiClient {
     final effectiveUrl = resolveDefaultApiUrl(baseUrl: baseUrl);
     _dio = Dio(BaseOptions(
       baseUrl: effectiveUrl,
-      connectTimeout: const Duration(seconds: 20),
-      receiveTimeout: const Duration(seconds: 45),
+      connectTimeout: const Duration(seconds: 30),
+      sendTimeout: const Duration(seconds: 30),
+      receiveTimeout: const Duration(seconds: 75),
       headers: {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
@@ -322,6 +323,112 @@ class ApiClient {
       return code == 400 || code == 401 || code == 403 || code == 422;
     }
     return false;
+  }
+
+  /// Returns true when a Dio error indicates no local DNS / network interface route.
+  static bool isLikelyDeviceOffline(DioException err) {
+    final combined = '${err.message ?? ''} ${err.error ?? ''}'.toLowerCase();
+    const offlineTokens = [
+      'failed host lookup',
+      'network is unreachable',
+      'no address associated',
+      'err_internet_disconnected',
+    ];
+    return offlineTokens.any(combined.contains);
+  }
+
+  /// Evaluates whether a Dio error is likely caused by a sleeping backend cold start
+  /// or transient socket/gateway reset and is safe to retry for idempotent auth endpoints.
+  static bool isTransientColdStartError(DioException err) {
+    if (err.type == DioExceptionType.cancel ||
+        err.type == DioExceptionType.badCertificate ||
+        isPermanentError(err)) {
+      return false;
+    }
+    final statusCode = err.response?.statusCode;
+    if (statusCode == 404 || statusCode == 429) {
+      return false;
+    }
+    if (statusCode == 502 || statusCode == 503 || statusCode == 504) {
+      return true;
+    }
+    return err.type == DioExceptionType.connectionTimeout ||
+        err.type == DioExceptionType.receiveTimeout ||
+        err.type == DioExceptionType.sendTimeout ||
+        err.type == DioExceptionType.connectionError ||
+        err.type == DioExceptionType.unknown;
+  }
+
+  /// Executes a POST request with bounded retry exclusively for authentication endpoints
+  /// encountering Render cold-start wake-up delays, transient 502/503/504 errors, or resets.
+  /// Never call this for non-idempotent financial mutation endpoints.
+  Future<Response> postWithColdStartRetry(
+    String path, {
+    dynamic data,
+    Map<String, dynamic>? queryParameters,
+    Options? options,
+    CancelToken? cancelToken,
+    int maxRetries = 2,
+    Duration Function(int attempt)? retryDelayBuilder,
+    void Function(int nextAttempt, int totalAttempts, String statusMessage)? onRetry,
+  }) async {
+    int effectiveMaxAttempts = 1 + (maxRetries < 0 ? 0 : maxRetries);
+    for (int attempt = 1; attempt <= effectiveMaxAttempts; attempt++) {
+      try {
+        return await _dio.post(
+          path,
+          data: data,
+          queryParameters: queryParameters,
+          options: options,
+          cancelToken: cancelToken,
+        );
+      } on DioException catch (e) {
+        if (!isTransientColdStartError(e) || cancelToken?.isCancelled == true) {
+          rethrow;
+        }
+        final offline = isLikelyDeviceOffline(e);
+        if (offline && effectiveMaxAttempts > 2) {
+          effectiveMaxAttempts = 2;
+        }
+        if (attempt >= effectiveMaxAttempts) {
+          rethrow;
+        }
+        final nextAttempt = attempt + 1;
+        final statusMsg = nextAttempt == 2
+            ? 'Waking banking server... Retrying sign-in ($nextAttempt/$effectiveMaxAttempts)'
+            : 'Server is starting up... Finalizing connection ($nextAttempt/$effectiveMaxAttempts)';
+        onRetry?.call(nextAttempt, effectiveMaxAttempts, statusMsg);
+        final delay = retryDelayBuilder != null
+            ? retryDelayBuilder(attempt)
+            : (offline
+                ? const Duration(milliseconds: 1500)
+                : Duration(milliseconds: attempt == 1 ? 2500 : 5000));
+        if (delay > Duration.zero) {
+          await Future.delayed(delay);
+        }
+        if (cancelToken?.isCancelled == true) {
+          rethrow;
+        }
+      }
+    }
+    throw StateError('Unreachable retry termination for $path');
+  }
+
+  /// Sends a silent non-blocking health probe to wake the backend from idle standby.
+  Future<bool> warmUpServer({CancelToken? cancelToken}) async {
+    try {
+      final res = await _dio.get(
+        '/api/health',
+        cancelToken: cancelToken,
+        options: Options(
+          receiveTimeout: const Duration(seconds: 45),
+          extra: {'bypass_offline_cache': true},
+        ),
+      );
+      return res.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<Response> get(String path, {Map<String, dynamic>? queryParameters, Options? options, CancelToken? cancelToken}) async {

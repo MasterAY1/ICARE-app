@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -19,15 +20,21 @@ class AuthController extends StateNotifier<AuthState> {
   final OfflineDatabaseService? _offlineDb;
   final SessionStorage _sessionStorage;
   final bool _useCookieAuth;
+  final Duration Function(int attempt)? _retryDelayBuilder;
 
   AuthController(
     this._apiClient, [
     this._offlineDb,
     SessionStorage? storage,
     bool? useCookieAuth,
+    this._retryDelayBuilder,
   ])  : _sessionStorage = storage ?? sessionStorage,
         _useCookieAuth = useCookieAuth ?? kIsWeb,
         super(const AuthStateInitial());
+
+  Future<bool> warmUpServer({CancelToken? cancelToken}) {
+    return _apiClient.warmUpServer(cancelToken: cancelToken);
+  }
 
   void _bindOfflineScope(AuthUser user) {
     final branchScope = (user.branchId != null && user.branchId!.isNotEmpty)
@@ -47,19 +54,58 @@ class AuthController extends StateNotifier<AuthState> {
       if (raw != null && raw.toString().trim().isNotEmpty) {
         serverMsg = raw.toString().trim();
       }
+    } else if (data is String && data.trim().startsWith('{')) {
+      try {
+        final decoded = jsonDecode(data);
+        if (decoded is Map) {
+          final raw = decoded['detail'] ?? decoded['message'];
+          if (raw != null && raw.toString().trim().isNotEmpty) {
+            serverMsg = raw.toString().trim();
+          }
+        }
+      } catch (_) {}
     }
-    if (e.response?.statusCode == 401) {
+
+    final statusCode = e.response?.statusCode;
+    final errText = '${e.message ?? ''} ${e.error ?? ''}'.toLowerCase();
+
+    if (statusCode == 401) {
       return serverMsg ?? unauthorizedMessage;
-    } else if (e.response?.statusCode == 404) {
+    } else if (statusCode == 403) {
+      return serverMsg ?? 'Access denied. Contact your Branch Manager or Administrator.';
+    } else if (statusCode == 404) {
       return serverMsg ?? 'Authentication server endpoint not found (404). Please contact support.';
-    } else if (e.type == DioExceptionType.connectionTimeout || e.type == DioExceptionType.receiveTimeout) {
-      return 'Server connection timed out. The server may be waking up, please retry in 30 seconds.';
-    } else if (e.type == DioExceptionType.connectionError) {
-      return 'Cannot connect to banking server. Please check your internet connection.';
+    } else if (statusCode == 429) {
+      return serverMsg ?? 'Too many login attempts. Please wait a moment before retrying.';
+    } else if (statusCode == 502 || statusCode == 503 || statusCode == 504) {
+      return 'The banking server is waking up from standby. Please wait a few seconds and tap Retry.';
+    } else if (statusCode == 500) {
+      return serverMsg ?? 'The banking server encountered a temporary error. Please retry shortly.';
+    } else if (e.type == DioExceptionType.connectionTimeout ||
+        e.type == DioExceptionType.receiveTimeout ||
+        e.type == DioExceptionType.sendTimeout) {
+      return 'Server connection timed out while waking up. Please tap Retry in a few seconds.';
+    } else if (e.type == DioExceptionType.badCertificate ||
+        errText.contains('handshakeexception') ||
+        errText.contains('tlsexception') ||
+        errText.contains('certificate')) {
+      return 'Secure connection verification failed. Check your device date and time or switch networks, then retry.';
+    } else if (e.type == DioExceptionType.connectionError ||
+        e.type == DioExceptionType.unknown) {
+      if (ApiClient.isLikelyDeviceOffline(e)) {
+        return 'No internet connection detected. Check mobile data or Wi-Fi and tap Retry.';
+      }
+      if (errText.contains('connection closed') ||
+          errText.contains('connection reset') ||
+          errText.contains('broken pipe') ||
+          errText.contains('connection abort')) {
+        return 'Connection was interrupted while the banking server was waking up. Please tap Retry.';
+      }
+      return 'Cannot connect to the banking server right now. Check your internet connection and tap Retry.';
     } else if (serverMsg != null) {
       return serverMsg;
     }
-    return 'Connection error (${e.response?.statusCode ?? e.type.name}). Please retry.';
+    return 'Unable to reach the banking server right now. Please tap Retry.';
   }
 
   Future<bool> _completeAuthenticatedSession(
@@ -159,10 +205,25 @@ class AuthController extends StateNotifier<AuthState> {
 
   Future<void> login({required String username, required String password}) async {
     state = const AuthStateLoading();
+    Timer? wakeHintTimer = Timer(const Duration(seconds: 5), () {
+      if (!mounted) return;
+      final current = state;
+      if (current is AuthStateLoading && current.statusMessage == null) {
+        state = const AuthStateLoading(
+          statusMessage: 'Waking banking server... This can take up to a minute after idle.',
+        );
+      }
+    });
     try {
-      final response = await _apiClient.post(
+      final response = await _apiClient.postWithColdStartRetry(
         '/api/v1/auth/login',
         data: {'username': username, 'password': password},
+        retryDelayBuilder: _retryDelayBuilder,
+        onRetry: (nextAttempt, totalAttempts, statusMessage) {
+          if (mounted && state is AuthStateLoading) {
+            state = AuthStateLoading(statusMessage: statusMessage);
+          }
+        },
       );
 
       final rawData = response.data;
@@ -230,6 +291,8 @@ class AuthController extends StateNotifier<AuthState> {
       state = AuthStateError(_extractDioError(e));
     } catch (e) {
       state = AuthStateError('Unexpected authentication error: ${AppErrorDetails.from(e).message}');
+    } finally {
+      wakeHintTimer.cancel();
     }
   }
 
@@ -239,12 +302,13 @@ class AuthController extends StateNotifier<AuthState> {
 
     state = current.copyWith(isSubmitting: true, clearError: true);
     try {
-      final response = await _apiClient.post(
+      final response = await _apiClient.postWithColdStartRetry(
         '/api/v1/auth/mfa/challenge',
         data: {
           'mfa_token': current.mfaToken,
           'code': code.trim(),
         },
+        retryDelayBuilder: _retryDelayBuilder,
       );
       final rawData = response.data;
       if (rawData is Map) {
@@ -292,13 +356,14 @@ class AuthController extends StateNotifier<AuthState> {
 
     state = current.copyWith(isSubmitting: true, clearError: true);
     try {
-      final response = await _apiClient.post(
+      final response = await _apiClient.postWithColdStartRetry(
         '/api/v1/auth/change-initial-password',
         data: {
           'temp_token': current.tempToken,
           'current_password': currentPassword,
           'new_password': newPassword,
         },
+        retryDelayBuilder: _retryDelayBuilder,
       );
       final rawData = response.data;
       if (rawData is Map) {
@@ -367,9 +432,10 @@ class AuthController extends StateNotifier<AuthState> {
       );
     }
     try {
-      final response = await _apiClient.post(
+      final response = await _apiClient.postWithColdStartRetry(
         '/api/v1/auth/mfa/resend',
         data: {'mfa_token': current.mfaToken},
+        retryDelayBuilder: _retryDelayBuilder,
       );
       final data = response.data is Map ? Map<String, dynamic>.from(response.data as Map) : const <String, dynamic>{};
       final dest = data['mfa_destination']?.toString().trim();
@@ -408,9 +474,10 @@ class AuthController extends StateNotifier<AuthState> {
 
   Future<({bool success, String message})> requestForgotPasswordOtp(String identifier) async {
     try {
-      final response = await _apiClient.post(
+      final response = await _apiClient.postWithColdStartRetry(
         '/api/v1/auth/forgot-password/request',
         data: {'identifier': identifier.trim()},
+        retryDelayBuilder: _retryDelayBuilder,
       );
       final data = response.data is Map ? Map<String, dynamic>.from(response.data as Map) : const <String, dynamic>{};
       final msg = data['message']?.toString().trim() ??
@@ -429,13 +496,14 @@ class AuthController extends StateNotifier<AuthState> {
     required String newPassword,
   }) async {
     try {
-      final response = await _apiClient.post(
+      final response = await _apiClient.postWithColdStartRetry(
         '/api/v1/auth/forgot-password/confirm',
         data: {
           'identifier': identifier.trim(),
           'code': code.trim(),
           'new_password': newPassword,
         },
+        retryDelayBuilder: _retryDelayBuilder,
       );
       final data = response.data is Map ? Map<String, dynamic>.from(response.data as Map) : const <String, dynamic>{};
       final msg = data['message']?.toString().trim() ?? 'Password reset successfully. Sign in with your new password.';

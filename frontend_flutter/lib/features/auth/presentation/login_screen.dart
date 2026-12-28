@@ -1,14 +1,15 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/auth_state.dart';
-import '../../../core/theme/icare_colors.dart';
 import '../../../core/theme/icare_spacing.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
+import '../../../core/theme/theme_controller.dart';
 import '../../onboarding/presentation/branch_onboarding_portal_screen.dart';
 import '../../onboarding/presentation/credit_officer_portal_screen.dart';
 import '../../shared/presentation/co_app_scaffold.dart';
@@ -54,6 +55,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
   final FocusNode _passwordFocus = FocusNode();
   final FocusNode _mfaCodeFocus = FocusNode();
   final FocusNode _newPasswordFocus = FocusNode();
+  final CancelToken _warmUpCancelToken = CancelToken();
 
   late AuthEntryMode _entryMode;
 
@@ -108,6 +110,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       vsync: this,
       duration: const Duration(milliseconds: 300),
     );
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        ref
+            .read(authControllerProvider.notifier)
+            .warmUpServer(cancelToken: _warmUpCancelToken),
+      );
+    });
   }
 
   @override
@@ -125,6 +136,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
 
   @override
   void dispose() {
+    _warmUpCancelToken.cancel();
     _resendTimer?.cancel();
     _usernameController.dispose();
     _passwordController.dispose();
@@ -477,35 +489,36 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
   }
 
   /// Desktop / Landscape Tablet Split Architecture:
-  /// Deep Forest Emerald Story Canopy (left) + High-Clarity Slate Form Canvas (right).
+  /// Theme-aware Institutional Story Canopy (left) + Clean High-Clarity Auth Workspace (right).
   Widget _buildDesktopSplitLayout(
     AuthState authState,
     BoxConstraints constraints,
   ) {
+    final tokens = IcareSurfaceTokens.of(context);
+    final bool isCompactMobile = false;
+
     return Row(
       children: [
         // Left Brand Canopy
         Expanded(
-          flex: 46,
+          flex: 45,
           child: Container(
             height: constraints.maxHeight,
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: [
-                  IcareColors.primaryDark,
-                  Color(0xFF043B2E),
-                  IcareColors.primaryDark,
-                ],
+                colors: tokens.heroGradientColors,
               ),
             ),
             child: Stack(
               children: [
-                const Positioned.fill(
+                Positioned.fill(
                   child: CustomPaint(
-                    painter:
-                        IcareEmeraldBackdropPainter(alignmentYFactor: 0.26),
+                    painter: IcareEmeraldBackdropPainter(
+                      alignmentYFactor: 0.26,
+                      accentColor: tokens.brandAccent,
+                    ),
                   ),
                 ),
                 SafeArea(
@@ -516,7 +529,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                         vertical: 32,
                       ),
                       child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 480),
+                        constraints: const BoxConstraints(maxWidth: 468),
                         child: _buildDesktopBrandPanel(),
                       ),
                     ),
@@ -527,24 +540,53 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
           ),
         ),
 
-        // Right High-Contrast Slate Form Workspace
+        // Right Clean Auth Workspace
         Expanded(
-          flex: 54,
-          child: SafeArea(
-            child: Center(
-              child: SingleChildScrollView(
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 36,
-                  vertical: 28,
-                ),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 456),
-                  child: _buildAnimatedEntryCard(authState),
+          flex: 55,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: ColoredBox(color: tokens.canvas),
+              ),
+              Positioned(
+                top: 0,
+                right: 0,
+                child: SafeArea(
+                  bottom: false,
+                  left: false,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 16, right: 20),
+                    child: _buildThemeToggleButton(),
+                  ),
                 ),
               ),
-            ),
+              SafeArea(
+                child: Center(
+                  child: SingleChildScrollView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 36,
+                      vertical: 28,
+                    ),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 448),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _buildAnimatedEntryCard(
+                            authState,
+                            isCompactMobile: isCompactMobile,
+                          ),
+                          const SizedBox(height: 16),
+                          _buildTrustCaption(),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ],
@@ -552,101 +594,124 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
   }
 
   /// Mobile / Compact Portrait Layout:
-  /// Emerald Hero Crest Header seamlessly transitioning into crisp high-contrast sheet card.
+  /// Clean canvas-first header with ambient radial wash, compact brand lockup,
+  /// floating 20px auth surface, and whisper-quiet trust caption.
   Widget _buildMobileLayout(AuthState authState) {
     final tokens = IcareSurfaceTokens.of(context);
-    return Container(
+    final double screenWidth = MediaQuery.sizeOf(context).width;
+    final bool isCompactMobile = screenWidth < IcareSpacing.breakpointMobile;
+
+    return ColoredBox(
       color: tokens.canvas,
-      child: CustomScrollView(
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        physics: const ClampingScrollPhysics(),
-        slivers: [
-          SliverToBoxAdapter(
-            child: Container(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    IcareColors.primaryDark,
-                    Color(0xFF054233),
-                  ],
-                ),
-                borderRadius: BorderRadius.vertical(
-                  bottom: Radius.circular(28),
-                ),
-              ),
-              child: const Stack(
-                children: [
-                  Positioned.fill(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.vertical(
-                        bottom: Radius.circular(28),
-                      ),
-                      child: CustomPaint(
-                        painter: IcareEmeraldBackdropPainter(
-                          alignmentYFactor: 0.45,
-                        ),
-                      ),
-                    ),
+      child: Stack(
+        children: [
+          Positioned(
+            top: -120,
+            left: -80,
+            right: -80,
+            height: 320,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: Alignment.topCenter,
+                    radius: 0.95,
+                    colors: [
+                      tokens.brandPrimary
+                          .withValues(alpha: tokens.isDark ? 0.14 : 0.06),
+                      tokens.canvas.withValues(alpha: 0.0),
+                    ],
                   ),
-                  SafeArea(
-                    bottom: false,
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(20, 14, 20, 20),
-                      child: Column(
-                        children: [
-                          IcareBrandCrest(
-                            size: 56,
-                            heroTag: 'icare_brand_crest',
-                            animateSweep: false,
-                          ),
-                          SizedBox(height: 10),
-                          Text(
-                            'ICARE',
-                            style: TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
-                              letterSpacing: 3.0,
-                            ),
-                          ),
-                          SizedBox(height: 3),
-                          Text(
-                            'Core Banking & Field Operations',
-                            textAlign: TextAlign.center,
-                            softWrap: true,
-                            style: TextStyle(
-                              color: Color(0xFFA7F3D0),
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
-          SliverToBoxAdapter(
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 460),
+          CustomScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            physics: const ClampingScrollPhysics(),
+            slivers: [
+              SliverToBoxAdapter(
+                child: SafeArea(
+                  bottom: false,
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      isCompactMobile ? 16 : 24,
+                      isCompactMobile ? 12 : 16,
+                      isCompactMobile ? 16 : 24,
+                      isCompactMobile ? 12 : 18,
+                    ),
                     child: Column(
                       children: [
-                        _buildAnimatedEntryCard(authState),
-                        const SizedBox(height: 20),
-                        _buildMobileInstitutionalFooter(),
+                        const IcareBrandCrest(
+                          size: 52,
+                          heroTag: 'icare_brand_crest',
+                          animateSweep: false,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'ICARE',
+                          style: TextStyle(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w800,
+                            color: tokens.textPrimary,
+                            letterSpacing: 3.0,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Core Banking & Field Operations',
+                          textAlign: TextAlign.center,
+                          softWrap: true,
+                          style: TextStyle(
+                            color: tokens.textMuted,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
                       ],
                     ),
                   ),
                 ),
+              ),
+              SliverToBoxAdapter(
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      isCompactMobile ? 14 : 24,
+                      4,
+                      isCompactMobile ? 14 : 24,
+                      20,
+                    ),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 448),
+                        child: Column(
+                          children: [
+                            _buildAnimatedEntryCard(
+                              authState,
+                              isCompactMobile: isCompactMobile,
+                            ),
+                            const SizedBox(height: 16),
+                            _buildTrustCaption(),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          Positioned(
+            top: 0,
+            right: 0,
+            child: SafeArea(
+              bottom: false,
+              left: false,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 10, right: 14),
+                child: _buildThemeToggleButton(),
               ),
             ),
           ),
@@ -655,14 +720,57 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     );
   }
 
+  Widget _buildThemeToggleButton() {
+    final tokens = IcareSurfaceTokens.of(context);
+    final bool isDark = tokens.isDark;
+    return Semantics(
+      button: true,
+      label: isDark ? 'Switch to light mode' : 'Switch to dark mode',
+      child: Material(
+        color: tokens.surface,
+        shape: const CircleBorder(),
+        elevation: 0,
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: () {
+            ref
+                .read(themeControllerProvider.notifier)
+                .setThemeMode(isDark ? ThemeMode.light : ThemeMode.dark);
+          },
+          child: Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: tokens.borderSubtle.withValues(alpha: 0.9),
+                width: 0.8,
+              ),
+            ),
+            alignment: Alignment.center,
+            child: Icon(
+              isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+              size: 18,
+              color: tokens.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildDesktopBrandPanel() {
+    final tokens = IcareSurfaceTokens.of(context);
+    final Color brightAccent =
+        Color.lerp(Colors.white, tokens.brandAccent, 0.55)!;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
             const IcareBrandCrest(
-              size: 72,
+              size: 68,
               heroTag: 'icare_brand_crest',
               animateSweep: false,
             ),
@@ -677,16 +785,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                       vertical: 4,
                     ),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF10B981).withValues(alpha: 0.16),
+                      color: Colors.white.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: const Color(0xFF34D399).withValues(alpha: 0.35),
-                      ),
                     ),
-                    child: const Text(
+                    child: Text(
                       'EST. 2006 • SOUTH-WEST NIGERIA',
                       style: TextStyle(
-                        color: Color(0xFF6EE7B7),
+                        color: brightAccent,
                         fontSize: 10,
                         fontWeight: FontWeight.w700,
                         letterSpacing: 1.0,
@@ -710,28 +815,28 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
         ),
         const SizedBox(height: 28),
         RichText(
-          text: const TextSpan(
-            style: TextStyle(
+          text: TextSpan(
+            style: const TextStyle(
               fontSize: 32,
               fontWeight: FontWeight.w800,
               color: Colors.white,
               letterSpacing: -0.7,
-              height: 1.2,
+              height: 1.18,
             ),
             children: [
-              TextSpan(text: 'Empowering Communities,\n'),
+              const TextSpan(text: 'Empowering Communities,\n'),
               TextSpan(
                 text: 'Growing Together',
-                style: TextStyle(color: Color(0xFF6EE7B7)),
+                style: TextStyle(color: brightAccent),
               ),
             ],
           ),
         ),
         const SizedBox(height: 12),
-        const Text(
+        Text(
           '"Building a better community through inspiration, motivation and empowerment"',
           style: TextStyle(
-            color: Color(0xFFA7F3D0),
+            color: tokens.heroLabelMuted,
             fontSize: 13.5,
             fontWeight: FontWeight.w500,
             fontStyle: FontStyle.italic,
@@ -739,12 +844,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
           ),
         ),
         const SizedBox(height: 20),
-        const Text(
+        Text(
           'ICARE (Initiative for Community Advancement, Relief and Empowerment) operates across South-Western Nigeria, supporting micro-credit programmes for traders and artisans, asset acquisition schemes, and community empowerment.',
           style: TextStyle(
-            color: Color(0xFFCBD5E1),
+            color: Colors.white.withValues(alpha: 0.80),
             fontSize: 13,
-            height: 1.65,
+            height: 1.6,
           ),
         ),
         const SizedBox(height: 22),
@@ -752,27 +857,27 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
           width: 52,
           height: 2,
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [IcareColors.accent, Colors.transparent],
+            gradient: LinearGradient(
+              colors: [brightAccent, Colors.transparent],
             ),
             borderRadius: BorderRadius.circular(2),
           ),
         ),
         const SizedBox(height: 18),
-        const Text(
+        Text(
           'OUR VISION',
           style: TextStyle(
-            color: Color(0xFF94A3B8),
+            color: Colors.white.withValues(alpha: 0.62),
             fontSize: 10,
             fontWeight: FontWeight.w700,
             letterSpacing: 1.4,
           ),
         ),
         const SizedBox(height: 6),
-        const Text(
+        Text(
           'To be among the foremost catalysts in initiating and implementing sustainable programmes focused on empowering people for growth and self-reliance.',
           style: TextStyle(
-            color: Color(0xFFE2E8F0),
+            color: Colors.white.withValues(alpha: 0.90),
             fontSize: 12.5,
             height: 1.55,
           ),
@@ -793,24 +898,24 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
           padding: const EdgeInsets.only(top: 14),
           decoration: BoxDecoration(
             border: Border(
-              top: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+              top: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
             ),
           ),
-          child: const Row(
+          child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Icon(
                 Icons.location_on_outlined,
                 size: 15,
-                color: Color(0xFF6EE7B7),
+                color: brightAccent,
               ),
-              SizedBox(width: 8),
+              const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   'Headquarters: 7 Ibifiele Street, Aiyegbami, Sagamu, Ogun State, Nigeria',
                   softWrap: true,
                   style: TextStyle(
-                    color: Color(0xFFCBD5E1),
+                    color: Colors.white.withValues(alpha: 0.78),
                     fontSize: 11.5,
                     height: 1.45,
                   ),
@@ -823,7 +928,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     );
   }
 
-  Widget _buildAnimatedEntryCard(AuthState authState) {
+  Widget _buildAnimatedEntryCard(
+    AuthState authState, {
+    required bool isCompactMobile,
+  }) {
     final tokens = IcareSurfaceTokens.of(context);
     final bool isLoading = authState is AuthStateLoading ||
         (authState is AuthStateMfaRequired && authState.isSubmitting) ||
@@ -834,16 +942,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
         authState is AuthStatePasswordChangeRequired ||
         _forgotPasswordMode;
 
+    final double cardRadius = isCompactMobile ? 20.0 : 22.0;
+
     final Widget card = Container(
       decoration: BoxDecoration(
         color: tokens.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: tokens.borderSubtle, width: 1.0),
+        borderRadius: BorderRadius.circular(cardRadius),
+        border: Border.all(
+          color: tokens.borderSubtle.withValues(alpha: tokens.isDark ? 0.9 : 0.75),
+          width: 0.8,
+        ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: tokens.isDark ? 0.30 : 0.06),
-            blurRadius: 18,
-            offset: const Offset(0, 6),
+            color: Colors.black.withValues(alpha: tokens.isDark ? 0.34 : 0.05),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
           ),
           BoxShadow(
             color: Colors.black.withValues(alpha: tokens.isDark ? 0.16 : 0.02),
@@ -852,14 +965,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
           ),
         ],
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 26),
+      padding: EdgeInsets.symmetric(
+        horizontal: isCompactMobile ? 20 : 28,
+        vertical: isCompactMobile ? 22 : 26,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          _buildCardHeader(authState),
+          _buildCardHeader(
+            authState,
+            isCompactMobile: isCompactMobile,
+            isInChallengeState: isInChallengeState,
+          ),
           if (!isInChallengeState) ...[
-            const SizedBox(height: 18),
+            SizedBox(height: isCompactMobile ? 16 : 18),
             IcareAuthModeSegmentedBar(
               activeMode: _entryMode,
               enabled: !isLoading,
@@ -872,7 +992,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
               },
             ),
           ],
-          const SizedBox(height: 20),
+          SizedBox(height: isCompactMobile ? 18 : 20),
           AnimatedSwitcher(
             duration: _disableAnimations
                 ? Duration.zero
@@ -882,38 +1002,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
             child: KeyedSubtree(
               key: ValueKey<String>(_activeBodyKey(authState)),
               child: _buildActiveBody(authState, isLoading),
-            ),
-          ),
-          const SizedBox(height: 18),
-          Container(
-            padding: const EdgeInsets.only(top: 14),
-            decoration: BoxDecoration(
-              border: Border(
-                top: BorderSide(color: tokens.borderSubtle),
-              ),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  Icons.shield_outlined,
-                  size: 14,
-                  color: tokens.brandPrimaryLight,
-                ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    'Encrypted Staff Session & Audit Protected Workspace',
-                    softWrap: true,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: tokens.textMuted,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ],
             ),
           ),
         ],
@@ -940,7 +1028,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     );
   }
 
-  Widget _buildCardHeader(AuthState authState) {
+  Widget _buildCardHeader(
+    AuthState authState, {
+    required bool isCompactMobile,
+    required bool isInChallengeState,
+  }) {
     String title;
     String subtitle;
     IconData badgeIcon;
@@ -952,68 +1044,76 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
           ? (authState.mfaDestination != null
               ? 'Enter the 6-digit code sent to ${authState.mfaDestination}.'
               : 'Enter the 6-digit code sent to your verified email.')
-          : 'Enter your 6-digit authenticator or recovery code to continue.';
-      badgeIcon = isEmailOtp ? Icons.mark_email_read_outlined : Icons.verified_user_outlined;
+          : 'Enter your 6-digit authenticator or recovery code.';
+      badgeIcon = isEmailOtp
+          ? Icons.mark_email_read_outlined
+          : Icons.verified_user_outlined;
     } else if (authState is AuthStatePasswordChangeRequired) {
       title = 'First-Time Account Activation';
-      subtitle = 'Replace your temporary password with a personal password.';
+      subtitle = 'Replace your temporary password to continue.';
       badgeIcon = Icons.password_rounded;
     } else if (_forgotPasswordMode) {
       title = 'Password Recovery';
       subtitle = _forgotPasswordStep == 0
-          ? 'Verify your account with a 6-digit code sent to your confirmed email.'
-          : 'Enter the 6-digit email verification code and choose a new password.';
+          ? 'Receive a 6-digit reset code on your verified email.'
+          : 'Enter your reset code and choose a new password.';
       badgeIcon = Icons.mark_email_read_outlined;
     } else if (_entryMode == AuthEntryMode.onboardingAccess) {
       title = 'Branch & Officer Onboarding';
-      subtitle =
-          'Activate a newly provisioned branch or Credit Officer workspace.';
+      subtitle = 'Activate a branch or Credit Officer workspace.';
       badgeIcon = Icons.badge_outlined;
     } else {
       title = 'Staff Workspace Sign-In';
-      subtitle = 'Access ledgers, client groups, and field collection tools.';
+      subtitle = 'Sign in to access ledgers and field operations.';
       badgeIcon = Icons.account_balance_outlined;
     }
 
+    final bool showSubtitle = !isCompactMobile || isInChallengeState;
     final tokens = IcareSurfaceTokens.of(context);
+
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment:
+          showSubtitle ? CrossAxisAlignment.start : CrossAxisAlignment.center,
       children: [
         Container(
-          width: 40,
-          height: 40,
+          width: 38,
+          height: 38,
           decoration: BoxDecoration(
             color: tokens.brandSoftBg,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: tokens.brandSoftBorder),
+            borderRadius: BorderRadius.circular(11),
           ),
-          child: Icon(badgeIcon, size: 20, color: tokens.brandPrimary),
+          alignment: Alignment.center,
+          child: Icon(badgeIcon, size: 19, color: tokens.brandPrimary),
         ),
         const SizedBox(width: 12),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
               Text(
                 title,
                 softWrap: true,
                 style: TextStyle(
-                  fontSize: 18,
+                  fontSize: 19,
                   fontWeight: FontWeight.w800,
                   color: tokens.textPrimary,
-                  letterSpacing: -0.3,
+                  letterSpacing: -0.35,
+                  height: 1.2,
                 ),
               ),
-              const SizedBox(height: 3),
-              Text(
-                subtitle,
-                softWrap: true,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: tokens.textMuted,
-                  height: 1.35,
+              if (showSubtitle) ...[
+                const SizedBox(height: 3),
+                Text(
+                  subtitle,
+                  softWrap: true,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: tokens.textMuted,
+                    height: 1.35,
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
         ),
@@ -1059,7 +1159,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _buildInfoCallout(
-            icon: isEmailOtp ? Icons.mark_email_read_outlined : Icons.security_rounded,
+            icon: isEmailOtp
+                ? Icons.mark_email_read_outlined
+                : Icons.security_rounded,
             title: mfaTitle,
             description: mfaDesc,
           ),
@@ -1092,6 +1194,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
           IcareTactilePrimaryButton(
             isLoading: isLoading,
             label: 'Verify & Complete Sign-In',
+            loadingLabel: 'Verifying...',
             onPressed: _handleMfaSubmit,
           ),
           if (isEmailOtp) ...[
@@ -1213,6 +1316,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
           IcareTactilePrimaryButton(
             isLoading: isLoading,
             label: 'Activate Account & Sign In',
+            loadingLabel: 'Activating...',
             onPressed: _handleInitialPasswordSubmit,
           ),
           const SizedBox(height: 8),
@@ -1239,7 +1343,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
             icon: Icons.info_outline_rounded,
             title: 'Verified Staff Recovery',
             description:
-                'Available for staff with a confirmed email address. Credit Officers should contact their supervising Branch Manager for password resets.',
+                'Available for staff with a confirmed email address. Credit Officers should contact their Branch Manager for resets.',
           ),
           const SizedBox(height: 14),
           IcareAuthField(
@@ -1319,6 +1423,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
             label: _forgotPasswordStep == 0
                 ? 'Send 6-Digit Reset Code'
                 : 'Reset Password',
+            loadingLabel: _forgotPasswordStep == 0
+                ? 'Sending code...'
+                : 'Resetting...',
             onPressed: _forgotPasswordStep == 0
                 ? _handleForgotPasswordRequest
                 : _handleForgotPasswordConfirm,
@@ -1412,6 +1519,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     }
 
     // Default: Staff Sign-In
+    final tokens = IcareSurfaceTokens.of(context);
+    final String? wakeStatus =
+        authState is AuthStateLoading ? authState.statusMessage : null;
+    final bool canRetryLogin = errorMsg != null &&
+        authState is AuthStateError &&
+        _localValidationError == null &&
+        !isLoading &&
+        (errorMsg.toLowerCase().contains('retry') ||
+            errorMsg.toLowerCase().contains('connect') ||
+            errorMsg.toLowerCase().contains('server') ||
+            errorMsg.toLowerCase().contains('internet') ||
+            errorMsg.toLowerCase().contains('timed out') ||
+            errorMsg.toLowerCase().contains('standby'));
+
     return AutofillGroup(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1439,6 +1560,38 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
             focusNode: _passwordFocus,
             enabled: !isLoading,
             label: 'Password',
+            labelTrailing: InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: isLoading
+                  ? null
+                  : () {
+                      setState(() {
+                        _forgotPasswordMode = true;
+                        _forgotPasswordStep = 0;
+                        _localValidationError = null;
+                        _fpInfoMessage = null;
+                        _loginSuccessNotice = null;
+                        if (_fpIdentifierCtrl.text.trim().isEmpty &&
+                            _usernameController.text.trim().isNotEmpty) {
+                          _fpIdentifierCtrl.text =
+                              _usernameController.text.trim();
+                        }
+                      });
+                    },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: Text(
+                  'Forgot password?',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: isLoading ? tokens.textLight : tokens.brandPrimary,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
             hint: 'Enter your password',
             prefixIcon: Icons.lock_outline_rounded,
             obscureText: _obscurePassword,
@@ -1455,70 +1608,59 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
           ),
           if (errorMsg != null) ...[
             const SizedBox(height: 14),
-            _buildErrorBanner(errorMsg),
+            _buildErrorBanner(
+              errorMsg,
+              onRetry: canRetryLogin ? _handleLogin : null,
+            ),
           ],
           const SizedBox(height: 18),
           IcareTactilePrimaryButton(
             isLoading: isLoading,
             label: 'Sign In to Core Banking',
+            loadingLabel: wakeStatus != null ? 'Waking server...' : 'Signing in...',
             onPressed: _handleLogin,
           ),
-          const SizedBox(height: 8),
-          Center(
-            child: TextButton(
-              onPressed: isLoading
-                  ? null
-                  : () {
-                      setState(() {
-                        _forgotPasswordMode = true;
-                        _forgotPasswordStep = 0;
-                        _localValidationError = null;
-                        _fpInfoMessage = null;
-                        _loginSuccessNotice = null;
-                        if (_fpIdentifierCtrl.text.trim().isEmpty &&
-                            _usernameController.text.trim().isNotEmpty) {
-                          _fpIdentifierCtrl.text =
-                              _usernameController.text.trim();
-                        }
-                      });
-                    },
-              child: Text(
-                'Forgot password?',
-                style: TextStyle(
-                  color: IcareSurfaceTokens.of(context).textSecondary,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 4),
-          Center(
-            child: TextButton.icon(
-              onPressed: isLoading
-                  ? null
-                  : () {
-                      setState(() {
-                        _entryMode = AuthEntryMode.onboardingAccess;
-                        _localValidationError = null;
-                      });
-                    },
-              icon: Icon(
-                Icons.vpn_key_outlined,
-                size: 15,
-                color: IcareSurfaceTokens.of(context).brandPrimary,
-              ),
-              label: Text(
-                'Have a Branch or Officer Onboarding Token?',
-                style: TextStyle(
-                  color: IcareSurfaceTokens.of(context).brandPrimary,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ),
+          if (wakeStatus != null) ...[
+            const SizedBox(height: 12),
+            _buildWakeStatusPill(wakeStatus),
+          ],
         ],
+      ),
+    );
+  }
+
+  Widget _buildWakeStatusPill(String message) {
+    final tokens = IcareSurfaceTokens.of(context);
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: tokens.brandSoftBg,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              Icons.cloud_sync_outlined,
+              size: 16,
+              color: tokens.brandPrimary,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                message,
+                softWrap: true,
+                style: TextStyle(
+                  color: tokens.brandSoftText,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  height: 1.35,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1550,8 +1692,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: tokens.successBg,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: tokens.successBorder),
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1578,7 +1719,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                   style: TextStyle(
                     color: tokens.textSecondary,
                     fontSize: 12,
-                    height: 1.4,
+                    height: 1.35,
                   ),
                 ),
               ],
@@ -1589,7 +1730,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     );
   }
 
-  Widget _buildErrorBanner(String message) {
+  Widget _buildErrorBanner(String message, {VoidCallback? onRetry}) {
     final tokens = IcareSurfaceTokens.of(context);
     return Semantics(
       liveRegion: true,
@@ -1597,16 +1738,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
           color: tokens.dangerBg,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: tokens.dangerBorder),
+          borderRadius: BorderRadius.circular(12),
         ),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Icon(
               Icons.error_outline_rounded,
               color: tokens.dangerText,
-              size: 17,
+              size: 18,
             ),
             const SizedBox(width: 8),
             Expanded(
@@ -1621,46 +1761,53 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                 ),
               ),
             ),
+            if (onRetry != null) ...[
+              const SizedBox(width: 8),
+              TextButton(
+                onPressed: onRetry,
+                style: TextButton.styleFrom(
+                  foregroundColor: tokens.dangerText,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Text(
+                  'Retry',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),
     );
   }
 
-  Widget _buildMobileInstitutionalFooter() {
+  Widget _buildTrustCaption() {
     final tokens = IcareSurfaceTokens.of(context);
-    return Column(
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        Text(
-          'Initiative for Community Advancement, Relief and Empowerment',
-          textAlign: TextAlign.center,
-          softWrap: true,
-          style: TextStyle(
-            color: tokens.textMuted,
-            fontSize: 11.5,
-            fontWeight: FontWeight.w600,
-          ),
+        Icon(
+          Icons.verified_user_outlined,
+          size: 13.5,
+          color: tokens.textMuted,
         ),
-        const SizedBox(height: 8),
-        const Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          alignment: WrapAlignment.center,
-          children: [
-            _LightValueChip('Integrity'),
-            _LightValueChip('Commitment'),
-            _LightValueChip('Competence'),
-            _LightValueChip('Teamwork'),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Text(
-          'HQ: 7 Ibifiele Street, Aiyegbami, Sagamu, Ogun State',
-          textAlign: TextAlign.center,
-          softWrap: true,
-          style: TextStyle(
-            color: tokens.textMuted,
-            fontSize: 11,
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            'ICARE Core Banking · Protected Staff Session',
+            softWrap: true,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: tokens.textMuted,
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+            ),
           ),
         ),
       ],
@@ -1677,40 +1824,14 @@ class _BrandValueChip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.08),
+        color: Colors.white.withValues(alpha: 0.10),
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
       ),
       child: Text(
         label,
         style: const TextStyle(
-          color: Color(0xFFE2E8F0),
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
-  }
-}
-
-class _LightValueChip extends StatelessWidget {
-  final String label;
-  const _LightValueChip(this.label);
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = IcareSurfaceTokens.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: tokens.surface,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: tokens.borderSubtle),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: tokens.textSecondary,
+          color: Colors.white,
           fontSize: 11,
           fontWeight: FontWeight.w600,
         ),
