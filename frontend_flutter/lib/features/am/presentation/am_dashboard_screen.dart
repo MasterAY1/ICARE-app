@@ -5,12 +5,9 @@ import 'package:intl/intl.dart';
 
 import '../../../../core/errors/app_error_formatter.dart';
 import '../../../../core/utils/currency_formatter.dart';
-import '../../../core/utils/par_health_utils.dart';
 import '../../../core/theme/icare_motion.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
 import '../../../core/widgets/icare_card.dart';
-import '../../../core/widgets/icare_data_table.dart';
-import '../../../core/widgets/icare_metric_card.dart';
 import '../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../core/widgets/icare_status_badge.dart';
 import 'widgets/am_pulse_tab.dart';
@@ -97,6 +94,20 @@ class AmDashboardScreen extends ConsumerStatefulWidget {
 }
 
 class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
+  final Map<String, String> _attemptIdemKeys = {};
+  int _attemptSeq = 0;
+
+  String _getAttemptIdemKey(String formTag) {
+    return _attemptIdemKeys.putIfAbsent(
+      formTag,
+      () => '$formTag-${DateTime.now().microsecondsSinceEpoch}-${_attemptSeq++}',
+    );
+  }
+
+  void _clearAttemptIdemKey(String formTag) {
+    _attemptIdemKeys.remove(formTag);
+  }
+
   String? _flashMessage;
   bool _isProcessing = false;
   final Set<String> _deletingSessionIds = {};
@@ -744,10 +755,17 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
     notesCtrl.dispose();
     if (confirm != true) return;
 
+    final formTag = 'am_bwd_app_${item.id}';
+    final idemKey = _getAttemptIdemKey(formTag);
     setState(() => _isProcessing = true);
     try {
       final api = ref.read(amApiServiceProvider);
-      final res = await api.approveBranchWithdrawal(requestId: item.id, notes: notes.isEmpty ? null : notes);
+      final res = await api.approveBranchWithdrawal(
+        requestId: item.id,
+        idempotencyKey: idemKey,
+        notes: notes.isEmpty ? null : notes,
+      );
+      _clearAttemptIdemKey(formTag);
       _showFlash(res['message'] ?? 'Branch bank withdrawal approved and posted.');
       ref.invalidate(amDashboardDataProvider);
     } catch (e) {
@@ -758,7 +776,9 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
   }
 
   Future<void> _handleRejectBranchWithdrawal(PendingBranchWithdrawalItemModel item) async {
+    final formTag = 'am_bwd_rej_${item.id}';
     final notesCtrl = TextEditingController();
+    notesCtrl.addListener(() => _clearAttemptIdemKey(formTag));
     final confirm = await showIcareDialog<bool>(
       context: context,
       builder: (ctx) {
@@ -806,10 +826,16 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
     notesCtrl.dispose();
     if (confirm != true || notes.isEmpty) return;
 
+    final idemKey = _getAttemptIdemKey(formTag);
     setState(() => _isProcessing = true);
     try {
       final api = ref.read(amApiServiceProvider);
-      final res = await api.rejectBranchWithdrawal(requestId: item.id, notes: notes);
+      final res = await api.rejectBranchWithdrawal(
+        requestId: item.id,
+        notes: notes,
+        idempotencyKey: idemKey,
+      );
+      _clearAttemptIdemKey(formTag);
       _showFlash(res['message'] ?? 'Branch bank withdrawal rejected.');
       ref.invalidate(amDashboardDataProvider);
     } catch (e) {
@@ -844,10 +870,16 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
     );
     if (confirm != true) return;
 
+    final formTag = 'am_rev_app_${item.requestId}';
+    final idemKey = _getAttemptIdemKey(formTag);
     setState(() => _isProcessing = true);
     try {
       final api = ref.read(amApiServiceProvider);
-      final res = await api.approveBranchReversal(item.requestId);
+      final res = await api.approveBranchReversal(
+        item.requestId,
+        idempotencyKey: idemKey,
+      );
+      _clearAttemptIdemKey(formTag);
       _showFlash(res['message'] ?? 'Branch reversal approved.');
       ref.invalidate(amDashboardDataProvider);
     } catch (e) {
@@ -858,7 +890,9 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
   }
 
   Future<void> _handleRejectBranchReversal(PendingBranchReversalItemModel item) async {
+    final formTag = 'am_rev_rej_${item.requestId}';
     final reasonCtrl = TextEditingController();
+    reasonCtrl.addListener(() => _clearAttemptIdemKey(formTag));
     final confirm = await showIcareDialog<bool>(
       context: context,
       builder: (ctx) {
@@ -903,10 +937,16 @@ class _AmDashboardScreenState extends ConsumerState<AmDashboardScreen> {
     reasonCtrl.dispose();
     if (confirm != true || reason.isEmpty) return;
 
+    final idemKey = _getAttemptIdemKey(formTag);
     setState(() => _isProcessing = true);
     try {
       final api = ref.read(amApiServiceProvider);
-      final res = await api.rejectBranchReversal(item.requestId, reason);
+      final res = await api.rejectBranchReversal(
+        item.requestId,
+        reason,
+        idempotencyKey: idemKey,
+      );
+      _clearAttemptIdemKey(formTag);
       _showFlash(res['message'] ?? 'Branch reversal rejected.');
       ref.invalidate(amDashboardDataProvider);
     } catch (e) {

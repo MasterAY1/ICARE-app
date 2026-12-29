@@ -2105,6 +2105,7 @@ class ReportService:
         from services.co_cashbook_projection_builder import CoCashbookProjectionBuilder
         from services.coa_catalog import (
             ALL_EXPENSE_SUB_ACCOUNTS,
+            ALL_SALARY_SUB_ACCOUNTS,
             BANK1_CODES,
             BANK2_CODES,
             BANK_ACCOUNT_CODES,
@@ -2209,6 +2210,7 @@ class ReportService:
         rp_savings_withdrawals = 0.0
         rp_lapse_out = 0.0
         rp_bank_charges = 0.0
+        rp_staff_salaries = 0.0
         rp_other_out = 0.0
         rp_inventory_net_dr = 0.0
 
@@ -2407,6 +2409,8 @@ class ReportService:
                     rp_other_in += net_cr
             elif code in receipt_item_codes:
                 rp_other_in += net_cr
+            elif code in ALL_SALARY_SUB_ACCOUNTS:
+                rp_staff_salaries += net_dr
             elif code in all_expense_annex_codes:
                 rp_other_out += net_dr
             elif code == "1300":
@@ -2466,7 +2470,8 @@ class ReportService:
             {"item": "Deposit Withdrawals", "sub_detail": "Savings Payouts & Offsets", "amount": round(rp_savings_withdrawals, 2)},
             {"item": "Lapse Deposit Returns", "sub_detail": "LAPS Maturities & Restorations", "amount": round(rp_lapse_out, 2)},
             {"item": "Bank Charges", "sub_detail": "Bank Fees & Commissions", "amount": round(rp_bank_charges, 2)},
-            {"item": "Paid to Other Sources & Operational Expenses", "sub_detail": "Annex-1 Expenses & Contingency Remittance", "amount": round(rp_other_out, 2)},
+            {"item": "Staff Salaries", "sub_detail": "Personnel Gross Salary (Bank Paid)", "amount": round(rp_staff_salaries, 2)},
+            {"item": "Paid to Other Sources & Operational Expenses", "sub_detail": "Annex-1 Operating Expenses & Contingency Remittance", "amount": round(rp_other_out, 2)},
             {"item": "Closing Cash & Bank Balances C/F", "sub_detail": _cash_detail(close_bank1, close_bank2, close_vault), "amount": closing_liquid},
         ]
         tot_receipts = round(sum(r["amount"] for r in receipts), 2)

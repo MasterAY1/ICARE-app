@@ -1936,13 +1936,43 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
         return LayoutBuilder(
           builder: (context, constraints) {
             final isMobile = IcareSpacing.isMobile(context);
+            final double staffSalariesTotal = data.sundryPaymentsGroups
+                .where((g) =>
+                    g.categoryCode.toUpperCase() == 'PA' ||
+                    g.categoryName.toLowerCase().contains('salary'))
+                .fold(0.0, (sum, g) => sum + g.subtotal);
+            final double operatingExpensesTotal =
+                (data.totalSundryPayments - staffSalariesTotal)
+                    .clamp(0.0, double.infinity);
             final cardW = isMobile
                 ? (constraints.maxWidth - 8) / 2
-                : (constraints.maxWidth - 16) / 3;
+                : (constraints.maxWidth - 24) / 4;
 
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                // Compact branch & period indicator
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Row(
+                    children: [
+                      Icon(Icons.calendar_today_outlined,
+                          size: 13, color: tokens.textMuted),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '${data.branchName} • ${data.monthLabel}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.textSecondary,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
                 // Top KPI Summary cards
                 Wrap(
                   spacing: 8,
@@ -1951,12 +1981,15 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
                     _buildMetricCard(
                         'Sundry Receipts', _formatNgn(data.totalSundryReceipts),
                         width: cardW),
-                    _buildMetricCard('OpEx Paid (Annex-1)',
+                    _buildMetricCard(
+                        'Staff Salaries', _formatNgn(staffSalariesTotal),
+                        width: cardW),
+                    _buildMetricCard('Operating Expenses',
+                        _formatNgn(operatingExpensesTotal),
+                        width: cardW),
+                    _buildMetricCard('Total Annex-1 Paid',
                         _formatNgn(data.totalSundryPayments),
                         width: cardW),
-                    _buildMetricCard('Branch & Period',
-                        '${data.branchName} (${data.monthLabel})',
-                        width: isMobile ? constraints.maxWidth : cardW),
                   ],
                 ),
                 const SizedBox(height: 16),
@@ -2102,6 +2135,8 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
 
                 // Section B: Sundry Payments / Operating Expenses Groups
                 ...data.sundryPaymentsGroups.map((g) {
+                  final isSalaryGroup = g.categoryCode.toUpperCase() == 'PA' ||
+                      g.categoryName.toLowerCase().contains('salary');
                   return Container(
                     margin: const EdgeInsets.only(bottom: 12),
                     padding: const EdgeInsets.all(16),
@@ -2129,7 +2164,7 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
                                   Icon(Icons.folder_open_outlined,
                                       size: 16, color: tokens.infoText),
                                   const SizedBox(width: 8),
-                                  Expanded(
+                                  Flexible(
                                     child: Text(
                                       g.categoryName,
                                       style: TextStyle(
@@ -2139,6 +2174,25 @@ class _ReportsExportScreenState extends ConsumerState<ReportsExportScreen> {
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
+                                  if (isSalaryGroup) ...[
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 7, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: tokens.infoBg,
+                                        borderRadius: BorderRadius.circular(999),
+                                      ),
+                                      child: Text(
+                                        'Bank Paid',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                          color: tokens.infoText,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),

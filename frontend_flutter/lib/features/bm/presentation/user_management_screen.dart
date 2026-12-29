@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/auth/auth_controller.dart';
 import '../../../../core/auth/auth_state.dart';
 import '../../../../core/auth/role_utils.dart';
+import '../../../../core/theme/icare_motion.dart';
 import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/widgets/icare_card.dart';
@@ -207,7 +208,9 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
             margin: const EdgeInsets.only(bottom: 14),
             decoration: BoxDecoration(
               color: _flashIsError ? tokens.dangerBg : tokens.successBg,
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: isMobile
+                  ? IcareSpacing.roundedInputMobile
+                  : BorderRadius.circular(8),
               border: Border.all(
                 color: _flashIsError ? tokens.dangerBorder : tokens.successBorder,
               ),
@@ -254,12 +257,17 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
               return Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: InkWell(
-                  onTap: () => setState(() => _activeTab = tab),
+                  onTap: () {
+                    IcareFluidMotion.lightImpactHaptic(
+                      !IcareFluidMotion.isReduced(context),
+                    );
+                    setState(() => _activeTab = tab);
+                  },
                   borderRadius: BorderRadius.circular(999),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 9,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: isMobile ? 13 : 14,
+                      vertical: isMobile ? 8 : 9,
                     ),
                     decoration: BoxDecoration(
                       color:
@@ -268,7 +276,9 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
                       border: Border.all(
                         color: selected
                             ? tokens.brandPrimaryDark
-                            : tokens.borderSubtle,
+                            : tokens.borderSubtle.withValues(
+                                alpha: isMobile ? 0.8 : 1.0,
+                              ),
                       ),
                     ),
                     child: Row(
@@ -297,7 +307,7 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
             }).toList(),
           ),
         ),
-        const SizedBox(height: 18),
+        SizedBox(height: isMobile ? 14 : 18),
 
         _buildActiveTab(
           isAdmin: isAdmin,

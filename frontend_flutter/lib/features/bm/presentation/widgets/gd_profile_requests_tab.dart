@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/errors/app_error_formatter.dart';
+import '../../../../core/theme/icare_motion.dart';
+import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_skeleton_loader.dart';
@@ -70,19 +72,12 @@ class _GdProfileRequestsTabState extends ConsumerState<GdProfileRequestsTab> {
       ),
       data: (items) {
         if (items.isEmpty) {
-          return IcareCard(
-            child: Row(
-              children: [
-                Icon(Icons.verified_user_outlined, color: tokens.brandPrimary, size: 22),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    'All client profile modification requests have been reviewed. No pending approvals.',
-                    style: TextStyle(fontSize: 13.5, color: tokens.textSecondary),
-                  ),
-                ),
-              ],
-            ),
+          return buildUmEmptyState(
+            context,
+            icon: Icons.verified_user_outlined,
+            mobileTitle: 'No pending profile updates',
+            desktopMessage:
+                'All client profile modification requests have been reviewed. No pending approvals.',
           );
         }
 
@@ -102,15 +97,18 @@ class _GdProfileRequestsTabState extends ConsumerState<GdProfileRequestsTab> {
   ) {
     final isBusy = _busyRequestId == req.requestId;
     final api = ref.read(groupsDirectoryApiServiceProvider);
+    final isMobile = IcareSpacing.isMobile(context);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: IcareCard(
-        topAccentColor: tokens.warningDot,
+        padding: EdgeInsets.all(isMobile ? 14 : 16),
+        topAccentColor: isMobile ? null : tokens.warningDot,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   child: Column(
@@ -119,19 +117,20 @@ class _GdProfileRequestsTabState extends ConsumerState<GdProfileRequestsTab> {
                       Text(
                         '${req.clientName}${req.clientCode.isNotEmpty ? ' (${req.clientCode})' : ''}',
                         style: TextStyle(
-                          fontSize: 15,
+                          fontSize: isMobile ? 14.5 : 15,
                           fontWeight: FontWeight.w700,
                           color: tokens.textPrimary,
                         ),
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${req.branchName} • Requested by ${req.requestedByName.isNotEmpty ? req.requestedByName : 'Credit Officer'}',
+                        '${req.branchName} · By ${req.requestedByName.isNotEmpty ? req.requestedByName : 'Credit Officer'}',
                         style: TextStyle(fontSize: 12, color: tokens.textSecondary),
                       ),
                     ],
                   ),
                 ),
+                const SizedBox(width: 8),
                 const IcareStatusBadge(
                   label: 'Pending Review',
                   variant: IcareBadgeVariant.warning,
@@ -143,15 +142,48 @@ class _GdProfileRequestsTabState extends ConsumerState<GdProfileRequestsTab> {
               width: double.infinity,
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: tokens.surfaceSubtle,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: tokens.borderSubtle),
+                color: isMobile ? tokens.surfaceHover : tokens.surfaceSubtle,
+                borderRadius: isMobile
+                    ? IcareSpacing.roundedInputMobile
+                    : BorderRadius.circular(8),
+                border: isMobile
+                    ? null
+                    : Border.all(color: tokens.borderSubtle),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: req.proposedChanges.entries.map((entry) {
                   final prev = req.previousValues[entry.key]?.toString().trim();
                   final next = entry.value?.toString().trim();
+                  final diffText =
+                      '${(prev == null || prev.isEmpty) ? 'Empty' : prev} -> ${(next == null || next.isEmpty) ? 'Empty' : next}';
+                  if (isMobile) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _humanizeProfileField(entry.key),
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: tokens.textMuted,
+                            ),
+                          ),
+                          const SizedBox(height: 1),
+                          Text(
+                            diffText,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: tokens.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
                   return Padding(
                     padding: const EdgeInsets.symmetric(vertical: 4),
                     child: Row(
@@ -170,7 +202,7 @@ class _GdProfileRequestsTabState extends ConsumerState<GdProfileRequestsTab> {
                         ),
                         Expanded(
                           child: Text(
-                            '${(prev == null || prev.isEmpty) ? 'Empty' : prev} -> ${(next == null || next.isEmpty) ? 'Empty' : next}',
+                            diffText,
                             style: TextStyle(fontSize: 12.5, color: tokens.textPrimary),
                           ),
                         ),
@@ -183,56 +215,182 @@ class _GdProfileRequestsTabState extends ConsumerState<GdProfileRequestsTab> {
             if (!widget.isReadOnly) ...[
               const SizedBox(height: 12),
               Row(
-                mainAxisAlignment: MainAxisAlignment.end,
+                mainAxisAlignment:
+                    isMobile ? MainAxisAlignment.start : MainAxisAlignment.end,
                 children: [
-                  OutlinedButton.icon(
-                    onPressed: isBusy
-                        ? null
-                        : () async {
-                            final reason = await showRejectProfileRequestDialog(
-                              context,
-                              req.clientName,
-                            );
-                            if (reason == null || !mounted) return;
-                            setState(() => _busyRequestId = req.requestId);
-                            try {
-                              await api.rejectProfileRequest(req.requestId, reason);
-                              widget.onRefreshAll();
-                              widget.onFlash('Rejected profile update for ${req.clientName}.');
-                            } catch (e) {
-                              widget.onFlash(AppErrorDetails.from(e).message, isError: true);
-                            } finally {
-                              if (mounted) setState(() => _busyRequestId = null);
-                            }
-                          },
-                    icon: Icon(Icons.close, size: 16, color: tokens.dangerDot),
-                    label: Text('Reject', style: TextStyle(color: tokens.dangerText)),
-                  ),
+                  if (isMobile)
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: isBusy
+                            ? null
+                            : () async {
+                                IcareFluidMotion.lightImpactHaptic(
+                                  !IcareFluidMotion.isReduced(context),
+                                );
+                                final reason =
+                                    await showRejectProfileRequestDialog(
+                                  context,
+                                  req.clientName,
+                                );
+                                if (reason == null || !mounted) return;
+                                setState(() => _busyRequestId = req.requestId);
+                                try {
+                                  await api.rejectProfileRequest(
+                                    req.requestId,
+                                    reason,
+                                  );
+                                  widget.onRefreshAll();
+                                  widget.onFlash(
+                                    'Rejected profile update for ${req.clientName}.',
+                                  );
+                                } catch (e) {
+                                  widget.onFlash(
+                                    AppErrorDetails.from(e).message,
+                                    isError: true,
+                                  );
+                                } finally {
+                                  if (mounted) {
+                                    setState(() => _busyRequestId = null);
+                                  }
+                                }
+                              },
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(46),
+                        ),
+                        icon: Icon(
+                          Icons.close,
+                          size: 16,
+                          color: tokens.dangerDot,
+                        ),
+                        label: Text(
+                          'Reject',
+                          style: TextStyle(color: tokens.dangerText),
+                        ),
+                      ),
+                    )
+                  else
+                    OutlinedButton.icon(
+                      onPressed: isBusy
+                          ? null
+                          : () async {
+                              final reason =
+                                  await showRejectProfileRequestDialog(
+                                context,
+                                req.clientName,
+                              );
+                              if (reason == null || !mounted) return;
+                              setState(() => _busyRequestId = req.requestId);
+                              try {
+                                await api.rejectProfileRequest(
+                                  req.requestId,
+                                  reason,
+                                );
+                                widget.onRefreshAll();
+                                widget.onFlash(
+                                  'Rejected profile update for ${req.clientName}.',
+                                );
+                              } catch (e) {
+                                widget.onFlash(
+                                  AppErrorDetails.from(e).message,
+                                  isError: true,
+                                );
+                              } finally {
+                                if (mounted) {
+                                  setState(() => _busyRequestId = null);
+                                }
+                              }
+                            },
+                      icon: Icon(
+                        Icons.close,
+                        size: 16,
+                        color: tokens.dangerDot,
+                      ),
+                      label: Text(
+                        'Reject',
+                        style: TextStyle(color: tokens.dangerText),
+                      ),
+                    ),
                   const SizedBox(width: 10),
-                  FilledButton.icon(
-                    onPressed: isBusy
-                        ? null
-                        : () async {
-                            setState(() => _busyRequestId = req.requestId);
-                            try {
-                              await api.approveProfileRequest(req.requestId);
-                              widget.onRefreshAll();
-                              widget.onFlash('Approved profile update for ${req.clientName}.');
-                            } catch (e) {
-                              widget.onFlash(AppErrorDetails.from(e).message, isError: true);
-                            } finally {
-                              if (mounted) setState(() => _busyRequestId = null);
-                            }
-                          },
-                    icon: isBusy
-                        ? const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                          )
-                        : const Icon(Icons.check_circle_outline, size: 16),
-                    label: const Text('Approve & Apply'),
-                  ),
+                  if (isMobile)
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: isBusy
+                            ? null
+                            : () async {
+                                IcareFluidMotion.lightImpactHaptic(
+                                  !IcareFluidMotion.isReduced(context),
+                                );
+                                setState(() => _busyRequestId = req.requestId);
+                                try {
+                                  await api.approveProfileRequest(
+                                    req.requestId,
+                                  );
+                                  widget.onRefreshAll();
+                                  widget.onFlash(
+                                    'Approved profile update for ${req.clientName}.',
+                                  );
+                                } catch (e) {
+                                  widget.onFlash(
+                                    AppErrorDetails.from(e).message,
+                                    isError: true,
+                                  );
+                                } finally {
+                                  if (mounted) {
+                                    setState(() => _busyRequestId = null);
+                                  }
+                                }
+                              },
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size.fromHeight(46),
+                        ),
+                        icon: isBusy
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.check_circle_outline, size: 16),
+                        label: const Text('Approve & Apply'),
+                      ),
+                    )
+                  else
+                    FilledButton.icon(
+                      onPressed: isBusy
+                          ? null
+                          : () async {
+                              setState(() => _busyRequestId = req.requestId);
+                              try {
+                                await api.approveProfileRequest(req.requestId);
+                                widget.onRefreshAll();
+                                widget.onFlash(
+                                  'Approved profile update for ${req.clientName}.',
+                                );
+                              } catch (e) {
+                                widget.onFlash(
+                                  AppErrorDetails.from(e).message,
+                                  isError: true,
+                                );
+                              } finally {
+                                if (mounted) {
+                                  setState(() => _busyRequestId = null);
+                                }
+                              }
+                            },
+                      icon: isBusy
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.check_circle_outline, size: 16),
+                      label: const Text('Approve & Apply'),
+                    ),
                 ],
               ),
             ],

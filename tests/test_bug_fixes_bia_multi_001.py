@@ -594,3 +594,178 @@ def test_get_unclosed_previous_dates_filters_closed_weekends_zero_and_area_locke
             "status": "Open",
         }
     ]
+
+
+def test_get_nigerian_holidays_disables_observed_substitutes():
+    from services.business_date_service import get_nigerian_holidays
+
+    h_2026 = get_nigerian_holidays(years=[2026])
+    assert date(2026, 12, 25) in h_2026
+    assert date(2026, 12, 26) in h_2026
+    assert date(2026, 12, 28) not in h_2026
+    assert date(2026, 3, 23) not in h_2026
+    assert date(2026, 3, 24) not in h_2026
+
+
+def test_get_unclosed_previous_dates_excludes_carry_forward_only_rows():
+    mock_uow = MagicMock()
+    master_rows = [
+        {
+            "date": "2026-12-03",
+            "status": "Open",
+            "opening_balance": 9000.0,
+            "total_inflows": 9000.0,
+            "total_outflows": 0.0,
+            "closing_balance": 9000.0,
+        },
+        {
+            "date": "2026-12-07",
+            "status": "Open",
+            "opening_balance": 9000.0,
+            "total_inflows": 9000.0,
+            "total_outflows": 0.0,
+            "closing_balance": 9000.0,
+        },
+        {
+            "date": "2026-12-08",
+            "status": "Open",
+            "opening_balance": 9000.0,
+            "total_inflows": 12000.0,
+            "total_outflows": 0.0,
+            "closing_balance": 12000.0,
+        },
+    ]
+
+    def table_side_effect(name):
+        if name == "master_cashbook":
+            return _ChainMock(master_rows)
+        return _ChainMock([])
+
+    mock_uow.client.table.side_effect = table_side_effect
+
+    with patch("services.business_date_service.BusinessDateService.get_nigeria_today", return_value=date(2026, 12, 29)):
+        unclosed = BusinessDateService.get_unclosed_previous_dates(mock_uow, BRANCH_UUID)
+
+    assert len(unclosed) == 1
+    assert unclosed[0]["date"] == "2026-12-08"
+
+
+def test_can_execute_eod_close_allows_past_working_day_on_holiday():
+    mock_uow = MagicMock()
+
+    def table_side_effect(name):
+        if name == "master_cashbook":
+            return _ChainMock([])
+        if name == "area_eod_confirmations":
+            return _ChainMock([])
+        return _ChainMock([])
+
+    mock_uow.client.table.side_effect = table_side_effect
+
+    with patch("services.business_date_service.BusinessDateService.get_nigeria_today", return_value=date(2026, 12, 25)):
+        allowed, _, already_closed = BusinessDateService.can_execute_eod_close(mock_uow, BRANCH_UUID, date(2026, 12, 24))
+        assert allowed is True
+        assert already_closed is False
+
+        allowed_today, reason_today, _ = BusinessDateService.can_execute_eod_close(mock_uow, BRANCH_UUID, date(2026, 12, 25))
+        assert allowed_today is False
+        assert "holiday" in reason_today.lower()
+
+
+def test_get_transfer_options_locks_bm_and_co_to_own_branch_and_fails_closed():
+    from api.dependencies import CurrentUser
+    from api.routes.co.portfolio import get_transfer_options
+
+    other_branch = "99999999-9999-9999-9999-999999999999"
+    recorded_eq = []
+
+    class _RecordingChain(_ChainMock):
+        def __init__(self, table_name, data=None):
+            super().__init__(data)
+            self._table_name = table_name
+
+        def eq(self, col, val):
+            recorded_eq.append((self._table_name, col, val))
+            return self
+
+    mock_uow = MagicMock()
+    mock_uow.client.table.side_effect = lambda name: _RecordingChain(name, [])
+
+    bm_user = CurrentUser(
+        id=OFFICER_UUID,
+        username="BM_Ogijo",
+        full_name="Mrs. Sidiq",
+        role="Branch Manager",
+        branch="Ogijo",
+        branch_id=BRANCH_UUID,
+    )
+    get_transfer_options(branch_id=other_branch, current_user=bm_user, uow=mock_uow)
+
+    assert ("user_roles", "app_users.branch_id", BRANCH_UUID) in recorded_eq
+    assert ("groups", "branch_id", BRANCH_UUID) in recorded_eq
+    assert ("user_roles", "app_users.branch_id", other_branch) not in recorded_eq
+    assert ("groups", "branch_id", other_branch) not in recorded_eq
+
+    # Fail closed when BM/CO has no assigned branch_id
+    recorded_eq.clear()
+    orphan_co = CurrentUser(
+        id=OFFICER_UUID,
+        username="CO_Orphan",
+        full_name="Orphan CO",
+        role="Credit Officer",
+        branch="",
+        branch_id=None,
+    )
+    orphan_res = get_transfer_options(branch_id=other_branch, current_user=orphan_co, uow=mock_uow)
+    assert orphan_res == {"branches": [], "officers": [], "groups": []}
+    assert recorded_eq == []
+
+
+def test_portfolio_service_applies_rbac_scope_to_clients_and_loans_fail_closed():
+    from services.portfolio_service import PortfolioService
+    from services.rbac_scope_service import RBACScope, RBACScopeService
+
+    mock_uow = MagicMock()
+    mock_uow.loans._resolve_branch_id.return_value = BRANCH_UUID
+
+    class _QueryRecorder(_ChainMock):
+        def __init__(self, table_name, data=None):
+            super().__init__(data)
+            self.table_name = table_name
+            self.range_calls = []
+
+        def range(self, start, end):
+            self.range_calls.append((start, end))
+            return self
+
+    mock_uow.client.table.side_effect = lambda name: _QueryRecorder(name, [])
+
+    scoped_calls = []
+    real_apply = RBACScopeService.apply_scope_to_query
+
+    def _spy_apply(query, scope, branch_col="branch_id", officer_col="officer_id"):
+        scoped_calls.append((getattr(query, "table_name", None), scope.scope_level, scope.branch_id))
+        return real_apply(query, scope, branch_col=branch_col, officer_col=officer_col)
+
+    branch_scope = RBACScope(
+        user_id=OFFICER_UUID,
+        role="Branch Manager",
+        scope_level="BRANCH",
+        branch_id=BRANCH_UUID,
+        branch_name="Ogijo",
+    )
+
+    with patch("services.rbac_scope_service.RBACScopeService.apply_scope_to_query", side_effect=_spy_apply), \
+         patch("services.business_date_service.BusinessDateService.get_business_date", return_value=date(2026, 12, 29)):
+        PortfolioService.get_portfolio_data_for_scope(
+            uow=mock_uow,
+            scope=branch_scope,
+            selected_branch="OtherBranch",
+            start_date=date(2026, 12, 1),
+            end_date=date(2026, 12, 29),
+        )
+
+    scoped_tables = {t for t, _, _ in scoped_calls}
+    assert {"loans", "clients", "groups"}.issubset(scoped_tables)
+    assert all(level == "BRANCH" and bid == BRANCH_UUID for _, level, bid in scoped_calls)
+

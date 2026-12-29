@@ -169,6 +169,7 @@ class BranchTreasuryRequestService:
         beneficiary: Optional[str] = None,
         sub_account_code: Optional[str] = None,
         bank_account_code: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Submits a manual branch-level bank withdrawal request requiring Area Manager approval."""
         from services.coa_catalog import (
@@ -214,6 +215,7 @@ class BranchTreasuryRequestService:
                     "status": "PENDING_AM",
                     "sub_account_code": validated_sub,
                     "bank_account_code": eff_bank_code,
+                    **({"idempotency_key": str(idempotency_key).strip()} if idempotency_key and str(idempotency_key).strip() else {}),
                 },
             },
             {
@@ -247,6 +249,7 @@ class BranchTreasuryRequestService:
         am_user_id: str,
         assigned_branch_ids: List[str],
         review_notes: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Area Manager approves a branch bank withdrawal request and atomically posts CR 1050."""
         res = (
@@ -358,6 +361,7 @@ class BranchTreasuryRequestService:
                     "category": cat_u,
                     "sub_account_code": req_sub,
                     "bank_account_code": req_bank,
+                    **({"idempotency_key": str(idempotency_key).strip()} if idempotency_key and str(idempotency_key).strip() else {}),
                 },
             },
             {
@@ -483,6 +487,7 @@ class BranchTreasuryRequestService:
         requested_by_id: str,
         reference: Optional[str] = None,
         sub_account_code: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Credit Officer submits an itemized physical field cash expense for Branch Manager approval."""
         from services.coa_catalog import validate_sub_account_for_category
@@ -520,6 +525,7 @@ class BranchTreasuryRequestService:
                     "status": "PENDING_BM",
                     "sub_account_code": validated_sub,
                     "bank_account_code": None,
+                    **({"idempotency_key": str(idempotency_key).strip()} if idempotency_key and str(idempotency_key).strip() else {}),
                 },
             },
             {
@@ -552,6 +558,7 @@ class BranchTreasuryRequestService:
         bm_user_id: str,
         branch_id: str,
         review_notes: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Branch Manager approves a CO cash expense and posts DR 4000 / CR 1000 atomically."""
         res = (
@@ -639,6 +646,7 @@ class BranchTreasuryRequestService:
                     "category": "OFFICE_EXPENSE",
                     "sub_account_code": req_sub,
                     "bank_account_code": None,
+                    **({"idempotency_key": str(idempotency_key).strip()} if idempotency_key and str(idempotency_key).strip() else {}),
                 },
             },
             {
@@ -764,6 +772,7 @@ class BranchTreasuryRequestService:
         actor_role: str,
         reference: Optional[str] = None,
         bank_account_code: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
     ) -> str:
         """Posts an explicit append-only Vault-to-Bank cash deposit (DR Bank / CR Vault)."""
         amt = round(float(amount or 0.0), 2)
@@ -789,6 +798,7 @@ class BranchTreasuryRequestService:
             actor_role=actor_role,
             extra_payload={"recorded_by": actor_username},
             bank_account_code=bank_account_code,
+            idempotency_key=idempotency_key,
         )
         cls._rebuild_branch_projections(uow, branch_id, target_date, officer_id=officer_id)
         return tx_id
@@ -807,6 +817,7 @@ class BranchTreasuryRequestService:
         actor_role: str,
         reference: Optional[str] = None,
         sub_account_code: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
     ) -> str:
         """Directly posts a BM-authorized physical field cash expense (DR Expense Sub-Account / CR Vault)."""
         amt = round(float(amount or 0.0), 2)
@@ -828,6 +839,7 @@ class BranchTreasuryRequestService:
             actor_role=actor_role,
             extra_payload={"authorized_by": bm_username},
             sub_account_code=sub_account_code,
+            idempotency_key=idempotency_key,
         )
         cls._rebuild_branch_projections(uow, branch_id, target_date, officer_id=officer_id)
         return tx_id
@@ -846,6 +858,7 @@ class BranchTreasuryRequestService:
         actor_role: str,
         reference: Optional[str] = None,
         bank_account_code: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
     ) -> str:
         """Records explicit append-only Bank funding received into the dedicated Inter-Entity Fund account."""
         src_u = str(source_type or "").strip().upper()
@@ -867,6 +880,7 @@ class BranchTreasuryRequestService:
             posting_date=target_date,
             actor_role=actor_role,
             bank_account_code=bank_account_code,
+            idempotency_key=idempotency_key,
         )
         cls._rebuild_branch_projections(uow, branch_id, target_date)
         return tx_id
@@ -885,6 +899,7 @@ class BranchTreasuryRequestService:
         actor_username: str,
         actor_role: str,
         reference: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
     ) -> str:
         """Posts Bank Interest (DR Bank / CR Bank Interest Income) or Bank Charges (DR Bank Charges / CR Bank)."""
         et_u = str(entry_type or "").strip().upper()
@@ -906,6 +921,7 @@ class BranchTreasuryRequestService:
             posting_date=target_date,
             actor_role=actor_role,
             bank_account_code=bank_account_code,
+            idempotency_key=idempotency_key,
         )
         cls._rebuild_branch_projections(uow, branch_id, target_date)
         return tx_id

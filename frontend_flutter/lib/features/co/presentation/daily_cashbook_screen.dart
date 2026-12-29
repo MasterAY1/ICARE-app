@@ -27,6 +27,7 @@ import 'providers/co_collections_navigation_provider.dart';
 
 /// Riverpod family provider using composite String key "$dateStr||$officer" to guarantee value equality and eliminate infinite refetches
 final coCashbookDataProvider = FutureProvider.family<Map<String, dynamic>, String>((ref, key) async {
+  ref.watch(authSessionScopeProvider);
   final parts = key.split('||');
   final dateStr = parts.isNotEmpty && parts[0] != 'null' && parts[0].isNotEmpty ? parts[0] : null;
   final officer = parts.length > 1 && parts[1] != 'null' && parts[1].isNotEmpty ? parts[1] : null;
@@ -37,6 +38,7 @@ final coCashbookDataProvider = FutureProvider.family<Map<String, dynamic>, Strin
 
 /// Riverpod family provider for retrieving today's attributed client fees for the CO
 final clientFeesProvider = FutureProvider.family<List<dynamic>, String>((ref, key) async {
+  ref.watch(authSessionScopeProvider);
   final parts = key.split('||');
   final dateStr = parts.isNotEmpty && parts[0] != 'null' && parts[0].isNotEmpty ? parts[0] : null;
   final officer = parts.length > 1 && parts[1] != 'null' && parts[1].isNotEmpty ? parts[1] : null;
@@ -93,6 +95,33 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
   bool _isSubmittingExpense = false;
   bool _isSubmittingReversal = false;
   String? _lastLoadedKey;
+
+  final Map<String, String> _attemptIdemKeys = {};
+  int _attemptSeq = 0;
+
+  String _getAttemptIdemKey(String formTag) {
+    return _attemptIdemKeys.putIfAbsent(
+      formTag,
+      () => '$formTag-${DateTime.now().microsecondsSinceEpoch}-${_attemptSeq++}',
+    );
+  }
+
+  void _clearAttemptIdemKey(String formTag) {
+    _attemptIdemKeys.remove(formTag);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _openingCtrl.addListener(() => _clearAttemptIdemKey('co_eod_open'));
+    for (final ctrl in [_depositAmtCtrl, _depositRefCtrl, _depositReasonCtrl]) {
+      ctrl.addListener(() => _clearAttemptIdemKey('co_bdep'));
+    }
+    for (final ctrl in [_expenseAmtCtrl, _expenseRefCtrl, _expenseReasonCtrl]) {
+      ctrl.addListener(() => _clearAttemptIdemKey('co_cexp'));
+    }
+    _revReasonCtrl.addListener(() => _clearAttemptIdemKey('co_rev'));
+  }
 
   @override
   void dispose() {
@@ -289,6 +318,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
     }
     final opVal = currentOp.isEmpty ? 0.0 : (double.tryParse(currentOp) ?? 0.0);
 
+    final idemKey = _getAttemptIdemKey('co_eod_open');
     setState(() => _isSubmittingEod = true);
     try {
       final api = ref.read(coApiServiceProvider);
@@ -298,7 +328,8 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
         'opening_balance': opVal,
       };
 
-      final res = await api.submitEodAdjustments(payload);
+      final res = await api.submitEodAdjustments(payload, idempotencyKey: idemKey);
+      _clearAttemptIdemKey('co_eod_open');
       _showBanner(
         res['message'] ?? 'Opening Balance updated successfully.',
         'success',
@@ -337,17 +368,20 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
       return;
     }
 
+    final idemKey = _getAttemptIdemKey('co_bdep');
     setState(() => _isSubmittingDeposit = true);
     try {
       final api = ref.read(coApiServiceProvider);
       final res = await api.postBankDeposit(
         amount: amt,
         reason: reason,
+        idempotencyKey: idemKey,
         reference: reference.isEmpty ? null : reference,
         date: _dateStr,
         officer: _selectedOfficer,
         bankAccountCode: _selectedDepositBankCode,
       );
+      _clearAttemptIdemKey('co_bdep');
       _depositAmtCtrl.clear();
       _depositRefCtrl.clear();
       _depositReasonCtrl.clear();
@@ -367,7 +401,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
     }
   }
 
-  Future<void> _handleSubmitCoCashExpense(bool isOpen, String openReason, bool isBmAuthority) async {
+  Future<void> _handleSubmitCoCashExpense(bool isOpen, String openReason) async {
     if (!isOpen) {
       _showBanner('Cannot record local cash expense today ($openReason).', 'danger', Icons.error_outline);
       return;
@@ -384,26 +418,26 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
       return;
     }
 
+    final idemKey = _getAttemptIdemKey('co_cexp');
     setState(() => _isSubmittingExpense = true);
     try {
       final api = ref.read(coApiServiceProvider);
       final res = await api.submitCashExpenseRequest(
         amount: amt,
         reason: reason,
+        idempotencyKey: idemKey,
         reference: reference.isEmpty ? null : reference,
         date: _dateStr,
         officer: _selectedOfficer,
         subAccountCode: _selectedExpenseSubCode,
       );
+      _clearAttemptIdemKey('co_cexp');
       _expenseAmtCtrl.clear();
       _expenseRefCtrl.clear();
       _expenseReasonCtrl.clear();
       setState(() => _selectedExpenseSubCode = null);
       _showBanner(
-        res['message'] ??
-            (isBmAuthority
-                ? 'Local cash expense posted with Branch Manager authority.'
-                : 'Cash expense request submitted for Branch Manager approval.'),
+        res['message'] ?? 'Cash expense request submitted for Branch Manager approval.',
         'success',
         Icons.check_circle_outline,
       );
@@ -446,14 +480,19 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
       return;
     }
 
+    final idemKey = _getAttemptIdemKey('co_rev');
     setState(() => _isSubmittingReversal = true);
     try {
       final api = ref.read(coApiServiceProvider);
-      final res = await api.requestCashbookReversal({
-        'record_id': _selectedRevOptionId!,
-        'record_type': _selectedRevOptionType ?? 'Cashbook',
-        'reason': reason,
-      });
+      final res = await api.requestCashbookReversal(
+        {
+          'record_id': _selectedRevOptionId!,
+          'record_type': _selectedRevOptionType ?? 'Cashbook',
+          'reason': reason,
+        },
+        idempotencyKey: idemKey,
+      );
+      _clearAttemptIdemKey('co_rev');
 
       _showBanner(
         res['message'] ?? 'Cashbook reversal request submitted to BM.',
@@ -476,7 +515,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
         Icons.error_outline,
       );
     } finally {
-      setState(() => _isSubmittingReversal = false);
+      if (mounted) setState(() => _isSubmittingReversal = false);
     }
   }
 
@@ -1986,7 +2025,10 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
               ),
               items: banks.map((b) => DropdownMenuItem(value: b.code, child: Text(b.label, overflow: TextOverflow.ellipsis))).toList(),
               onChanged: (v) {
-                if (v != null) setState(() => _selectedDepositBankCode = v);
+                if (v != null) {
+                  _clearAttemptIdemKey('co_bdep');
+                  setState(() => _selectedDepositBankCode = v);
+                }
               },
             );
           }),
@@ -2061,10 +2103,8 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
           const SizedBox(height: 4),
           Text(
             isMobile
-                ? (isBmAuthority ? 'Posts from vault cash' : 'Requires BM approval')
-                : (isBmAuthority
-                    ? 'Posts immediately with Branch Manager authority from collected field cash.'
-                    : 'Submits an itemized request for Branch Manager approval before deducting from Vault Cash.'),
+                ? 'Requires BM approval'
+                : 'Submits an itemized request for Branch Manager approval before deducting from Vault Cash.',
             style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
           ),
           const SizedBox(height: 12),
@@ -2087,7 +2127,10 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
                 const DropdownMenuItem<String?>(value: null, child: Text('General Office Expense', overflow: TextOverflow.ellipsis)),
                 ...vaultItems.map((item) => DropdownMenuItem<String?>(value: item.code, child: Text(item.label, overflow: TextOverflow.ellipsis))),
               ],
-              onChanged: (v) => setState(() => _selectedExpenseSubCode = v),
+              onChanged: (v) {
+                _clearAttemptIdemKey('co_cexp');
+                setState(() => _selectedExpenseSubCode = v);
+              },
             );
           }),
           const SizedBox(height: 10),
@@ -2119,14 +2162,12 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
             child: ElevatedButton.icon(
               onPressed: (_isSubmittingExpense || !isOpen)
                   ? null
-                  : () => _handleSubmitCoCashExpense(isOpen, openReason, isBmAuthority),
+                  : () => _handleSubmitCoCashExpense(isOpen, openReason),
               icon: _isSubmittingExpense
                   ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                  : Icon(isBmAuthority ? Icons.check_circle_outline : Icons.send_outlined, size: 16),
+                  : const Icon(Icons.send_outlined, size: 16),
               label: Text(
-                _isSubmittingExpense
-                    ? 'Submitting...'
-                    : (isBmAuthority ? 'Approve & Post Cash Expense' : 'Submit Cash Expense Request'),
+                _isSubmittingExpense ? 'Submitting...' : 'Submit Cash Expense Request',
                 style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
               ),
               style: ElevatedButton.styleFrom(
@@ -2171,7 +2212,9 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
               : Padding(
                   padding: const EdgeInsets.only(top: 2),
                   child: Text(
-                    'Deposit unbanked field cash or request Branch Manager approval for local cash expenses. End-of-Day Close is completed in Master Cashbook.',
+                    isBmAuthority
+                        ? 'Review submitted field cash expenses and posted deposits. Officers initiate cash movements here.'
+                        : 'Deposit unbanked field cash or request Branch Manager approval for local cash expenses. End-of-Day Close is completed in Master Cashbook.',
                     style: TextStyle(fontSize: 12, color: tokens.textMuted),
                   ),
                 ),
@@ -2183,28 +2226,51 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
                 children: [
                   Divider(color: tokens.borderSubtle, height: 24),
 
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final isNarrow = IcareSpacing.isMobile(context) || constraints.maxWidth < 720;
-                      if (isNarrow) {
-                        return Column(
+                  if (isBmAuthority)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: tokens.infoBg,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: tokens.infoBorder),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.info_outline, size: 16, color: tokens.infoText),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Credit Officer custody only. Approve pending cash expenses in Master Cashbook.',
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.infoText),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final isNarrow = IcareSpacing.isMobile(context) || constraints.maxWidth < 720;
+                        if (isNarrow) {
+                          return Column(
+                            children: [
+                              bankDepositCard,
+                              const SizedBox(height: 12),
+                              cashExpenseCard,
+                            ],
+                          );
+                        }
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            bankDepositCard,
-                            const SizedBox(height: 12),
-                            cashExpenseCard,
+                            Expanded(child: bankDepositCard),
+                            const SizedBox(width: 14),
+                            Expanded(child: cashExpenseCard),
                           ],
                         );
-                      }
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(child: bankDepositCard),
-                          const SizedBox(width: 14),
-                          Expanded(child: cashExpenseCard),
-                        ],
-                      );
-                    },
-                  ),
+                      },
+                    ),
 
                   if (expenseRequests.isNotEmpty) ...[
                     const SizedBox(height: 18),
@@ -3282,6 +3348,7 @@ class _DailyCashbookScreenState extends ConsumerState<DailyCashbookScreen> {
                                     : (val) {
                                         if (val != null) {
                                           final found = reversalOptions.firstWhere((o) => o['record_id'] == val);
+                                          _clearAttemptIdemKey('co_rev');
                                           setState(() {
                                             _selectedRevOptionId = val;
                                             _selectedRevOptionType = found['record_type'] as String?;

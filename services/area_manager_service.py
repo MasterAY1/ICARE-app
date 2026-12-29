@@ -1383,7 +1383,8 @@ class AreaManagerService:
         uow: UnitOfWork,
         am_user_id: str,
         request_id: str,
-        notes: Optional[str] = None
+        notes: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Area Manager approves a manual branch bank withdrawal request (CR 1050)."""
         from services.branch_treasury_request_service import BranchTreasuryRequestService
@@ -1395,6 +1396,7 @@ class AreaManagerService:
             am_user_id=am_user_id,
             assigned_branch_ids=valid_bids,
             review_notes=notes,
+            idempotency_key=idempotency_key,
         )
 
     @classmethod

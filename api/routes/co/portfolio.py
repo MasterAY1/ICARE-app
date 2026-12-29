@@ -160,6 +160,13 @@ def get_portfolio_overview(
                 .eq("app_users.is_active", True)
             if scope.scope_level == "BRANCH" and scope.branch_id:
                 q_off = q_off.eq("app_users.branch_id", scope.branch_id)
+            elif scope.scope_level == "REGION":
+                if scope.assigned_branch_ids:
+                    q_off = q_off.in_("app_users.branch_id", scope.assigned_branch_ids)
+                else:
+                    q_off = q_off.eq("app_users.branch_id", "00000000-0000-0000-0000-000000000000")
+            elif scope.scope_level == "BRANCH":
+                q_off = q_off.eq("app_users.branch_id", "00000000-0000-0000-0000-000000000000")
             res_off = q_off.execute()
             for r in (res_off.data or []):
                 o = r.get("app_users") or {}
@@ -192,12 +199,9 @@ def get_portfolio_overview(
         pass
 
     try:
-        # Groups
+        # Groups (fail-closed)
         g_q = uow.client.table("groups").select("group_id, name, group_number, meeting_day, officer_id, branch_id")
-        if scope.scope_level == "OFFICER" and scope.user_id:
-            g_q = g_q.eq("officer_id", scope.user_id)
-        elif scope.scope_level == "BRANCH" and scope.branch_id:
-            g_q = g_q.eq("branch_id", scope.branch_id)
+        g_q = RBACScopeService.apply_scope_to_query(g_q, scope, branch_col="branch_id", officer_col="officer_id")
         g_res = g_q.execute()
         g_list = g_res.data or []
         for g in g_list:
@@ -963,21 +967,32 @@ def get_transfer_options(
     transfer_officers = []
     transfer_groups = []
 
-    # Determine branch scoping to prevent cross-branch privacy leaks
-    effective_branch_id = branch_id or current_user.branch_id
-    user_role = (current_user.role or "").strip().lower()
-    is_branch_scoped = user_role in ["bm", "branch manager", "co", "credit officer"] and effective_branch_id
+    # Determine branch scoping strictly to prevent cross-branch privacy leaks
+    norm_role = RBACScopeService.normalize_role_or_none(current_user.role)
+    is_branch_scoped = norm_role in ("Branch Manager", "CO")
+    is_region_scoped = norm_role == "Area Manager"
+    if is_branch_scoped:
+        if not current_user.branch_id:
+            return {"branches": [], "officers": [], "groups": []}
+        effective_branch_id = current_user.branch_id
+    else:
+        effective_branch_id = branch_id or current_user.branch_id
+    allowed_region_ids = list(getattr(current_user, "assigned_branch_ids", None) or [])
 
     try:
         from config.roles import is_operational_branch_row
         res_tb = uow.client.table("branches").select("branch_id, name, code, is_operational").eq("is_active", True).order("name").execute()
         for b in (res_tb.data or []):
-            if b.get("name") and is_operational_branch_row(b):
-                transfer_branches.append({
-                    "branch_id": str(b.get("branch_id")),
-                    "name": str(b.get("name")),
-                    "code": str(b.get("code") or "")
-                })
+            b_uid = str(b.get("branch_id") or "")
+            if not (b.get("name") and is_operational_branch_row(b)):
+                continue
+            if is_region_scoped and allowed_region_ids and b_uid not in allowed_region_ids and b_uid != effective_branch_id:
+                continue
+            transfer_branches.append({
+                "branch_id": b_uid,
+                "name": str(b.get("name")),
+                "code": str(b.get("code") or "")
+            })
     except Exception:
         pass
 
@@ -988,6 +1003,15 @@ def get_transfer_options(
             .eq("app_users.is_active", True)
         if is_branch_scoped:
             q_toff = q_toff.eq("app_users.branch_id", effective_branch_id)
+        elif is_region_scoped:
+            if branch_id and branch_id in allowed_region_ids:
+                q_toff = q_toff.eq("app_users.branch_id", branch_id)
+            elif allowed_region_ids:
+                q_toff = q_toff.in_("app_users.branch_id", allowed_region_ids)
+            else:
+                q_toff = q_toff.eq("app_users.branch_id", "00000000-0000-0000-0000-000000000000")
+        elif branch_id:
+            q_toff = q_toff.eq("app_users.branch_id", branch_id)
         res_toff = q_toff.execute()
         for r in (res_toff.data or []):
             u = r.get("app_users") or {}
@@ -1007,6 +1031,15 @@ def get_transfer_options(
         q_grp = uow.client.table("groups").select("group_id, name, branch_id, officer_id")
         if is_branch_scoped:
             q_grp = q_grp.eq("branch_id", effective_branch_id)
+        elif is_region_scoped:
+            if branch_id and branch_id in allowed_region_ids:
+                q_grp = q_grp.eq("branch_id", branch_id)
+            elif allowed_region_ids:
+                q_grp = q_grp.in_("branch_id", allowed_region_ids)
+            else:
+                q_grp = q_grp.eq("branch_id", "00000000-0000-0000-0000-000000000000")
+        elif branch_id:
+            q_grp = q_grp.eq("branch_id", branch_id)
         g_all_res = q_grp.execute()
         for g in (g_all_res.data or []):
             gid = g.get("group_id")
@@ -1045,6 +1078,11 @@ def transfer_client_portfolio(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Credit Officers are not permitted to transfer clients. Only Branch Managers can initiate client transfers."
         )
+
+    c_res = uow.client.table("clients").select("branch_id").eq("client_id", req.client_id).limit(1).execute()
+    if not c_res.data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found.")
+    check_branch_access(current_user, c_res.data[0].get("branch_id"), "transfer client")
 
     res = ClientService.transfer_client(
         uow=uow,
@@ -1102,6 +1140,11 @@ def accept_incoming_transfer(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Credit Officers cannot accept or assign incoming transfers."
         )
+
+    tr_res = uow.client.table("client_transfers").select("to_branch_id").eq("transfer_id", req.transfer_id).limit(1).execute()
+    if not tr_res.data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transfer request not found.")
+    check_branch_access(current_user, tr_res.data[0].get("to_branch_id"), "accept incoming client transfer")
 
     res = ClientService.accept_incoming_transfer(
         uow=uow,

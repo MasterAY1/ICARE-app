@@ -123,6 +123,7 @@ class CoBankDepositInput(BaseModel):
     date: Optional[str] = None
     officer: Optional[str] = None
     bank_account_code: Optional[str] = None
+    idempotency_key: Optional[str] = None
 
 
 class CoCashExpenseRequestInput(BaseModel):
@@ -132,6 +133,7 @@ class CoCashExpenseRequestInput(BaseModel):
     date: Optional[str] = None
     officer: Optional[str] = None
     sub_account_code: Optional[str] = None
+    idempotency_key: Optional[str] = None
 
 
 class CoCashbookResponse(BaseModel):

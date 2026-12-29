@@ -9,7 +9,7 @@ from calendar import monthrange
 from concurrent.futures import ThreadPoolExecutor
 import json
 import io
-from fastapi import APIRouter, Depends, Query, HTTPException, status
+from fastapi import APIRouter, Depends, Header, Query, HTTPException, status
 from fastapi.responses import StreamingResponse
 import pandas as pd
 
@@ -100,14 +100,17 @@ def get_daily_master_cashbook(
 
     iso_date = target_date.isoformat()
     is_open, open_reason = BusinessDateService.is_operational_open(uow, branch_id, target_date)
+    closures = BusinessDateService.get_branch_closures(uow, branch_id)
+    target_is_work, _ = BusinessDateService.is_working_day(target_date, custom_closures=closures)
+    eod_allowed, _, _ = BusinessDateService.can_execute_eod_close(uow, branch_id, target_date)
 
-    # 3. Read Projected Row from master_cashbook (always rebuild on open operational day or force_rebuild)
+    # 3. Read Projected Row from master_cashbook (rebuild on open working day or force_rebuild; avoid ghost rows on non-working days)
     from services.master_cashbook_projection_builder import MasterCashbookProjectionBuilder
     from services.co_cashbook_projection_builder import CoCashbookProjectionBuilder
 
     cb_dict = None
     cb_entry = uow.cashbook.find_by_date_and_branch(iso_date, target_branch)
-    if not cb_entry or force_rebuild or is_open:
+    if (not cb_entry and target_is_work) or force_rebuild or (is_open and target_is_work):
         try:
             cb_dict = MasterCashbookProjectionBuilder.rebuild_master_projection(uow, branch_id, target_date)
             cb_entry = uow.cashbook.find_by_date_and_branch(iso_date, target_branch)
@@ -582,7 +585,7 @@ def get_daily_master_cashbook(
             else None
         ),
         can_close_day=bool(
-            is_open
+            eod_allowed
             and cb_status.lower() not in {"closed", "verified"}
             and current_user.role in {"BM", "Branch Manager", "Admin", "Super Admin"}
         ),
@@ -641,8 +644,9 @@ def save_master_cashbook_manual_entries(
         status_code=status.HTTP_400_BAD_REQUEST,
         detail=(
             "Bulk overwriting of Master Cashbook totals has been retired. Use the governed "
-            "Treasury & Bank Operations actions (Bank Deposit, Local Cash Expense, Bank Funding In, "
-            "or Area Manager Bank Withdrawal Request) so every movement carries full audit attribution."
+            "Treasury & Bank Operations actions (Bank Funding In or Area Manager Bank Withdrawal Request) "
+            "so every movement carries full audit attribution. Physical cash deposits and local field "
+            "cash expenses are initiated strictly from Credit Officer Daily Cashbook."
         ),
     )
 
@@ -664,35 +668,15 @@ def post_master_bank_deposit(
     current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "Admin", "Super Admin", "Accountant"])),
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ):
-    """Records an explicit append-only Vault-to-Bank cash deposit (DR Bank / CR Vault)."""
-    try:
-        target_branch, branch_id, target_date, _ = _resolve_bm_treasury_target(
-            current_user, uow, branch, payload.date, "record branch bank deposit"
-        )
-        tx_id = BranchTreasuryRequestService.post_direct_vault_bank_deposit(
-            uow=uow,
-            branch_name=target_branch,
-            branch_id=branch_id,
-            posting_date=target_date,
-            officer_username=(payload.officer or current_user.username).strip(),
-            amount=payload.amount,
-            reason=payload.reason,
-            actor_username=current_user.username,
-            actor_role=current_user.role,
-            reference=payload.reference,
-            bank_account_code=payload.bank_account_code,
-        )
-        return {
-            "success": True,
-            "treasury_id": tx_id,
-            "message": f"Vault-to-Bank cash deposit (₦{payload.amount:,.2f}) posted and reconciled.",
-        }
-    except ValueError as ve:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
-    except HTTPException:
-        raise
-    except Exception as ex:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Bank deposit failed: {ex}")
+    """Retired direct BM vault-to-bank deposit route: physical cash custody belongs strictly to Credit Officers."""
+    del payload, branch, current_user, uow
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=(
+            "Direct bank deposits cannot be posted from Master Cashbook. "
+            "Physical cash collections belong to Credit Officer custody; record the bank deposit on Credit Officer Daily Cashbook."
+        ),
+    )
 
 
 @router.post("/treasury/cash-expense")
@@ -702,49 +686,42 @@ def post_master_local_cash_expense(
     current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "Admin", "Super Admin", "Accountant"])),
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ):
-    """Posts a BM-authorized local physical field cash expense (DR Expense / CR Vault)."""
-    try:
-        target_branch, branch_id, target_date, _ = _resolve_bm_treasury_target(
-            current_user, uow, branch, payload.date, "record local cash expense"
-        )
-        tx_id = BranchTreasuryRequestService.post_direct_local_cash_expense(
-            uow=uow,
-            branch_name=target_branch,
-            branch_id=branch_id,
-            posting_date=target_date,
-            officer_username=(payload.officer or current_user.username).strip(),
-            amount=payload.amount,
-            reason=payload.reason,
-            bm_username=current_user.username,
-            actor_role=current_user.role,
-            reference=payload.reference,
-            sub_account_code=payload.sub_account_code,
-        )
-        return {
-            "success": True,
-            "treasury_id": tx_id,
-            "message": f"BM-authorized local field cash expense (₦{payload.amount:,.2f}) posted.",
-        }
-    except ValueError as ve:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
-    except HTTPException:
-        raise
-    except Exception as ex:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Local cash expense failed: {ex}")
+    """Retired direct BM local cash expense route: CO submits request on Daily Cashbook, BM approves here."""
+    del payload, branch, current_user, uow
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=(
+            "Direct local cash expenses cannot be posted from Master Cashbook. "
+            "Credit Officers must submit cash expense requests on Daily Cashbook for Branch Manager approval."
+        ),
+    )
 
 
 @router.post("/treasury/bank-funding-in")
 def post_master_bank_funding_in(
     payload: BankFundingInCreateRequest,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     branch: Optional[str] = Query(None, description="Target branch name for multi-branch roles"),
     current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "Admin", "Super Admin", "Accountant"])),
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ):
     """Records branch bank funding received from Head Office, Other Branch, or Other Area."""
-    try:
-        target_branch, branch_id, target_date, _ = _resolve_bm_treasury_target(
-            current_user, uow, branch, payload.date, "record bank funding receipt"
-        )
+    from services.idempotency_service import IdempotencyService
+    target_branch, branch_id, target_date, _ = _resolve_bm_treasury_target(
+        current_user, uow, branch, payload.date, "record bank funding receipt"
+    )
+    idem_key = IdempotencyService.resolve_key(payload.idempotency_key, x_idempotency_key)
+    req_payload = {
+        "branch_id": branch_id,
+        "date": target_date.isoformat(),
+        "source_type": payload.source_type,
+        "amount": payload.amount,
+        "reason": payload.reason,
+        "reference": payload.reference,
+        "bank_account_code": payload.bank_account_code,
+    }
+
+    def _run():
         tx_id = BranchTreasuryRequestService.post_direct_bank_funding_in(
             uow=uow,
             branch_name=target_branch,
@@ -757,33 +734,58 @@ def post_master_bank_funding_in(
             actor_role=current_user.role,
             reference=payload.reference,
             bank_account_code=payload.bank_account_code,
+            idempotency_key=idem_key,
         )
         return {
             "success": True,
             "treasury_id": tx_id,
             "message": f"Bank funding receipt (₦{payload.amount:,.2f}) recorded.",
         }
-    except ValueError as ve:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
-    except HTTPException:
-        raise
-    except Exception as ex:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Bank funding entry failed: {ex}")
+
+    return IdempotencyService.execute_idempotent(
+        uow=uow,
+        key=idem_key,
+        scope="bm_cashbook_bank_funding_in",
+        payload=req_payload,
+        user_id=current_user.id,
+        branch_id=branch_id,
+        handler_fn=_run,
+    )
 
 
 @router.post("/treasury/withdrawal-request")
 def submit_branch_bank_withdrawal_request(
     payload: BranchBankWithdrawalCreateRequest,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     branch: Optional[str] = Query(None, description="Target branch name for multi-branch roles"),
     current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "Admin", "Super Admin", "Accountant"])),
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ):
     """Submits a manual branch-level bank withdrawal request requiring Area Manager approval."""
-    try:
-        _, branch_id, target_date, actor_user_id = _resolve_bm_treasury_target(
-            current_user, uow, branch, payload.date, "submit branch bank withdrawal request"
-        )
-        return BranchTreasuryRequestService.submit_branch_bank_withdrawal(
+    from services.idempotency_service import IdempotencyService
+    _, branch_id, target_date, actor_user_id = _resolve_bm_treasury_target(
+        current_user, uow, branch, payload.date, "submit branch bank withdrawal request"
+    )
+    idem_key = IdempotencyService.resolve_key(payload.idempotency_key, x_idempotency_key)
+    req_payload = {
+        "branch_id": branch_id,
+        "date": target_date.isoformat(),
+        "category": payload.category,
+        "amount": payload.amount,
+        "reason": payload.reason,
+        "beneficiary": payload.beneficiary,
+        "reference": payload.reference,
+        "sub_account_code": payload.sub_account_code,
+        "bank_account_code": payload.bank_account_code,
+    }
+    return IdempotencyService.execute_idempotent(
+        uow=uow,
+        key=idem_key,
+        scope="bm_cashbook_withdrawal_request",
+        payload=req_payload,
+        user_id=current_user.id,
+        branch_id=branch_id,
+        handler_fn=lambda: BranchTreasuryRequestService.submit_branch_bank_withdrawal(
             uow=uow,
             branch_id=branch_id,
             posting_date=target_date,
@@ -795,68 +797,84 @@ def submit_branch_bank_withdrawal_request(
             beneficiary=payload.beneficiary,
             sub_account_code=payload.sub_account_code,
             bank_account_code=payload.bank_account_code,
-        )
-    except ValueError as ve:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
-    except HTTPException:
-        raise
-    except Exception as ex:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Bank withdrawal request failed: {ex}")
+            idempotency_key=idem_key,
+        ),
+    )
 
 
 @router.post("/treasury/co-expenses/approve")
 def approve_co_cash_expense_request(
     payload: TreasuryRequestReviewRequest,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     branch: Optional[str] = Query(None, description="Target branch name for multi-branch roles"),
     current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "Admin", "Super Admin", "Accountant"])),
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ):
     """Branch Manager approves a pending CO local field cash expense and posts DR 4000 / CR 1000."""
-    try:
-        _, branch_id, _, actor_user_id = _resolve_bm_treasury_target(
-            current_user, uow, branch, business_date_fallback := BusinessDateService.get_nigeria_today().isoformat(), "approve CO cash expense"
-        )
-        del business_date_fallback
-        return BranchTreasuryRequestService.approve_co_cash_expense(
+    from services.idempotency_service import IdempotencyService
+    _, branch_id, _, actor_user_id = _resolve_bm_treasury_target(
+        current_user, uow, branch, BusinessDateService.get_nigeria_today().isoformat(), "approve CO cash expense"
+    )
+    idem_key = IdempotencyService.resolve_key(payload.idempotency_key, x_idempotency_key)
+    req_payload = {
+        "branch_id": branch_id,
+        "request_id": payload.request_id,
+        "notes": payload.notes,
+        "action": "approve_co_cash_expense",
+    }
+    return IdempotencyService.execute_idempotent(
+        uow=uow,
+        key=idem_key,
+        scope="bm_cashbook_approve_co_expense",
+        payload=req_payload,
+        user_id=current_user.id,
+        branch_id=branch_id,
+        handler_fn=lambda: BranchTreasuryRequestService.approve_co_cash_expense(
             uow=uow,
             request_id=payload.request_id,
             bm_user_id=actor_user_id,
             branch_id=branch_id,
             review_notes=payload.notes,
-        )
-    except ValueError as ve:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
-    except HTTPException:
-        raise
-    except Exception as ex:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Cash expense approval failed: {ex}")
+            idempotency_key=idem_key,
+        ),
+    )
 
 
 @router.post("/treasury/co-expenses/reject")
 def reject_co_cash_expense_request(
     payload: TreasuryRequestReviewRequest,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     branch: Optional[str] = Query(None, description="Target branch name for multi-branch roles"),
     current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "Admin", "Super Admin", "Accountant"])),
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ):
     """Branch Manager rejects a pending CO local field cash expense request."""
-    try:
-        _, branch_id, _, actor_user_id = _resolve_bm_treasury_target(
-            current_user, uow, branch, BusinessDateService.get_nigeria_today().isoformat(), "reject CO cash expense"
-        )
-        return BranchTreasuryRequestService.reject_co_cash_expense(
+    from services.idempotency_service import IdempotencyService
+    _, branch_id, _, actor_user_id = _resolve_bm_treasury_target(
+        current_user, uow, branch, BusinessDateService.get_nigeria_today().isoformat(), "reject CO cash expense"
+    )
+    idem_key = IdempotencyService.resolve_key(payload.idempotency_key, x_idempotency_key)
+    req_payload = {
+        "branch_id": branch_id,
+        "request_id": payload.request_id,
+        "notes": payload.notes or "",
+        "action": "reject_co_cash_expense",
+    }
+    return IdempotencyService.execute_idempotent(
+        uow=uow,
+        key=idem_key,
+        scope="bm_cashbook_reject_co_expense",
+        payload=req_payload,
+        user_id=current_user.id,
+        branch_id=branch_id,
+        handler_fn=lambda: BranchTreasuryRequestService.reject_co_cash_expense(
             uow=uow,
             request_id=payload.request_id,
             bm_user_id=actor_user_id,
             branch_id=branch_id,
             review_notes=payload.notes or "",
-        )
-    except ValueError as ve:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
-    except HTTPException:
-        raise
-    except Exception as ex:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Cash expense rejection failed: {ex}")
+        ),
+    )
 
 
 @router.get("/co-aggregation", response_model=CoAggregationResponse)
@@ -1042,12 +1060,14 @@ def get_co_aggregation(
 @router.post("/eod-close")
 def execute_eod_day_close(
     payload: EodCloseRequest,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
     Finalizes daily cashbook and advances branch business date to next working day.
     """
+    from services.idempotency_service import IdempotencyService
     target_branch = payload.branch or (current_user.branch if current_user.role in ["BM", "Branch Manager"] else None)
     if payload.branch_id:
         branch_id = payload.branch_id
@@ -1063,19 +1083,27 @@ def execute_eod_day_close(
     except ValueError:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid date format. Use YYYY-MM-DD.")
 
-    is_open, open_reason = BusinessDateService.is_operational_open(uow, branch_id, target_date)
-    if not is_open and "closed" in open_reason.lower():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"EOD Day Close Already Executed for {payload.date}."
-        )
-    elif not is_open:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Cannot execute Day Close ({open_reason})."
-        )
+    idem_key = IdempotencyService.resolve_key(payload.idempotency_key, x_idempotency_key)
+    req_payload = {
+        "branch_id": branch_id,
+        "date": payload.date,
+        "reason_tag": payload.reason_tag,
+        "notes": payload.notes,
+    }
 
-    try:
+    def _run():
+        eod_allowed, eod_reason, eod_already_closed = BusinessDateService.can_execute_eod_close(uow, branch_id, target_date)
+        if eod_already_closed:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"EOD Day Close Already Executed for {payload.date}."
+            )
+        elif not eod_allowed:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot execute Day Close ({eod_reason})."
+            )
+
         combined_notes = None
         if payload.reason_tag and payload.notes:
             combined_notes = f"[{payload.reason_tag}] {payload.notes.strip()}"
@@ -1101,14 +1129,17 @@ def execute_eod_day_close(
             else:
                 msg = f"Successfully executed Day Close for {payload.date}! Operational date advanced to next working day."
             return {"success": True, "message": msg}
-        else:
-            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to execute EOD day close.")
-    except HTTPException:
-        raise
-    except ValueError as ve:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
-    except Exception as ex:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Error during EOD close: {ex}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to execute EOD day close.")
+
+    return IdempotencyService.execute_idempotent(
+        uow=uow,
+        key=idem_key,
+        scope="bm_cashbook_eod_close",
+        payload=req_payload,
+        user_id=current_user.id,
+        branch_id=branch_id,
+        handler_fn=_run,
+    )
 
 
 COL_RENAME_EXCEL = {
@@ -1408,62 +1439,93 @@ def export_monthly_ledger_excel(
 @router.post("/reversals/approve")
 def approve_correction(
     payload: ReversalActionRequest,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
+    from services.idempotency_service import IdempotencyService
     res = uow.client.table("correction_requests").select("branch_id").eq("id", payload.request_id).execute()
     if not res.data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Correction request not found.")
-    check_branch_access(current_user, res.data[0].get("branch_id"), "approve correction requests")
+    req_branch_id = res.data[0].get("branch_id")
+    check_branch_access(current_user, req_branch_id, "approve correction requests")
+    idem_key = IdempotencyService.resolve_key(payload.idempotency_key, x_idempotency_key)
+    req_payload = {"request_id": payload.request_id, "branch_id": req_branch_id, "action": "approve_reversal"}
 
-    try:
+    def _run():
         approver = current_user.id or current_user.username
         CorrectionService.approve_correction(uow, payload.request_id, approved_by=approver)
         return {"success": True, "message": "Reversal approved and executed atomically!"}
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Approval failed: {e}")
+
+    return IdempotencyService.execute_idempotent(
+        uow=uow,
+        key=idem_key,
+        scope="bm_cashbook_approve_reversal",
+        payload=req_payload,
+        user_id=current_user.id,
+        branch_id=req_branch_id,
+        handler_fn=_run,
+    )
 
 
 @router.post("/reversals/reject")
 def reject_correction(
     payload: ReversalActionRequest,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
     Rejects pending correction request (app.py L11640-11648).
     """
+    from services.idempotency_service import IdempotencyService
     res = uow.client.table("correction_requests").select("branch_id").eq("id", payload.request_id).execute()
     if not res.data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Correction request not found.")
-    check_branch_access(current_user, res.data[0].get("branch_id"), "reject correction requests")
+    req_branch_id = res.data[0].get("branch_id")
+    check_branch_access(current_user, req_branch_id, "reject correction requests")
+    idem_key = IdempotencyService.resolve_key(payload.idempotency_key, x_idempotency_key)
+    req_payload = {"request_id": payload.request_id, "branch_id": req_branch_id, "action": "reject_reversal"}
 
-    try:
+    def _run():
         approver = current_user.id or current_user.username
         CorrectionService.reject_correction(uow, payload.request_id, approved_by=approver)
         return {"success": True, "message": "Reversal rejected successfully."}
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Rejection failed: {e}")
+
+    return IdempotencyService.execute_idempotent(
+        uow=uow,
+        key=idem_key,
+        scope="bm_cashbook_reject_reversal",
+        payload=req_payload,
+        user_id=current_user.id,
+        branch_id=req_branch_id,
+        handler_fn=_run,
+    )
 
 
 @router.post("/reversals/flag-treasury")
 def flag_treasury_for_reversal(
     payload: TreasuryReversalRequestInput,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     current_user: CurrentUser = Depends(require_role(["BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
     Submits a branch treasury transaction reversal request for approval (app.py L11675-11688).
     """
+    from services.idempotency_service import IdempotencyService
     if not payload.reason.strip():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Please provide a reason for the reversal request.")
 
     branch_id = uow.cashbook._resolve_branch_id(current_user.branch)
-    try:
+    idem_key = IdempotencyService.resolve_key(payload.idempotency_key, x_idempotency_key)
+    req_payload = {
+        "branch_id": branch_id,
+        "transaction_id": payload.transaction_id,
+        "reason": payload.reason.strip(),
+    }
+
+    def _run():
         res_t = uow.client.table("treasury_transactions") \
             .select("id, is_reversal, reference") \
             .eq("id", payload.transaction_id) \
@@ -1485,8 +1547,17 @@ def flag_treasury_for_reversal(
             record_type="Treasury",
             reason=payload.reason.strip(),
             requested_by=current_user.id or current_user.username,
-            branch_id=branch_id
+            branch_id=branch_id,
+            idempotency_key=idem_key,
         )
         return {"success": True, "request_id": req_id, "message": f"Treasury reversal request submitted! (Ref: #{req_id[:8]})"}
-    except Exception as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Failed to submit treasury reversal request: {e}")
+
+    return IdempotencyService.execute_idempotent(
+        uow=uow,
+        key=idem_key,
+        scope="bm_cashbook_flag_treasury_reversal",
+        payload=req_payload,
+        user_id=current_user.id,
+        branch_id=branch_id,
+        handler_fn=_run,
+    )

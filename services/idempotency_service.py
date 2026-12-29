@@ -276,3 +276,65 @@ class IdempotencyService:
         if res.data:
             return res.data[0]
         return None
+
+    @classmethod
+    def resolve_key(cls, body_key: Optional[str], header_key: Optional[str] = None) -> str:
+        """
+        Resolves a strictly required idempotency key from request body or X-Idempotency-Key header.
+        Guards isinstance(..., str) so direct Python unit tests passing FastAPI Header(...) sentinels
+        do not stringify sentinel objects.
+        """
+        clean_body = body_key.strip() if isinstance(body_key, str) else ""
+        clean_header = header_key.strip() if isinstance(header_key, str) else ""
+        resolved = clean_body or clean_header
+        if not resolved:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="A valid idempotency_key (body field or X-Idempotency-Key header) is required for cashbook and treasury transactions.",
+            )
+        return resolved
+
+    @classmethod
+    def execute_idempotent(
+        cls,
+        uow: SupabaseUnitOfWork,
+        key: str,
+        scope: str,
+        payload: Any,
+        handler_fn: Any,
+        user_id: Optional[str] = None,
+        branch_id: Optional[str] = None,
+        response_model: Any = None,
+    ) -> Any:
+        """
+        Runs handler_fn under an atomic idempotency lock with deterministic replay on duplicates
+        and failure recording on exceptions so genuine retries can recover safely.
+        """
+        lock_res = cls.acquire_lock(
+            uow=uow,
+            key=key,
+            scope=scope,
+            payload=payload,
+            user_id=user_id,
+            branch_id=branch_id,
+        )
+        if lock_res.get("action") == "REPLAY":
+            cached = lock_res.get("response_body") or {}
+            if response_model is not None and isinstance(cached, dict):
+                return response_model(**cached)
+            return cached
+
+        try:
+            result = handler_fn()
+        except HTTPException as he:
+            cls.record_failure(uow, key, str(he.detail), he.status_code)
+            raise
+        except ValueError as ve:
+            cls.record_failure(uow, key, str(ve), status.HTTP_400_BAD_REQUEST)
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+        except Exception as ex:
+            cls.record_failure(uow, key, str(ex), status.HTTP_500_INTERNAL_SERVER_ERROR)
+            raise
+
+        cls.commit_result(uow, key, 200, result)
+        return result

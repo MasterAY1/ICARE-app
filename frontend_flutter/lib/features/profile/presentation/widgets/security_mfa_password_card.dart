@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:frontend_flutter/core/theme/icare_motion.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/widgets/icare_card.dart';
+import '../../../../core/widgets/icare_sheet_container.dart';
 import '../../../auth/presentation/widgets/auth_entry_components.dart';
 import '../../../shared/utils/file_download_helper.dart';
 import '../../data/models/profile_models.dart';
@@ -64,10 +65,13 @@ class _SecurityMfaPasswordCardState extends State<SecurityMfaPasswordCard> {
   Future<void> _handleEnableEmail2fa() async {
     final result = await widget.onEnableEmail2fa();
     if (result == null || !mounted) return;
-    await showIcareDialog<void>(
+    await showIcareAdaptiveSheet<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _BackupCodesModalDialog(
+      fitContent: true,
+      desktopConstraints: const BoxConstraints(maxWidth: 460),
+      builder: (_, isDialog) => _BackupCodesModalDialog(
+        isDialog: isDialog,
         backupCodes: result.backupCodes,
         destinationEmail: widget.recoveryEmail,
       ),
@@ -77,61 +81,65 @@ class _SecurityMfaPasswordCardState extends State<SecurityMfaPasswordCard> {
   Future<void> _promptDisableMfa() async {
     final ctrl = TextEditingController();
     bool obscure = true;
-    final confirmedPassword = await showIcareDialog<String>(
+    final confirmedPassword = await showIcareAdaptiveSheet<String>(
       context: context,
-      builder: (dialogCtx) => StatefulBuilder(
+      fitContent: true,
+      desktopConstraints: const BoxConstraints(maxWidth: 420),
+      builder: (dialogCtx, isDialog) => StatefulBuilder(
         builder: (ctx, setDialogState) {
           final tokens = IcareSurfaceTokens.of(ctx);
-          return AlertDialog(
-            title: const Text('Disable Two-Factor Authentication'),
-            content: SizedBox(
-              width: 380,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Enter your account password to turn off Two-Factor Authentication.',
-                    softWrap: true,
-                    style:
-                        TextStyle(fontSize: 13, color: tokens.textSecondary),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: ctrl,
-                    obscureText: obscure,
-                    decoration: InputDecoration(
-                      labelText: 'Account Password',
-                      prefixIcon: const Icon(Icons.lock_outline, size: 18),
-                      suffixIcon: IconButton(
-                        icon: Icon(
-                          obscure
-                              ? Icons.visibility_outlined
-                              : Icons.visibility_off_outlined,
-                          size: 18,
-                        ),
-                        onPressed: () =>
-                            setDialogState(() => obscure = !obscure),
+          return IcareSheetContainer(
+            isDialog: isDialog,
+            title: 'Disable 2FA',
+            icon: Icons.shield_outlined,
+            iconColor: tokens.dangerDot,
+            iconBg: tokens.dangerBg,
+            body: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Enter your password to disable 2FA.',
+                  style: TextStyle(fontSize: 13, color: tokens.textSecondary),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: ctrl,
+                  obscureText: obscure,
+                  decoration: InputDecoration(
+                    labelText: 'Account Password',
+                    prefixIcon: const Icon(Icons.lock_outline, size: 18),
+                    suffixIcon: IconButton(
+                      icon: Icon(
+                        obscure
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                        size: 18,
                       ),
+                      onPressed: () =>
+                          setDialogState(() => obscure = !obscure),
                     ),
                   ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogCtx).pop(null),
-                child: const Text('Cancel'),
-              ),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: tokens.dangerDot,
-                  foregroundColor: Colors.white,
                 ),
-                onPressed: () => Navigator.of(dialogCtx).pop(ctrl.text),
-                child: const Text('Disable 2FA'),
+              ],
+            ),
+            secondaryAction: OutlinedButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(null),
+              style: IcareSheetContainer.secondaryButtonStyle(
+                tokens,
+                isDialog: isDialog,
               ),
-            ],
+              child: const Text('Cancel'),
+            ),
+            primaryAction: ElevatedButton(
+              style: IcareSheetContainer.primaryButtonStyle(
+                tokens,
+                backgroundColor: tokens.dangerDot,
+                isDialog: isDialog,
+              ),
+              onPressed: () => Navigator.of(dialogCtx).pop(ctrl.text),
+              child: const Text('Disable 2FA'),
+            ),
           );
         },
       ),
@@ -144,38 +152,51 @@ class _SecurityMfaPasswordCardState extends State<SecurityMfaPasswordCard> {
   }
 
   Future<void> _openChangePasswordModal() async {
-    await showIcareDialog<void>(
+    await showIcareAdaptiveSheet<void>(
       context: context,
-      builder: (_) => _ChangePasswordModalDialog(
+      fitContent: true,
+      desktopConstraints: const BoxConstraints(maxWidth: 460),
+      builder: (_, isDialog) => _ChangePasswordModalDialog(
+        isDialog: isDialog,
         onSubmit: widget.onChangePassword,
       ),
     );
   }
 
   Future<void> _confirmRevokeOtherSessions() async {
-    final confirm = await showIcareDialog<bool>(
+    final confirm = await showIcareAdaptiveSheet<bool>(
       context: context,
-      builder: (ctx) {
+      fitContent: true,
+      desktopConstraints: const BoxConstraints(maxWidth: 420),
+      builder: (ctx, isDialog) {
         final tokens = IcareSurfaceTokens.of(ctx);
-        return AlertDialog(
-          title: const Text('Sign Out All Other Devices'),
-          content: const Text(
-            'This will immediately end active sessions on all other browsers and mobile devices while keeping this device signed in.',
+        return IcareSheetContainer(
+          isDialog: isDialog,
+          title: 'Sign Out Other Devices',
+          icon: Icons.devices_other_outlined,
+          iconColor: tokens.dangerDot,
+          iconBg: tokens.dangerBg,
+          body: Text(
+            'Ends all other active sessions. This device stays signed in.',
+            style: TextStyle(fontSize: 13, color: tokens.textSecondary, height: 1.4),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Cancel'),
+          secondaryAction: OutlinedButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            style: IcareSheetContainer.secondaryButtonStyle(
+              tokens,
+              isDialog: isDialog,
             ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: tokens.dangerDot,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Sign Out Other Devices'),
+            child: const Text('Cancel'),
+          ),
+          primaryAction: ElevatedButton(
+            style: IcareSheetContainer.primaryButtonStyle(
+              tokens,
+              backgroundColor: tokens.dangerDot,
+              isDialog: isDialog,
             ),
-          ],
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Sign Out Others'),
+          ),
         );
       },
     );
@@ -546,12 +567,16 @@ class _SecurityMfaPasswordCardState extends State<SecurityMfaPasswordCard> {
 }
 
 class _ChangePasswordModalDialog extends StatefulWidget {
+  final bool isDialog;
   final Future<({bool success, String? errorMessage})> Function(
     String currentPassword,
     String newPassword,
   ) onSubmit;
 
-  const _ChangePasswordModalDialog({required this.onSubmit});
+  const _ChangePasswordModalDialog({
+    required this.isDialog,
+    required this.onSubmit,
+  });
 
   @override
   State<_ChangePasswordModalDialog> createState() =>
@@ -619,126 +644,133 @@ class _ChangePasswordModalDialogState
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
-    return AlertDialog(
-      title: const Text('Change Account Password'),
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: _curCtrl,
-                enabled: !_busy,
-                obscureText: _obscureCur,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  labelText: 'Current Password',
-                  prefixIcon: const Icon(Icons.lock_outline, size: 18),
-                  suffixIcon: IconButton(
-                    icon: Icon(
-                      _obscureCur
-                          ? Icons.visibility_outlined
-                          : Icons.visibility_off_outlined,
-                      size: 18,
-                    ),
-                    onPressed: () =>
-                        setState(() => _obscureCur = !_obscureCur),
-                  ),
+    return IcareSheetContainer(
+      isDialog: widget.isDialog,
+      title: 'Change Password',
+      icon: Icons.vpn_key_outlined,
+      onClose: _busy ? null : () => Navigator.of(context).pop(),
+      showCloseButton: !_busy,
+      body: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _curCtrl,
+            enabled: !_busy,
+            obscureText: _obscureCur,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: 'Current Password',
+              prefixIcon: const Icon(Icons.lock_outline, size: 18),
+              suffixIcon: IconButton(
+                icon: Icon(
+                  _obscureCur
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                  size: 18,
                 ),
+                onPressed: () =>
+                    setState(() => _obscureCur = !_obscureCur),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _newCtrl,
-                enabled: !_busy,
-                obscureText: _obscureNew,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  labelText: 'New Password',
-                  prefixIcon: const Icon(Icons.vpn_key_outlined, size: 18),
-                  suffixIcon: IconButton(
-                    icon: Icon(
-                      _obscureNew
-                          ? Icons.visibility_outlined
-                          : Icons.visibility_off_outlined,
-                      size: 18,
-                    ),
-                    onPressed: () =>
-                        setState(() => _obscureNew = !_obscureNew),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _confCtrl,
-                enabled: !_busy,
-                obscureText: _obscureConf,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  labelText: 'Confirm New Password',
-                  prefixIcon: const Icon(Icons.verified_outlined, size: 18),
-                  suffixIcon: IconButton(
-                    icon: Icon(
-                      _obscureConf
-                          ? Icons.visibility_outlined
-                          : Icons.visibility_off_outlined,
-                      size: 18,
-                    ),
-                    onPressed: () =>
-                        setState(() => _obscureConf = !_obscureConf),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              PasswordRequirementsChecklist(
-                currentPassword: _curCtrl.text,
-                newPassword: _newCtrl.text,
-                confirmPassword: _confCtrl.text,
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: tokens.dangerBg,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: tokens.dangerBorder),
-                  ),
-                  child: Text(
-                    _error!,
-                    softWrap: true,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: tokens.dangerText,
-                    ),
-                  ),
-                ),
-              ],
-            ],
+            ),
           ),
-        ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _newCtrl,
+            enabled: !_busy,
+            obscureText: _obscureNew,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: 'New Password',
+              prefixIcon: const Icon(Icons.vpn_key_outlined, size: 18),
+              suffixIcon: IconButton(
+                icon: Icon(
+                  _obscureNew
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                  size: 18,
+                ),
+                onPressed: () =>
+                    setState(() => _obscureNew = !_obscureNew),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _confCtrl,
+            enabled: !_busy,
+            obscureText: _obscureConf,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: 'Confirm New Password',
+              prefixIcon: const Icon(Icons.verified_outlined, size: 18),
+              suffixIcon: IconButton(
+                icon: Icon(
+                  _obscureConf
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                  size: 18,
+                ),
+                onPressed: () =>
+                    setState(() => _obscureConf = !_obscureConf),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          PasswordRequirementsChecklist(
+            currentPassword: _curCtrl.text,
+            newPassword: _newCtrl.text,
+            confirmPassword: _confCtrl.text,
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: tokens.dangerBg,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: tokens.dangerBorder),
+              ),
+              child: Text(
+                _error!,
+                softWrap: true,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: tokens.dangerText,
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: _busy ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+      secondaryAction: OutlinedButton(
+        onPressed: _busy ? null : () => Navigator.of(context).pop(),
+        style: IcareSheetContainer.secondaryButtonStyle(
+          tokens,
+          isDialog: widget.isDialog,
         ),
-        ElevatedButton(
-          onPressed: _busy ? null : _submit,
-          child: Text(_busy ? 'Updating...' : 'Update Password'),
+        child: const Text('Cancel'),
+      ),
+      primaryAction: ElevatedButton(
+        onPressed: _busy ? null : _submit,
+        style: IcareSheetContainer.primaryButtonStyle(
+          tokens,
+          isDialog: widget.isDialog,
         ),
-      ],
+        child: Text(_busy ? 'Updating...' : 'Update Password'),
+      ),
     );
   }
 }
 
 class _BackupCodesModalDialog extends StatelessWidget {
+  final bool isDialog;
   final List<String> backupCodes;
   final String destinationEmail;
 
   const _BackupCodesModalDialog({
+    required this.isDialog,
     required this.backupCodes,
     required this.destinationEmail,
   });
@@ -780,78 +812,81 @@ class _BackupCodesModalDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
-    return AlertDialog(
-      title: const Text('Save Your 2FA Recovery Codes'),
-      content: SizedBox(
-        width: 420,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Email Two-Factor Authentication is active for $destinationEmail. Each backup code works once if you cannot reach your email inbox.',
-              softWrap: true,
-              style: TextStyle(fontSize: 12.5, color: tokens.textSecondary),
+    return IcareSheetContainer(
+      isDialog: isDialog,
+      title: '2FA Backup Codes',
+      metaLabel: destinationEmail.isNotEmpty ? destinationEmail : null,
+      icon: Icons.key_rounded,
+      showCloseButton: false,
+      body: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Save these single-use codes in a safe place.',
+            softWrap: true,
+            style: TextStyle(fontSize: 12.5, color: tokens.textSecondary),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: tokens.surfaceSubtle,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: tokens.borderSubtle),
             ),
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: tokens.surfaceSubtle,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: backupCodes.map((code) {
-                  return Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: tokens.surface,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: tokens.borderSubtle),
-                    ),
-                    child: Text(
-                      code,
-                      style: TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: tokens.textPrimary,
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
+            child: Wrap(
               spacing: 8,
-              children: [
-                TextButton.icon(
-                  onPressed: () => _copyCodes(context),
-                  icon: const Icon(Icons.copy_all_outlined, size: 15),
-                  label: const Text('Copy All'),
-                ),
-                TextButton.icon(
-                  onPressed: () => _downloadCodes(context),
-                  icon: const Icon(Icons.download_outlined, size: 15),
-                  label: const Text('Save .txt'),
-                ),
-              ],
+              runSpacing: 8,
+              children: backupCodes.map((code) {
+                return Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: tokens.surface,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: tokens.borderSubtle),
+                  ),
+                  child: Text(
+                    code,
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: tokens.textPrimary,
+                    ),
+                  ),
+                );
+              }).toList(),
             ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            children: [
+              TextButton.icon(
+                onPressed: () => _copyCodes(context),
+                icon: const Icon(Icons.copy_all_outlined, size: 15),
+                label: const Text('Copy All'),
+              ),
+              TextButton.icon(
+                onPressed: () => _downloadCodes(context),
+                icon: const Icon(Icons.download_outlined, size: 15),
+                label: const Text('Save .txt'),
+              ),
+            ],
+          ),
+        ],
       ),
-      actions: [
-        ElevatedButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('I Have Saved These Codes'),
+      primaryAction: ElevatedButton(
+        onPressed: () => Navigator.of(context).pop(),
+        style: IcareSheetContainer.primaryButtonStyle(
+          tokens,
+          isDialog: isDialog,
         ),
-      ],
+        child: const Text('I Have Saved These Codes'),
+      ),
     );
   }
 }

@@ -3,11 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/auth/auth_controller.dart';
 import '../../../../core/auth/auth_state.dart';
 import '../../../../core/auth/role_utils.dart';
+import '../../../../core/theme/icare_motion.dart';
 import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_data_table.dart';
+import '../../../../core/widgets/icare_fintech_mobile_widgets.dart';
+import '../../../../core/widgets/icare_grouped_list_card.dart';
 import '../../../../core/widgets/icare_metric_card.dart';
 import '../../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../../core/widgets/icare_status_badge.dart';
@@ -32,6 +35,7 @@ class BsStockTab extends ConsumerStatefulWidget {
 
 class _BsStockTabState extends ConsumerState<BsStockTab> {
   final _searchCtrl = TextEditingController();
+  bool _showMobileFilters = false;
 
   @override
   void dispose() {
@@ -62,6 +66,7 @@ class _BsStockTabState extends ConsumerState<BsStockTab> {
     final catFilter = ref.watch(bsCategoryFilterProvider);
     final stFilter = ref.watch(bsStockStatusFilterProvider);
     final isMobile = IcareSpacing.isMobile(context);
+    final activeFilters = (catFilter != 'ALL' ? 1 : 0) + (stFilter != 'ALL' ? 1 : 0);
 
     return asyncData.when(
       loading: () => const IcareTableSkeleton(rowCount: 6, hasFilterBar: true),
@@ -101,6 +106,47 @@ class _BsStockTabState extends ConsumerState<BsStockTab> {
           ),
         ];
 
+        final searchField = TextField(
+          controller: _searchCtrl,
+          decoration: umInputDecoration(
+            context,
+            label: isMobile ? 'Search SKU or item' : 'Search SKU, item, or alias',
+            prefixIcon: const Icon(Icons.search, size: 18),
+          ),
+          onChanged: (v) => ref.read(bsSearchProvider.notifier).state = v,
+        );
+
+        final categoryField = DropdownButtonFormField<String>(
+          key: ValueKey('bs_cat_$catFilter'),
+          initialValue: data.categories.contains(catFilter) ? catFilter : 'ALL',
+          isExpanded: true,
+          dropdownColor: tokens.surfaceElevated,
+          decoration: umInputDecoration(context, label: 'Category'),
+          items: [
+            const DropdownMenuItem(value: 'ALL', child: Text('All Categories')),
+            ...data.categories.map(
+              (c) => DropdownMenuItem(value: c, child: Text(c, overflow: TextOverflow.ellipsis)),
+            ),
+          ],
+          onChanged: (v) => ref.read(bsCategoryFilterProvider.notifier).state = v ?? 'ALL',
+        );
+
+        final stockFilterField = DropdownButtonFormField<String>(
+          key: ValueKey('bs_st_$stFilter'),
+          initialValue: stFilter,
+          isExpanded: true,
+          dropdownColor: tokens.surfaceElevated,
+          decoration: umInputDecoration(context, label: 'Stock Filter'),
+          items: const [
+            DropdownMenuItem(value: 'ALL', child: Text('All Catalog Items')),
+            DropdownMenuItem(value: 'IN_STOCK', child: Text('In Stock Only')),
+            DropdownMenuItem(value: 'LOW_STOCK', child: Text('Low Stock Alerts')),
+            DropdownMenuItem(value: 'OUT_OF_STOCK', child: Text('Out of Stock')),
+            DropdownMenuItem(value: 'RESERVED', child: Text('Reserved / Pending Transfer')),
+          ],
+          onChanged: (v) => ref.read(bsStockStatusFilterProvider.notifier).state = v ?? 'ALL',
+        );
+
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -135,78 +181,68 @@ class _BsStockTabState extends ConsumerState<BsStockTab> {
 
             IcareCard(
               padding: EdgeInsets.all(isMobile ? 12 : 14),
-              child: Wrap(
-                spacing: 12,
-                runSpacing: 10,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  SizedBox(
-                    width: isMobile ? double.infinity : 240,
-                    child: TextField(
-                      controller: _searchCtrl,
-                      decoration: umInputDecoration(
-                        context,
-                        label: isMobile ? 'Search SKU or item' : 'Search SKU, item, or alias',
-                        prefixIcon: const Icon(Icons.search, size: 18),
-                      ),
-                      onChanged: (v) => ref.read(bsSearchProvider.notifier).state = v,
-                    ),
-                  ),
-                  SizedBox(
-                    width: isMobile ? double.infinity : 190,
-                    child: DropdownButtonFormField<String>(
-                      key: ValueKey('bs_cat_$catFilter'),
-                      initialValue: data.categories.contains(catFilter) ? catFilter : 'ALL',
-                      isExpanded: true,
-                      dropdownColor: tokens.surfaceElevated,
-                      decoration: umInputDecoration(context, label: 'Category'),
-                      items: [
-                        const DropdownMenuItem(value: 'ALL', child: Text('All Categories')),
-                        ...data.categories.map(
-                          (c) => DropdownMenuItem(value: c, child: Text(c, overflow: TextOverflow.ellipsis)),
+              child: isMobile
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(child: searchField),
+                            const SizedBox(width: 8),
+                            FilterChip(
+                              avatar: const Icon(Icons.tune_rounded, size: 16),
+                              label: Text(
+                                activeFilters > 0 ? 'Filters ($activeFilters)' : 'Filters',
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                              ),
+                              selected: _showMobileFilters || activeFilters > 0,
+                              onSelected: (_) {
+                                IcareFluidMotion.lightImpactHaptic(
+                                  !IcareFluidMotion.isReduced(context),
+                                );
+                                setState(() => _showMobileFilters = !_showMobileFilters);
+                              },
+                            ),
+                          ],
                         ),
+                        if (_showMobileFilters) ...[
+                          const SizedBox(height: 10),
+                          categoryField,
+                          const SizedBox(height: 10),
+                          stockFilterField,
+                        ],
                       ],
-                      onChanged: (v) => ref.read(bsCategoryFilterProvider.notifier).state = v ?? 'ALL',
-                    ),
-                  ),
-                  SizedBox(
-                    width: isMobile ? double.infinity : 195,
-                    child: DropdownButtonFormField<String>(
-                      key: ValueKey('bs_st_$stFilter'),
-                      initialValue: stFilter,
-                      isExpanded: true,
-                      dropdownColor: tokens.surfaceElevated,
-                      decoration: umInputDecoration(context, label: 'Stock Filter'),
-                      items: const [
-                        DropdownMenuItem(value: 'ALL', child: Text('All Catalog Items')),
-                        DropdownMenuItem(value: 'IN_STOCK', child: Text('In Stock Only')),
-                        DropdownMenuItem(value: 'LOW_STOCK', child: Text('Low Stock Alerts')),
-                        DropdownMenuItem(value: 'OUT_OF_STOCK', child: Text('Out of Stock')),
-                        DropdownMenuItem(value: 'RESERVED', child: Text('Reserved / Pending Transfer')),
+                    )
+                  : Wrap(
+                      spacing: 12,
+                      runSpacing: 10,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        SizedBox(width: 240, child: searchField),
+                        SizedBox(width: 190, child: categoryField),
+                        SizedBox(width: 195, child: stockFilterField),
                       ],
-                      onChanged: (v) => ref.read(bsStockStatusFilterProvider.notifier).state = v ?? 'ALL',
                     ),
-                  ),
-                ],
-              ),
             ),
             const SizedBox(height: 14),
 
-            if (data.items.isEmpty)
-              IcareCard(
-                child: Text(
-                  isMobile
-                      ? 'No matching stock items.'
-                      : 'No stock items match your current branch or filter criteria.',
-                  style: TextStyle(color: tokens.textMuted),
+            if (isMobile)
+              IcareGroupedListCard(
+                emptyState: const IcareCompactEmptyState(
+                  icon: Icons.inventory_2_outlined,
+                  title: 'No matching stock items',
                 ),
-              )
-            else if (isMobile)
-              Column(
                 children: data.items
                     .take(80)
                     .map((it) => _buildMobileCard(context, data, it, canWrite, canSeeCost))
                     .toList(),
+              )
+            else if (data.items.isEmpty)
+              buildUmEmptyState(
+                context,
+                icon: Icons.inventory_2_outlined,
+                mobileTitle: 'No matching stock items',
+                desktopMessage: 'No stock items match your current branch or filter criteria.',
               )
             else
               _buildDesktopTable(context, data, canWrite, canSeeCost),
@@ -227,77 +263,59 @@ class _BsStockTabState extends ConsumerState<BsStockTab> {
 
     return IcareCard(
       padding: EdgeInsets.zero,
-      child: ExpansionTile(
-        tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-        childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-        leading: Icon(Icons.warehouse_outlined, color: tokens.brandPrimary, size: 20),
-        title: Text(
-          isMobile ? 'HO Stock Availability' : 'Head Office Central Stock Availability (Read-Only)',
-          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: tokens.textPrimary),
-        ),
-        subtitle: Text(
-          isMobile
-              ? '$hoAvailUnits units · $hoSkus SKUs'
-              : '$hoAvailUnits unit(s) available across $hoSkus stocked model(s) at Head Office for branch requisition',
-          style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
-        ),
-        children: [
-          if (data.hoAvailableItems.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Text(
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: Material(
+          type: MaterialType.transparency,
+          child: ExpansionTile(
+            tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            childrenPadding: EdgeInsets.fromLTRB(isMobile ? 12 : 14, 0, isMobile ? 12 : 14, 14),
+            leading: Icon(Icons.warehouse_outlined, color: tokens.brandPrimary, size: 20),
+            title: Text(
+              isMobile ? 'HO Stock Availability' : 'Head Office Central Stock Availability (Read-Only)',
+              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: tokens.textPrimary),
+            ),
+            subtitle: Text(
+              isMobile
+                  ? '$hoAvailUnits units · $hoSkus SKUs'
+                  : '$hoAvailUnits unit(s) available across $hoSkus stocked model(s) at Head Office for branch requisition',
+              style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+            ),
+            children: [
+              if (data.hoAvailableItems.isEmpty)
                 isMobile
-                    ? 'No HO stock available.'
-                    : 'No stocked items currently held at Head Office Central Warehouse.',
-                style: TextStyle(fontSize: 12, color: tokens.textMuted),
-              ),
-            )
-          else if (isMobile)
-            Column(
-              children: data.hoAvailableItems.take(50).map((it) {
-                final avail = (it['quantity_available'] ?? it['quantity_on_hand'] as num?)?.toInt() ?? 0;
-                final cashP = (it['cash_and_carry_price'] as num?)?.toDouble() ?? 0.0;
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: tokens.surfaceSubtle,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: tokens.borderSubtle),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              it['item_name']?.toString() ?? '',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
-                            ),
-                            Text(
-                              '${it['sku_code'] ?? ''} · ${CurrencyFormatter.formatNaira(cashP)}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 11, color: tokens.textMuted),
-                            ),
-                          ],
+                    ? const IcareCompactEmptyState(
+                        icon: Icons.warehouse_outlined,
+                        title: 'No HO stock available',
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                      )
+                    : Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Text(
+                          'No stocked items currently held at Head Office Central Warehouse.',
+                          style: TextStyle(fontSize: 12, color: tokens.textMuted),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      IcareStatusBadge(
+                      )
+              else if (isMobile)
+                IcareGroupedListCard(
+                  children: data.hoAvailableItems.take(50).map((it) {
+                    final avail = (it['quantity_available'] ?? it['quantity_on_hand'] as num?)?.toInt() ?? 0;
+                    final cashP = (it['cash_and_carry_price'] as num?)?.toDouble() ?? 0.0;
+                    return IcareGroupedListTile(
+                      leadingIcon: Icons.inventory_2_outlined,
+                      leadingColor: tokens.brandPrimary,
+                      leadingBg: tokens.brandSoftBg,
+                      title: it['item_name']?.toString() ?? '',
+                      subtitle: '${it['sku_code'] ?? ''} · ${CurrencyFormatter.formatNaira(cashP)}',
+                      trailingBadge: IcareStatusBadge(
                         label: '$avail units',
                         variant: avail > 0 ? IcareBadgeVariant.success : IcareBadgeVariant.neutral,
                         showDot: false,
                       ),
-                    ],
-                  ),
-                );
-              }).toList(),
-            )
-          else
+                    );
+                  }).toList(),
+                )
+              else
             IcareDataTable(
               minWidth: 720,
               columns: const [
@@ -328,6 +346,8 @@ class _BsStockTabState extends ConsumerState<BsStockTab> {
               }).toList(),
             ),
         ],
+      ),
+      ),
       ),
     );
   }
@@ -436,64 +456,69 @@ class _BsStockTabState extends ConsumerState<BsStockTab> {
                   ],
                   const SizedBox(height: 12),
                   if (isMobile)
-                    cons.branches.isEmpty
-                        ? Text('No branch positions.', style: TextStyle(color: tokens.textMuted))
-                        : Column(
-                            children: cons.branches.map((b) {
-                              return Container(
-                                margin: const EdgeInsets.only(bottom: 8),
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: tokens.surfaceSubtle,
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: tokens.borderSubtle),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                    IcareGroupedListCard(
+                      emptyState: const IcareCompactEmptyState(
+                        icon: Icons.storefront_outlined,
+                        title: 'No branch positions',
+                      ),
+                      children: cons.branches.map((b) {
+                        return InkWell(
+                          onTap: () {
+                            IcareFluidMotion.lightImpactHaptic(
+                              !IcareFluidMotion.isReduced(context),
+                            );
+                            ref.read(bsSelectedBranchProvider.notifier).state = b.branchId;
+                            widget.onRefresh();
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
                                   children: [
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: Text(
-                                            b.branchName,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(fontWeight: FontWeight.w700, color: tokens.textPrimary),
-                                          ),
+                                    Expanded(
+                                      child: Text(
+                                        b.branchName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: tokens.textPrimary,
                                         ),
-                                        const SizedBox(width: 8),
-                                        Text(
-                                          CurrencyFormatter.formatNaira(b.inventoryCashValue),
-                                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: tokens.textPrimary),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Wrap(
-                                      spacing: 6,
-                                      runSpacing: 4,
-                                      children: [
-                                        _buildStockStatChip(tokens, 'On-Hand: ${b.unitsOnHand}'),
-                                        _buildStockStatChip(tokens, 'Reserved: ${b.unitsReserved}'),
-                                        _buildStockStatChip(tokens, 'Avail: ${b.unitsAvailable}', highlight: b.unitsAvailable > 0),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Align(
-                                      alignment: Alignment.centerRight,
-                                      child: TextButton(
-                                        onPressed: () {
-                                          ref.read(bsSelectedBranchProvider.notifier).state = b.branchId;
-                                          widget.onRefresh();
-                                        },
-                                        child: const Text('Inspect Branch'),
                                       ),
                                     ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      CurrencyFormatter.formatNaira(b.inventoryCashValue),
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w800,
+                                        color: tokens.textPrimary,
+                                        fontFeatures: const [FontFeature.tabularFigures()],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 2),
+                                    Icon(Icons.chevron_right_rounded, size: 18, color: tokens.textMuted),
                                   ],
                                 ),
-                              );
-                            }).toList(),
-                          )
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  children: [
+                                    _buildStockStatChip(tokens, 'On-Hand: ${b.unitsOnHand}'),
+                                    _buildStockStatChip(tokens, 'Reserved: ${b.unitsReserved}'),
+                                    _buildStockStatChip(tokens, 'Avail: ${b.unitsAvailable}', highlight: b.unitsAvailable > 0),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    )
                   else
                     IcareDataTable(
                       minWidth: 920,
@@ -546,53 +571,29 @@ class _BsStockTabState extends ConsumerState<BsStockTab> {
                   ),
                   const SizedBox(height: 10),
                   if (isMobile)
-                    cons.hoItems.isEmpty
-                        ? Text('No HO items found.', style: TextStyle(color: tokens.textMuted))
-                        : Column(
-                            children: cons.hoItems.take(80).map((it) {
-                              final avail = (it['quantity_available'] ?? it['quantity_on_hand'] as num?)?.toInt() ?? 0;
-                              final trOut = (it['quantity_in_transit_out'] as num?)?.toInt() ?? 0;
-                              final cashP = (it['cash_and_carry_price'] as num?)?.toDouble() ?? 0.0;
-                              return Container(
-                                margin: const EdgeInsets.only(bottom: 8),
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: tokens.surfaceSubtle,
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: tokens.borderSubtle),
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            it['item_name']?.toString() ?? '',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
-                                          ),
-                                          Text(
-                                            '${it['sku_code'] ?? ''} · ${CurrencyFormatter.formatNaira(cashP)} · Out $trOut',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(fontSize: 11, color: tokens.textMuted),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    IcareStatusBadge(
-                                      label: '$avail avail',
-                                      variant: avail > 0 ? IcareBadgeVariant.success : IcareBadgeVariant.neutral,
-                                      showDot: false,
-                                    ),
-                                  ],
-                                ),
-                              );
-                            }).toList(),
-                          )
+                    IcareGroupedListCard(
+                      emptyState: const IcareCompactEmptyState(
+                        icon: Icons.warehouse_outlined,
+                        title: 'No HO items found',
+                      ),
+                      children: cons.hoItems.take(80).map((it) {
+                        final avail = (it['quantity_available'] ?? it['quantity_on_hand'] as num?)?.toInt() ?? 0;
+                        final trOut = (it['quantity_in_transit_out'] as num?)?.toInt() ?? 0;
+                        final cashP = (it['cash_and_carry_price'] as num?)?.toDouble() ?? 0.0;
+                        return IcareGroupedListTile(
+                          leadingIcon: Icons.inventory_2_outlined,
+                          leadingColor: tokens.brandPrimary,
+                          leadingBg: tokens.brandSoftBg,
+                          title: it['item_name']?.toString() ?? '',
+                          subtitle: '${it['sku_code'] ?? ''} · ${CurrencyFormatter.formatNaira(cashP)} · Out $trOut',
+                          trailingBadge: IcareStatusBadge(
+                            label: '$avail avail',
+                            variant: avail > 0 ? IcareBadgeVariant.success : IcareBadgeVariant.neutral,
+                            showDot: false,
+                          ),
+                        );
+                      }).toList(),
+                    )
                   else
                     IcareDataTable(
                       minWidth: 780,
@@ -778,78 +779,78 @@ class _BsStockTabState extends ConsumerState<BsStockTab> {
             : const IcareStatusBadge(label: 'In Stock', variant: IcareBadgeVariant.success, showDot: false));
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: IcareCard(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  it.itemName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                ),
+              ),
+              const SizedBox(width: 8),
+              badge,
+            ],
+          ),
+          const SizedBox(height: 3),
+          Text(
+            '${it.skuCode} · ${it.category} · ${CurrencyFormatter.formatNaira(it.cashAndCarryPrice)}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _buildStockStatChip(tokens, 'On-Hand: ${it.quantityOnHand}'),
+              _buildStockStatChip(tokens, 'Reserved: ${it.quantityReserved}'),
+              _buildStockStatChip(tokens, 'Avail: ${it.quantityAvailable}', highlight: it.quantityAvailable > 0),
+              if (canSeeCost && it.unitCostPrice != null && it.unitCostPrice! > 0)
+                _buildStockStatChip(tokens, 'Cost: ${CurrencyFormatter.formatNaira(it.unitCostPrice!)}'),
+            ],
+          ),
+          if (canWrite) ...[
+            const SizedBox(height: 8),
             Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Expanded(
-                  child: Text(
-                    it.itemName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
+                Text(
+                  'Reorder: ${it.reorderLevel > 0 ? it.reorderLevel : 'Off'}',
+                  style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                ),
+                SizedBox(
+                  height: 36,
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      IcareFluidMotion.lightImpactHaptic(
+                        !IcareFluidMotion.isReduced(context),
+                      );
+                      final ok = await showEditReorderLevelDialog(
+                        context: context,
+                        ref: ref,
+                        branchId: data.branchId,
+                        item: it,
+                        onFlash: widget.onFlash,
+                      );
+                      if (ok == true) widget.onRefresh();
+                    },
+                    icon: const Icon(Icons.tune, size: 14),
+                    label: const Text('Reorder', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                    style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12)),
                   ),
                 ),
-                const SizedBox(width: 8),
-                badge,
               ],
             ),
-            const SizedBox(height: 3),
-            Text(
-              '${it.skuCode} · ${it.category} · ${CurrencyFormatter.formatNaira(it.cashAndCarryPrice)}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                _buildStockStatChip(tokens, 'On-Hand: ${it.quantityOnHand}'),
-                _buildStockStatChip(tokens, 'Reserved: ${it.quantityReserved}'),
-                _buildStockStatChip(tokens, 'Avail: ${it.quantityAvailable}', highlight: it.quantityAvailable > 0),
-                if (canSeeCost && it.unitCostPrice != null && it.unitCostPrice! > 0)
-                  _buildStockStatChip(tokens, 'Cost: ${CurrencyFormatter.formatNaira(it.unitCostPrice!)}'),
-              ],
-            ),
-            if (canWrite) ...[
-              const SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Reorder: ${it.reorderLevel > 0 ? it.reorderLevel : 'Off'}',
-                    style: TextStyle(fontSize: 11, color: tokens.textMuted),
-                  ),
-                  SizedBox(
-                    height: 34,
-                    child: OutlinedButton.icon(
-                      onPressed: () async {
-                        final ok = await showEditReorderLevelDialog(
-                          context: context,
-                          ref: ref,
-                          branchId: data.branchId,
-                          item: it,
-                          onFlash: widget.onFlash,
-                        );
-                        if (ok == true) widget.onRefresh();
-                      },
-                      icon: const Icon(Icons.tune, size: 14),
-                      label: const Text('Reorder', style: TextStyle(fontSize: 12)),
-                      style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10)),
-                    ),
-                  ),
-                ],
-              ),
-            ],
           ],
-        ),
+        ],
       ),
     );
   }

@@ -9,8 +9,10 @@ import '../../../../core/errors/app_error_formatter.dart';
 import '../../../../core/theme/icare_motion.dart';
 import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
+import '../../../../core/theme/icare_typography.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_data_table.dart';
+import '../../../../core/widgets/icare_grouped_list_card.dart';
 import '../../../../core/widgets/icare_metric_card.dart';
 import '../../../../core/widgets/icare_section_header.dart';
 import '../../../../core/widgets/icare_sheet_container.dart';
@@ -318,14 +320,18 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
                 const SizedBox(height: 14),
 
                 if (filtered.isEmpty)
-                  buildUmInfoCard(
+                  buildUmEmptyState(
                     context,
-                    scopedUsers.isEmpty
+                    icon: Icons.people_outline,
+                    mobileTitle: scopedUsers.isEmpty
+                        ? 'No staff accounts in scope'
+                        : 'No matching staff accounts',
+                    desktopMessage: scopedUsers.isEmpty
                         ? 'No user accounts match your supervisory scope.'
                         : 'No user accounts match the active search or filter criteria.',
                   )
                 else if (isMobile)
-                  Column(
+                  IcareGroupedListCard(
                     children: filtered
                         .map((u) => _buildMobileUserCard(u, tokens))
                         .toList(),
@@ -348,6 +354,7 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
     required int officers,
     required IcareSurfaceTokens tokens,
   }) {
+    final isMobile = IcareSpacing.isMobile(context);
     final cards = [
       IcareMetricCard(
         label: widget.isBm ? 'Branch Staff' : 'Total Accounts',
@@ -384,7 +391,7 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
       ),
     ];
 
-    if (width >= 900) {
+    if (!isMobile && width >= 900) {
       return Row(
         children: [
           for (var i = 0; i < cards.length; i++) ...[
@@ -395,11 +402,14 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
       );
     }
 
+    final cols = isMobile ? 2 : (width >= 540 ? 2 : 1);
+    final gap = isMobile ? 8.0 : 12.0;
+    final itemWidth = (width - (cols - 1) * gap) / cols;
+
     return Wrap(
-      spacing: 12,
-      runSpacing: 12,
+      spacing: gap,
+      runSpacing: gap,
       children: cards.map((card) {
-        final itemWidth = width >= 540 ? (width - 12) / 2 : width;
         return SizedBox(width: itemWidth, child: card);
       }).toList(),
     );
@@ -731,117 +741,21 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
     IcareSurfaceTokens tokens,
   ) {
     final roleColor = umRoleBadgeColor(u.role, isDark: tokens.isDark);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: IcareCard(
-        padding: const EdgeInsets.all(14),
-        onTap: () => _openUserInspectorSheet(u),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                CircleAvatar(
-                  radius: 19,
-                  backgroundColor: roleColor.withValues(alpha: 0.14),
-                  child: Text(
-                    umInitials(u.fullName.isNotEmpty ? u.fullName : u.username),
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                      color: roleColor,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        u.fullName.isNotEmpty ? u.fullName : u.username,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 14,
-                          color: tokens.textPrimary,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${u.username}  •  ${u.displayLocationLabel}',
-                        style: TextStyle(fontSize: 12, color: tokens.textMuted),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 6),
-                umActiveStatusBadge(u.isActive),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                umRoleBadge(context, u.role),
-                Text(
-                  'Last login: ${u.lastLogin?.isNotEmpty == true ? u.lastLogin! : 'Never'}',
-                  style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
-                ),
-              ],
-            ),
-            Divider(color: tokens.borderSubtle, height: 18),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: () => _openUserInspectorSheet(u),
-                  icon: const Icon(Icons.open_in_new, size: 14),
-                  label: const Text('Inspect', style: TextStyle(fontSize: 12)),
-                ),
-                if (widget.isAdmin || widget.isHr)
-                  OutlinedButton.icon(
-                    onPressed: _isMutating ? null : () => _openEditStaffDialog(u),
-                    icon: const Icon(Icons.edit_outlined, size: 14),
-                    label: const Text('Edit Staff', style: TextStyle(fontSize: 12)),
-                  ),
-                OutlinedButton.icon(
-                  onPressed: _isMutating
-                      ? null
-                      : () => _handleToggleStatus(u.id, !u.isActive),
-                  icon: Icon(
-                    u.isActive
-                        ? Icons.pause_circle_outline
-                        : Icons.play_circle_outline,
-                    size: 14,
-                  ),
-                  label: Text(
-                    u.isActive ? 'Deactivate' : 'Activate',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                ),
-                OutlinedButton.icon(
-                  onPressed:
-                      _isMutating ? null : () => _handleRevokeSessions(u),
-                  icon: Icon(Icons.logout_rounded,
-                      size: 14, color: tokens.dangerDot),
-                  label: Text(
-                    'Revoke',
-                    style: TextStyle(fontSize: 12, color: tokens.dangerText),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
+    final roleLabel = IcareRoleUtils.displayLabel(u.role);
+    return IcareGroupedListTile(
+      monogramText:
+          umInitials(u.fullName.isNotEmpty ? u.fullName : u.username),
+      leadingColor: roleColor,
+      leadingBg: roleColor.withValues(alpha: tokens.isDark ? 0.18 : 0.12),
+      title: u.fullName.isNotEmpty ? u.fullName : u.username,
+      subtitle: '${u.username} · $roleLabel · ${u.displayLocationLabel}',
+      trailingBadge: umActiveStatusBadge(u.isActive),
+      onTap: () {
+        IcareFluidMotion.lightImpactHaptic(
+          !IcareFluidMotion.isReduced(context),
+        );
+        _openUserInspectorSheet(u);
+      },
     );
   }
 
@@ -853,239 +767,322 @@ class _UmDirectoryTabState extends ConsumerState<UmDirectoryTab> {
 
     await showIcareAdaptiveSheet<void>(
       context: context,
+      mobileBreakpoint: IcareSpacing.breakpointMobile,
       builder: (sheetCtx, isDialog) {
         final tokens = IcareSurfaceTokens.of(sheetCtx);
-        return Material(
-          color: Colors.transparent,
-          child: Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: tokens.surfaceElevated,
-              borderRadius: isDialog
-                  ? BorderRadius.circular(16)
-                  : const BorderRadius.vertical(top: Radius.circular(18)),
-              border: Border.all(color: tokens.borderSubtle),
+        final authState = ref.read(authControllerProvider);
+        final callerRole = authState is AuthStateAuthenticated
+            ? authState.user.role
+            : '';
+        final callerIsSuper = IcareRoleUtils.isSuperAdmin(callerRole);
+        final targetNorm = IcareRoleUtils.normalizeKey(u.role);
+        final targetIsSuper = IcareRoleUtils.isSuperAdmin(u.role);
+        final targetIsHrProtected = targetIsSuper ||
+            targetNorm == 'admin' ||
+            targetNorm == 'director' ||
+            targetNorm == 'auditor';
+        final canManageAccount = (widget.isAdmin &&
+                (!targetIsSuper || callerIsSuper)) ||
+            (widget.isHr && !targetIsHrProtected);
+        final canDeletePermanent =
+            widget.isAdmin && (!targetIsSuper || callerIsSuper);
+        final canViewDossier = (widget.isAdmin &&
+                (!targetIsSuper || callerIsSuper)) ||
+            (widget.isHr && !targetIsHrProtected) ||
+            widget.isBm ||
+            widget.isAm;
+
+        final actionButtons = <Widget>[
+          if (!canManageAccount && (widget.isHr || widget.isAdmin))
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: tokens.warningBg,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: tokens.warningBorder),
+              ),
+              child: Text(
+                'Protected Account',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: tokens.warningText,
+                ),
+              ),
             ),
-            child: SingleChildScrollView(
+          if (canManageAccount)
+            ElevatedButton.icon(
+              onPressed: _isMutating
+                  ? null
+                  : () {
+                      Navigator.of(sheetCtx).pop();
+                      _handleToggleStatus(u.id, !u.isActive);
+                    },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: tokens.brandPrimaryDark,
+                foregroundColor: Colors.white,
+                minimumSize: !isDialog ? const Size.fromHeight(44) : null,
+              ),
+              icon: Icon(
+                u.isActive
+                    ? Icons.pause_circle_outline
+                    : Icons.play_circle_outline,
+                size: 16,
+              ),
+              label: Text(
+                u.isActive
+                    ? (isDialog ? 'Deactivate (Reversible)' : 'Deactivate')
+                    : (isDialog ? 'Activate Account' : 'Activate'),
+              ),
+            ),
+          if (canManageAccount)
+            OutlinedButton.icon(
+              onPressed: _isMutating
+                  ? null
+                  : () {
+                      Navigator.of(sheetCtx).pop();
+                      _openEditStaffDialog(u);
+                    },
+              style: !isDialog
+                  ? OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(44),
+                    )
+                  : null,
+              icon: const Icon(Icons.edit_outlined, size: 16),
+              label: Text(
+                isDialog ? 'Edit Staff Profile / Role / Branch' : 'Edit Staff',
+              ),
+            ),
+          if (canViewDossier)
+            OutlinedButton.icon(
+              onPressed: _isMutating
+                  ? null
+                  : () {
+                      Navigator.of(sheetCtx).pop();
+                      showStaffDossierDialog(
+                        context,
+                        ref,
+                        userId: u.id,
+                      );
+                    },
+              style: !isDialog
+                  ? OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(44),
+                    )
+                  : null,
+              icon: const Icon(Icons.folder_shared_outlined, size: 16),
+              label: const Text('HR Dossier'),
+            ),
+          if (canManageAccount)
+            OutlinedButton.icon(
+              onPressed: _isMutating
+                  ? null
+                  : () {
+                      Navigator.of(sheetCtx).pop();
+                      _handleRevokeSessions(u);
+                    },
+              style: !isDialog
+                  ? OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(44),
+                    )
+                  : null,
+              icon: Icon(Icons.logout_rounded,
+                  size: 16, color: tokens.warningDot),
+              label: Text(
+                isDialog ? 'Revoke Active Sessions' : 'Revoke Sessions',
+                style: TextStyle(color: tokens.warningText),
+              ),
+            ),
+          if (canManageAccount && u.extraFields?['mfa_enabled'] == true)
+            OutlinedButton.icon(
+              onPressed: _isMutating
+                  ? null
+                  : () {
+                      Navigator.of(sheetCtx).pop();
+                      _handleResetUserMfa(u);
+                    },
+              style: !isDialog
+                  ? OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(44),
+                    )
+                  : null,
+              icon: Icon(Icons.phonelink_erase_outlined,
+                  size: 16, color: tokens.warningDot),
+              label: Text(
+                'Reset 2FA',
+                style: TextStyle(color: tokens.warningText),
+              ),
+            ),
+          if (canDeletePermanent)
+            OutlinedButton.icon(
+              onPressed: _isMutating
+                  ? null
+                  : () {
+                      Navigator.of(sheetCtx).pop();
+                      _promptDoubleConfirmDelete(u);
+                    },
+              style: OutlinedButton.styleFrom(
+                side: BorderSide(color: tokens.dangerBorder),
+                minimumSize: !isDialog ? const Size.fromHeight(44) : null,
+              ),
+              icon: Icon(Icons.delete_forever_outlined,
+                  size: 16, color: tokens.dangerDot),
+              label: Text(
+                'Permanent Delete',
+                style: TextStyle(color: tokens.dangerText),
+              ),
+            ),
+        ];
+
+        final bottomInset = MediaQuery.of(sheetCtx).viewInsets.bottom;
+
+        return Material(
+          color: tokens.surfaceElevated,
+          borderRadius: isDialog
+              ? BorderRadius.circular(16)
+              : const BorderRadius.vertical(top: Radius.circular(20)),
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: EdgeInsets.only(bottom: bottomInset),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              u.fullName.isNotEmpty ? u.fullName : u.username,
-                              style: TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w800,
-                                color: tokens.textPrimary,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              'Username: ${u.username}',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontFamily: 'JetBrains Mono',
-                                color: tokens.textMuted,
-                              ),
-                            ),
-                          ],
+                  if (!isDialog)
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        margin: const EdgeInsets.only(top: 10, bottom: 4),
+                        decoration: BoxDecoration(
+                          color: tokens.borderStrong,
+                          borderRadius: BorderRadius.circular(999),
                         ),
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.close),
-                        onPressed: () => Navigator.of(sheetCtx).pop(),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      umRoleBadge(sheetCtx, u.role),
-                      umActiveStatusBadge(u.isActive),
-                    ],
-                  ),
-                  Divider(color: tokens.borderSubtle, height: 24),
-                  _detailRow(
-                    tokens,
-                    u.isHeadOfficeOrArea ? 'Controlling Unit' : 'Assigned Branch',
-                    u.displayLocationLabel,
-                  ),
-                  _detailRow(
-                    tokens,
-                    'Last Login',
-                    u.lastLogin?.isNotEmpty == true ? u.lastLogin! : 'Never',
-                  ),
-                  _detailRow(
-                    tokens,
-                    'Created Date',
-                    u.createdAt?.isNotEmpty == true ? u.createdAt! : 'Unavailable',
-                  ),
-                  if (allowedProducts.isNotEmpty)
-                    _detailRow(
-                      tokens,
-                      'Assigned Loan Products',
-                      allowedProducts.join(', '),
                     ),
-                  const SizedBox(height: 16),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: () {
-                      final authState = ref.read(authControllerProvider);
-                      final callerRole = authState is AuthStateAuthenticated
-                          ? authState.user.role
-                          : '';
-                      final callerIsSuper =
-                          IcareRoleUtils.isSuperAdmin(callerRole);
-                      final targetNorm = IcareRoleUtils.normalizeKey(u.role);
-                      final targetIsSuper =
-                          IcareRoleUtils.isSuperAdmin(u.role);
-                      final targetIsHrProtected = targetIsSuper ||
-                          targetNorm == 'admin' ||
-                          targetNorm == 'director' ||
-                          targetNorm == 'auditor';
-                      final canManageAccount = (widget.isAdmin &&
-                              (!targetIsSuper || callerIsSuper)) ||
-                          (widget.isHr && !targetIsHrProtected);
-                      final canDeletePermanent =
-                          widget.isAdmin && (!targetIsSuper || callerIsSuper);
-                      final canViewDossier = (widget.isAdmin &&
-                              (!targetIsSuper || callerIsSuper)) ||
-                          (widget.isHr && !targetIsHrProtected) ||
-                          widget.isBm ||
-                          widget.isAm;
-
-                      return <Widget>[
-                        if (!canManageAccount &&
-                            (widget.isHr || widget.isAdmin))
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: tokens.warningBg,
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: tokens.warningBorder),
-                            ),
-                            child: Text(
-                              'Protected Account',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: tokens.warningText,
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: EdgeInsets.fromLTRB(
+                        isDialog ? 20 : 16,
+                        isDialog ? 18 : 10,
+                        isDialog ? 20 : 16,
+                        12,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      u.fullName.isNotEmpty
+                                          ? u.fullName
+                                          : u.username,
+                                      style: (isDialog
+                                              ? const TextStyle(
+                                                  fontSize: 17,
+                                                  fontWeight: FontWeight.w800,
+                                                )
+                                              : IcareTypography
+                                                  .sheetTitleMobile)
+                                          .copyWith(color: tokens.textPrimary),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Username: ${u.username}',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontFamily: 'JetBrains Mono',
+                                        color: tokens.textMuted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ),
+                              IconButton(
+                                icon: const Icon(Icons.close),
+                                onPressed: () => Navigator.of(sheetCtx).pop(),
+                              ),
+                            ],
                           ),
-                        if (canManageAccount)
-                          ElevatedButton.icon(
-                            onPressed: _isMutating
-                                ? null
-                                : () {
-                                    Navigator.of(sheetCtx).pop();
-                                    _handleToggleStatus(u.id, !u.isActive);
-                                  },
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: tokens.brandPrimaryDark,
-                              foregroundColor: Colors.white,
-                            ),
-                            icon: Icon(
-                              u.isActive
-                                  ? Icons.pause_circle_outline
-                                  : Icons.play_circle_outline,
-                              size: 16,
-                            ),
-                            label: Text(
-                              u.isActive
-                                  ? 'Deactivate (Reversible)'
-                                  : 'Activate Account',
-                            ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              umRoleBadge(sheetCtx, u.role),
+                              umActiveStatusBadge(u.isActive),
+                            ],
                           ),
-                        if (canManageAccount)
-                          OutlinedButton.icon(
-                            onPressed: _isMutating
-                                ? null
-                                : () {
-                                    Navigator.of(sheetCtx).pop();
-                                    _openEditStaffDialog(u);
-                                  },
-                            icon: const Icon(Icons.edit_outlined, size: 16),
-                            label: const Text('Edit Staff Profile / Role / Branch'),
+                          Divider(color: tokens.borderSubtle, height: 22),
+                          _detailRow(
+                            tokens,
+                            u.isHeadOfficeOrArea
+                                ? 'Controlling Unit'
+                                : 'Assigned Branch',
+                            u.displayLocationLabel,
                           ),
-                        if (canViewDossier)
-                          OutlinedButton.icon(
-                            onPressed: _isMutating
-                                ? null
-                                : () {
-                                    Navigator.of(sheetCtx).pop();
-                                    showStaffDossierDialog(
-                                      context,
-                                      ref,
-                                      userId: u.id,
-                                    );
-                                  },
-                            icon: const Icon(Icons.folder_shared_outlined,
-                                size: 16),
-                            label: const Text('HR Dossier'),
+                          _detailRow(
+                            tokens,
+                            'Last Login',
+                            u.lastLogin?.isNotEmpty == true
+                                ? u.lastLogin!
+                                : 'Never',
                           ),
-                        if (canManageAccount)
-                          OutlinedButton.icon(
-                            onPressed: _isMutating
-                                ? null
-                                : () {
-                                    Navigator.of(sheetCtx).pop();
-                                    _handleRevokeSessions(u);
-                                  },
-                            icon: Icon(Icons.logout_rounded,
-                                size: 16, color: tokens.warningDot),
-                            label: Text(
-                              'Revoke Active Sessions',
-                              style: TextStyle(color: tokens.warningText),
+                          _detailRow(
+                            tokens,
+                            'Created Date',
+                            u.createdAt?.isNotEmpty == true
+                                ? u.createdAt!
+                                : 'Unavailable',
+                          ),
+                          if (allowedProducts.isNotEmpty)
+                            _detailRow(
+                              tokens,
+                              'Assigned Loan Products',
+                              allowedProducts.join(', '),
                             ),
-                          ),
-                        if (canManageAccount &&
-                            u.extraFields?['mfa_enabled'] == true)
-                          OutlinedButton.icon(
-                            onPressed: _isMutating
-                                ? null
-                                : () {
-                                    Navigator.of(sheetCtx).pop();
-                                    _handleResetUserMfa(u);
-                                  },
-                            icon: Icon(Icons.phonelink_erase_outlined,
-                                size: 16, color: tokens.warningDot),
-                            label: Text(
-                              'Reset 2FA',
-                              style: TextStyle(color: tokens.warningText),
+                          if (isDialog) ...[
+                            const SizedBox(height: 16),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 10,
+                              children: actionButtons,
                             ),
-                          ),
-                        if (canDeletePermanent)
-                          OutlinedButton.icon(
-                            onPressed: _isMutating
-                                ? null
-                                : () {
-                                    Navigator.of(sheetCtx).pop();
-                                    _promptDoubleConfirmDelete(u);
-                                  },
-                            style: OutlinedButton.styleFrom(
-                              side: BorderSide(color: tokens.dangerBorder),
-                            ),
-                            icon: Icon(Icons.delete_forever_outlined,
-                                size: 16, color: tokens.dangerDot),
-                            label: Text(
-                              'Permanent Delete',
-                              style: TextStyle(color: tokens.dangerText),
-                            ),
-                          ),
-                      ];
-                    }(),
+                          ],
+                        ],
+                      ),
+                    ),
                   ),
+                  if (!isDialog && actionButtons.isNotEmpty)
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+                      decoration: BoxDecoration(
+                        color: tokens.surfaceElevated,
+                        border: Border(
+                          top: BorderSide(
+                            color: tokens.borderSubtle.withValues(alpha: 0.7),
+                            width: 0.5,
+                          ),
+                        ),
+                      ),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final btn in actionButtons)
+                            if (btn is ElevatedButton || btn is OutlinedButton)
+                              SizedBox(width: double.infinity, child: btn)
+                            else
+                              btn,
+                        ],
+                      ),
+                    ),
                 ],
               ),
             ),

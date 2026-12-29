@@ -338,17 +338,24 @@ def test_1_bm_return_for_correction_unlocks_bank_statement_and_quick_post():
         "reason": "Monthly SMS alert charge",
     }
 
-    with patch("services.branch_treasury_request_service.BranchTreasuryRequestService.post_bank_interest_or_charge", return_value="tr-ok") as mock_post:
+    with patch("services.branch_treasury_request_service.BranchTreasuryRequestService.post_bank_interest_or_charge", return_value="tr-ok") as mock_post, \
+         patch("services.idempotency_service.IdempotencyService.acquire_lock", return_value={"action": "PROCEED"}):
         for unlocked_status in ("DRAFT", "RETURNED", "RETURNED_FOR_CORRECTION"):
             uow.client.tables["monthly_report_submissions"][0]["status"] = unlocked_status
             assert client.post("/api/v1/reports/monthly-reconciliation", json=bank_payload).status_code == 200
-            assert client.post("/api/v1/reports/bank-reconciliation/post-bank-item", json=item_payload).status_code == 200
+            assert client.post(
+                "/api/v1/reports/bank-reconciliation/post-bank-item",
+                json={**item_payload, "idempotency_key": f"bank-item-{unlocked_status}"},
+            ).status_code == 200
         assert mock_post.call_count == 3
 
         for locked_status in ("BM_SUBMITTED", "AM_VERIFIED", "AREA_SEALED", "ADMIN_LOCKED"):
             uow.client.tables["monthly_report_submissions"][0]["status"] = locked_status
             assert client.post("/api/v1/reports/monthly-reconciliation", json=bank_payload).status_code == 403
-            assert client.post("/api/v1/reports/bank-reconciliation/post-bank-item", json=item_payload).status_code == 403
+            assert client.post(
+                "/api/v1/reports/bank-reconciliation/post-bank-item",
+                json={**item_payload, "idempotency_key": f"bank-item-locked-{locked_status}"},
+            ).status_code == 403
 
 
 def test_2_single_bank_and_swept_dual_bank_unified_reconciliation_parity():

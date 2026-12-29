@@ -10,7 +10,7 @@ Full parity with ICARE Governance Invariants:
 """
 from typing import Optional, List, Dict, Any
 from datetime import date, datetime
-from fastapi import APIRouter, Depends, Query, HTTPException, status
+from fastapi import APIRouter, Depends, Header, Query, HTTPException, status
 from fastapi.responses import StreamingResponse
 
 from database.repositories.unit_of_work import SupabaseUnitOfWork
@@ -615,112 +615,141 @@ def get_branch_inspection(
 @router.post("/approve-branch-reversal", response_model=AmActionResponse)
 def approve_branch_reversal(
     payload: ApproveBranchReversalRequest,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     current_user: CurrentUser = Depends(require_role(["AM", "Area Manager", "Admin", "Super Admin"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
     Area Manager signs off on a branch-level correction / treasury reversal (BR-ERR-001).
     """
+    from services.idempotency_service import IdempotencyService
     _check_am_permissions(current_user)
-    try:
-        res = AreaManagerService.approve_branch_reversal(
-            uow=uow,
-            am_user_id=current_user.id,
-            request_id=payload.request_id
-        )
-        return AmActionResponse(
+    idem_key = IdempotencyService.resolve_key(payload.idempotency_key, x_idempotency_key)
+    req_payload = {"request_id": payload.request_id, "action": "approve_branch_reversal"}
+    return IdempotencyService.execute_idempotent(
+        uow=uow,
+        key=idem_key,
+        scope="am_treasury_approve_reversal",
+        payload=req_payload,
+        user_id=current_user.id,
+        branch_id=current_user.branch_id,
+        response_model=AmActionResponse,
+        handler_fn=lambda: AmActionResponse(
             success=True,
-            message=res["message"],
-            details=res
-        )
-    except ValueError as ve:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
-    except Exception as e:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+            message=(res := AreaManagerService.approve_branch_reversal(
+                uow=uow,
+                am_user_id=current_user.id,
+                request_id=payload.request_id
+            ))["message"],
+            details=res,
+        ),
+    )
 
 
 @router.post("/reject-branch-reversal", response_model=AmActionResponse)
 def reject_branch_reversal(
     payload: RejectBranchReversalRequest,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     current_user: CurrentUser = Depends(require_role(["AM", "Area Manager", "Admin", "Super Admin"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
     Area Manager rejects a branch-level correction / treasury reversal.
     """
+    from services.idempotency_service import IdempotencyService
     _check_am_write_permissions(current_user)
-    try:
-        res = AreaManagerService.reject_branch_reversal(
-            uow=uow,
-            am_user_id=current_user.id,
-            request_id=payload.request_id,
-            reason=payload.reason
-        )
-        return AmActionResponse(
+    idem_key = IdempotencyService.resolve_key(payload.idempotency_key, x_idempotency_key)
+    req_payload = {"request_id": payload.request_id, "reason": payload.reason, "action": "reject_branch_reversal"}
+    return IdempotencyService.execute_idempotent(
+        uow=uow,
+        key=idem_key,
+        scope="am_treasury_reject_reversal",
+        payload=req_payload,
+        user_id=current_user.id,
+        branch_id=current_user.branch_id,
+        response_model=AmActionResponse,
+        handler_fn=lambda: AmActionResponse(
             success=True,
-            message=res["message"],
-            details=res
-        )
-    except ValueError as ve:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
-    except Exception as e:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+            message=(res := AreaManagerService.reject_branch_reversal(
+                uow=uow,
+                am_user_id=current_user.id,
+                request_id=payload.request_id,
+                reason=payload.reason
+            ))["message"],
+            details=res,
+        ),
+    )
 
 
 @router.post("/approve-branch-withdrawal", response_model=AmActionResponse)
 def approve_branch_withdrawal(
     payload: ApproveBranchWithdrawalRequest,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     current_user: CurrentUser = Depends(require_role(["AM", "Area Manager", "Admin", "Super Admin"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
     Area Manager approves a manual branch-level bank withdrawal request and posts CR 1050 atomically.
     """
+    from services.idempotency_service import IdempotencyService
     _check_am_write_permissions(current_user)
-    try:
-        res = AreaManagerService.approve_branch_withdrawal(
-            uow=uow,
-            am_user_id=current_user.id,
-            request_id=payload.request_id,
-            notes=payload.notes,
-        )
-        return AmActionResponse(
+    idem_key = IdempotencyService.resolve_key(payload.idempotency_key, x_idempotency_key)
+    req_payload = {"request_id": payload.request_id, "notes": payload.notes, "action": "approve_branch_withdrawal"}
+    return IdempotencyService.execute_idempotent(
+        uow=uow,
+        key=idem_key,
+        scope="am_treasury_approve_withdrawal",
+        payload=req_payload,
+        user_id=current_user.id,
+        branch_id=current_user.branch_id,
+        response_model=AmActionResponse,
+        handler_fn=lambda: AmActionResponse(
             success=True,
-            message=res["message"],
+            message=(res := AreaManagerService.approve_branch_withdrawal(
+                uow=uow,
+                am_user_id=current_user.id,
+                request_id=payload.request_id,
+                notes=payload.notes,
+                idempotency_key=idem_key,
+            ))["message"],
             details=res,
-        )
-    except ValueError as ve:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
-    except Exception as e:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        ),
+    )
 
 
 @router.post("/reject-branch-withdrawal", response_model=AmActionResponse)
 def reject_branch_withdrawal(
     payload: RejectBranchWithdrawalRequest,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     current_user: CurrentUser = Depends(require_role(["AM", "Area Manager", "Admin", "Super Admin"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """
     Area Manager rejects a manual branch-level bank withdrawal request.
     """
+    from services.idempotency_service import IdempotencyService
     _check_am_write_permissions(current_user)
-    try:
-        res = AreaManagerService.reject_branch_withdrawal(
-            uow=uow,
-            am_user_id=current_user.id,
-            request_id=payload.request_id,
-            reason=payload.reason,
-        )
-        return AmActionResponse(
+    idem_key = IdempotencyService.resolve_key(payload.idempotency_key, x_idempotency_key)
+    req_payload = {"request_id": payload.request_id, "reason": payload.reason, "action": "reject_branch_withdrawal"}
+    return IdempotencyService.execute_idempotent(
+        uow=uow,
+        key=idem_key,
+        scope="am_treasury_reject_withdrawal",
+        payload=req_payload,
+        user_id=current_user.id,
+        branch_id=current_user.branch_id,
+        response_model=AmActionResponse,
+        handler_fn=lambda: AmActionResponse(
             success=True,
-            message=res["message"],
+            message=(res := AreaManagerService.reject_branch_withdrawal(
+                uow=uow,
+                am_user_id=current_user.id,
+                request_id=payload.request_id,
+                reason=payload.reason,
+            ))["message"],
             details=res,
-        )
-    except ValueError as ve:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
-    except Exception as e:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        ),
+    )
 
 
 @router.get("/reports/excel")

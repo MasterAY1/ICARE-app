@@ -9,6 +9,8 @@ import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_data_table.dart';
+import '../../../../core/widgets/icare_fintech_mobile_widgets.dart';
+import '../../../../core/widgets/icare_grouped_list_card.dart';
 import '../../../../core/widgets/icare_metric_card.dart';
 import '../../../../core/widgets/icare_section_header.dart';
 import '../../../../core/widgets/icare_skeleton_loader.dart';
@@ -36,6 +38,7 @@ class _UmProductAssignmentTabState
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
+    final isMobile = IcareSpacing.isMobile(context);
     final asyncMeta = ref.watch(productAssignmentMetaProvider);
 
     return asyncMeta.when(
@@ -50,9 +53,12 @@ class _UmProductAssignmentTabState
         final products = data.availableProducts;
 
         if (officers.isEmpty) {
-          return buildUmInfoCard(
+          return buildUmEmptyState(
             context,
-            'No Credit Officers found in your scope for product assignment.',
+            icon: Icons.badge_outlined,
+            mobileTitle: 'No Credit Officers',
+            desktopMessage:
+                'No Credit Officers found in your scope for product assignment.',
           );
         }
 
@@ -68,13 +74,15 @@ class _UmProductAssignmentTabState
         );
 
         return IcareCard(
-          padding: const EdgeInsets.all(20),
+          padding: EdgeInsets.all(isMobile ? 14 : 20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const IcareSectionHeader(
+              IcareSectionHeader(
                 title: 'Credit Officer Loan Product Access',
-                subtitle: 'Restrict an officer to specific loan products or leave empty to allow all active products.',
+                subtitle: isMobile
+                    ? null
+                    : 'Restrict an officer to specific loan products or leave empty to allow all active products.',
               ),
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
@@ -109,9 +117,12 @@ class _UmProductAssignmentTabState
               ),
               const SizedBox(height: 14),
               if (products.isEmpty)
-                buildUmInfoCard(
+                buildUmEmptyState(
                   context,
-                  'No active loan products are currently configured in the catalog.',
+                  icon: Icons.inventory_2_outlined,
+                  mobileTitle: 'No active loan products',
+                  desktopMessage:
+                      'No active loan products are currently configured in the catalog.',
                 )
               else ...[
                 Text(
@@ -168,6 +179,7 @@ class _UmProductAssignmentTabState
                   style: ElevatedButton.styleFrom(
                     backgroundColor: tokens.brandPrimaryDark,
                     foregroundColor: Colors.white,
+                    minimumSize: isMobile ? const Size.fromHeight(46) : null,
                     padding: const EdgeInsets.symmetric(vertical: 14),
                   ),
                   icon: const Icon(Icons.save_outlined, size: 18),
@@ -225,6 +237,7 @@ class _UmAmAssignmentsTabState extends ConsumerState<UmAmAssignmentsTab> {
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
+    final isMobile = IcareSpacing.isMobile(context);
     final asyncAm = ref.watch(amAssignmentsProvider);
 
     return asyncAm.when(
@@ -239,9 +252,12 @@ class _UmAmAssignmentsTabState extends ConsumerState<UmAmAssignmentsTab> {
         final branches = data.allBranches;
 
         if (ams.isEmpty) {
-          return buildUmInfoCard(
+          return buildUmEmptyState(
             context,
-            'No Area Managers registered yet. Provision an Area Manager under Create User first.',
+            icon: Icons.account_tree_outlined,
+            mobileTitle: 'No Area Managers yet',
+            desktopMessage:
+                'No Area Managers registered yet. Provision an Area Manager under Create User first.',
           );
         }
 
@@ -260,13 +276,15 @@ class _UmAmAssignmentsTabState extends ConsumerState<UmAmAssignmentsTab> {
         final isCompliant = count >= 5 && count <= 7;
 
         return IcareCard(
-          padding: const EdgeInsets.all(20),
+          padding: EdgeInsets.all(isMobile ? 14 : 20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const IcareSectionHeader(
+              IcareSectionHeader(
                 title: 'Area Manager Supervisory Span',
-                subtitle: 'Governance Policy: Each Area Manager supervises 5 to 7 active operational branches.',
+                subtitle: isMobile
+                    ? null
+                    : 'Governance Policy: Each Area Manager supervises 5 to 7 active operational branches.',
               ),
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
@@ -350,7 +368,12 @@ class _UmAmAssignmentsTabState extends ConsumerState<UmAmAssignmentsTab> {
               ),
               const SizedBox(height: 14),
               if (branches.isEmpty)
-                buildUmInfoCard(context, 'No active branches returned.')
+                buildUmEmptyState(
+                  context,
+                  icon: Icons.store_mall_directory_outlined,
+                  mobileTitle: 'No active branches',
+                  desktopMessage: 'No active branches returned.',
+                )
               else
                 Wrap(
                   spacing: 8,
@@ -396,6 +419,7 @@ class _UmAmAssignmentsTabState extends ConsumerState<UmAmAssignmentsTab> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: tokens.brandPrimaryDark,
                     foregroundColor: Colors.white,
+                    minimumSize: isMobile ? const Size.fromHeight(46) : null,
                     padding: const EdgeInsets.symmetric(vertical: 14),
                   ),
                   icon: const Icon(Icons.save_outlined, size: 18),
@@ -575,6 +599,8 @@ class _UmBranchClosuresTabState extends ConsumerState<UmBranchClosuresTab> {
                       style: ElevatedButton.styleFrom(
                         backgroundColor: tokens.brandPrimaryDark,
                         foregroundColor: Colors.white,
+                        minimumSize:
+                            isMobile ? const Size.fromHeight(46) : null,
                         padding: const EdgeInsets.symmetric(vertical: 14),
                       ),
                       icon: const Icon(Icons.event_busy_outlined, size: 18),
@@ -588,105 +614,159 @@ class _UmBranchClosuresTabState extends ConsumerState<UmBranchClosuresTab> {
               ),
             );
 
-            final listCard = IcareCard(
-              padding: EdgeInsets.all(isMobile ? 14 : 18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  IcareSectionHeader(
-                    title: 'Configured Closures',
-                    subtitle: '${closures.length} scheduled non-working window${closures.length == 1 ? '' : 's'}',
-                  ),
-                  const SizedBox(height: 14),
-                  if (closures.isEmpty)
-                    buildUmInfoCard(context, isMobile ? 'No closures recorded.' : 'No branch closures recorded.')
-                  else if (isStacked)
-                    Column(
-                      children: closures.map((c) {
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: IcareCard(
-                            padding: const EdgeInsets.all(12),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
+            final listCard = isMobile
+                ? IcareGroupedListCard(
+                    header: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Configured Closures',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                                color: tokens.textPrimary,
+                              ),
+                            ),
+                          ),
+                          IcareStatusBadge(
+                            label: '${closures.length}',
+                            variant: IcareBadgeVariant.neutral,
+                            showDot: false,
+                          ),
+                        ],
+                      ),
+                    ),
+                    emptyState: const IcareCompactEmptyState(
+                      icon: Icons.event_available_outlined,
+                      title: 'No closures recorded',
+                    ),
+                    children: closures.map((c) {
+                      return IcareGroupedListTile(
+                        leadingIcon: Icons.event_busy_outlined,
+                        leadingColor: tokens.warningDot,
+                        leadingBg: tokens.warningBg,
+                        title: c.reason,
+                        subtitle:
+                            '${c.startDate} to ${c.endDate} · ${c.branchName ?? 'Global'}',
+                        trailing: IconButton(
+                          tooltip: 'Delete closure',
+                          icon: Icon(
+                            Icons.delete_outline,
+                            size: 20,
+                            color: tokens.dangerDot,
+                          ),
+                          onPressed: () => _deleteClosure(c.id),
+                        ),
+                      );
+                    }).toList(),
+                  )
+                : IcareCard(
+                    padding: const EdgeInsets.all(18),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        IcareSectionHeader(
+                          title: 'Configured Closures',
+                          subtitle:
+                              '${closures.length} scheduled non-working window${closures.length == 1 ? '' : 's'}',
+                        ),
+                        const SizedBox(height: 14),
+                        if (closures.isEmpty)
+                          buildUmEmptyState(
+                            context,
+                            icon: Icons.event_available_outlined,
+                            mobileTitle: 'No closures recorded',
+                            desktopMessage: 'No branch closures recorded.',
+                          )
+                        else if (isStacked)
+                          Column(
+                            children: closures.map((c) {
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: IcareCard(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Row(
                                     children: [
-                                      Text(
-                                        c.reason,
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          color: tokens.textPrimary,
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              c.reason,
+                                              style: TextStyle(
+                                                fontWeight: FontWeight.w700,
+                                                color: tokens.textPrimary,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 3),
+                                            Text(
+                                              '${c.startDate} to ${c.endDate} • ${c.branchName ?? 'Global'}',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: tokens.textMuted,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ),
-                                      const SizedBox(height: 3),
-                                      Text(
-                                        '${c.startDate} to ${c.endDate} • ${c.branchName ?? 'Global'}',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: tokens.textMuted,
+                                      IconButton(
+                                        icon: Icon(
+                                          Icons.delete_outline,
+                                          color: tokens.dangerDot,
                                         ),
+                                        onPressed: () => _deleteClosure(c.id),
                                       ),
                                     ],
                                   ),
                                 ),
-                                IconButton(
-                                  icon: Icon(
-                                    Icons.delete_outline,
-                                    color: tokens.dangerDot,
+                              );
+                            }).toList(),
+                          )
+                        else
+                          IcareDataTable(
+                            minWidth: 500,
+                            columns: const [
+                              DataColumn(label: Text('Start Date')),
+                              DataColumn(label: Text('End Date')),
+                              DataColumn(label: Text('Reason')),
+                              DataColumn(label: Text('Branch')),
+                              DataColumn(label: Text('Action')),
+                            ],
+                            rows: closures.map((c) {
+                              return DataRow(
+                                cells: [
+                                  DataCell(Text(c.startDate)),
+                                  DataCell(Text(c.endDate)),
+                                  DataCell(Text(c.reason)),
+                                  DataCell(
+                                    IcareStatusBadge(
+                                      label: c.branchName ?? 'Global',
+                                      variant: (c.branchId == null ||
+                                              c.branchId!.isEmpty)
+                                          ? IcareBadgeVariant.info
+                                          : IcareBadgeVariant.neutral,
+                                    ),
                                   ),
-                                  onPressed: () => _deleteClosure(c.id),
-                                ),
-                              ],
-                            ),
+                                  DataCell(
+                                    IconButton(
+                                      icon: Icon(
+                                        Icons.delete_outline,
+                                        size: 18,
+                                        color: tokens.dangerDot,
+                                      ),
+                                      onPressed: () => _deleteClosure(c.id),
+                                    ),
+                                  ),
+                                ],
+                              );
+                            }).toList(),
                           ),
-                        );
-                      }).toList(),
-                    )
-                  else
-                    IcareDataTable(
-                      minWidth: 500,
-                      columns: const [
-                        DataColumn(label: Text('Start Date')),
-                        DataColumn(label: Text('End Date')),
-                        DataColumn(label: Text('Reason')),
-                        DataColumn(label: Text('Branch')),
-                        DataColumn(label: Text('Action')),
                       ],
-                      rows: closures.map((c) {
-                        return DataRow(
-                          cells: [
-                            DataCell(Text(c.startDate)),
-                            DataCell(Text(c.endDate)),
-                            DataCell(Text(c.reason)),
-                            DataCell(
-                              IcareStatusBadge(
-                                label: c.branchName ?? 'Global',
-                                variant: (c.branchId == null ||
-                                        c.branchId!.isEmpty)
-                                    ? IcareBadgeVariant.info
-                                    : IcareBadgeVariant.neutral,
-                              ),
-                            ),
-                            DataCell(
-                              IconButton(
-                                icon: Icon(
-                                  Icons.delete_outline,
-                                  size: 18,
-                                  color: tokens.dangerDot,
-                                ),
-                                onPressed: () => _deleteClosure(c.id),
-                              ),
-                            ),
-                          ],
-                        );
-                      }).toList(),
                     ),
-                ],
-              ),
-            );
+                  );
 
             if (isStacked) {
               return Column(
@@ -793,37 +873,79 @@ class _UmBranchClosuresTabState extends ConsumerState<UmBranchClosuresTab> {
   }
 
   Future<void> _deleteClosure(String closureId) async {
-    final confirm = await showIcareDialog<bool>(
+    final confirm = await showIcareAdaptiveSheet<bool>(
       context: context,
-      builder: (ctx) {
+      mobileBreakpoint: IcareSpacing.breakpointMobile,
+      fitContent: true,
+      builder: (ctx, isDialog) {
         final tokens = IcareSurfaceTokens.of(ctx);
-        return AlertDialog(
-          backgroundColor: tokens.surfaceElevated,
-          title: Text(
-            'Remove Branch Closure',
-            style: TextStyle(
-              fontWeight: FontWeight.w700,
-              color: tokens.textPrimary,
+        final bottomInset = MediaQuery.of(ctx).viewInsets.bottom;
+        return Material(
+          color: tokens.surfaceElevated,
+          borderRadius: isDialog
+              ? IcareSpacing.roundedCardMobile
+              : const BorderRadius.vertical(top: Radius.circular(20)),
+          child: Padding(
+            padding:
+                EdgeInsets.fromLTRB(18, isDialog ? 18 : 10, 18, 18 + bottomInset),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!isDialog)
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: tokens.borderStrong,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                  ),
+                Text(
+                  'Remove Branch Closure',
+                  style: TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w800,
+                    color: tokens.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Delete this custom branch closure entry?',
+                  style: TextStyle(fontSize: 13, color: tokens.textSecondary),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.of(ctx).pop(false),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(46),
+                        ),
+                        child: const Text('Cancel'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: () => Navigator.of(ctx).pop(true),
+                        style: ElevatedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(46),
+                          backgroundColor: const Color(0xFFDC2626),
+                          foregroundColor: Colors.white,
+                        ),
+                        child: const Text('Delete'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
-          content: Text(
-            'Delete this custom branch closure entry?',
-            style: TextStyle(color: tokens.textSecondary),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFDC2626),
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Delete'),
-            ),
-          ],
         );
       },
     );
@@ -904,7 +1026,6 @@ class _UmAuditLogsTabState extends ConsumerState<UmAuditLogsTab> {
         return LayoutBuilder(
           builder: (context, constraints) {
             final isMobile = IcareSpacing.isMobile(context);
-            final useMobileCards = isMobile || constraints.maxWidth < 740;
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1005,7 +1126,7 @@ class _UmAuditLogsTabState extends ConsumerState<UmAuditLogsTab> {
                                   barRods: [
                                     BarChartRodData(
                                       toY: displayModules[i].value.toDouble(),
-                                      width: isMobile ? 18 : 26,
+                                      width: 26,
                                       color: tokens.brandPrimary,
                                       borderRadius:
                                           const BorderRadius.vertical(
@@ -1024,7 +1145,7 @@ class _UmAuditLogsTabState extends ConsumerState<UmAuditLogsTab> {
                   const SizedBox(height: 12),
                 ],
                 IcareCard(
-                  padding: const EdgeInsets.all(14),
+                  padding: EdgeInsets.all(isMobile ? 12 : 14),
                   child: TextField(
                     controller: _searchCtrl,
                     onChanged: (_) => setState(() {}),
@@ -1037,53 +1158,24 @@ class _UmAuditLogsTabState extends ConsumerState<UmAuditLogsTab> {
                 ),
                 const SizedBox(height: 12),
                 if (logs.isEmpty)
-                  buildUmInfoCard(context, 'No activity audit logs recorded.')
-                else if (useMobileCards)
-                  Column(
+                  buildUmEmptyState(
+                    context,
+                    icon: Icons.receipt_long_outlined,
+                    mobileTitle: 'No activity logs',
+                    desktopMessage: 'No activity audit logs recorded.',
+                  )
+                else if (isMobile)
+                  IcareGroupedListCard(
                     children: logs.map((l) {
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: IcareCard(
-                          padding: const EdgeInsets.all(12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      l.action,
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        color: tokens.textPrimary,
-                                      ),
-                                    ),
-                                  ),
-                                  IcareStatusBadge.fromStatus(
-                                    l.status ?? 'LOGGED',
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                '${l.username} (${l.role ?? 'Staff'}) • ${l.branch ?? 'HQ'}',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: tokens.textSecondary,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                l.timestamp,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: tokens.textMuted,
-                                ),
-                              ),
-                            ],
-                          ),
+                      return IcareGroupedListTile(
+                        leadingIcon: Icons.receipt_long_outlined,
+                        leadingColor: tokens.brandPrimary,
+                        leadingBg: tokens.brandSoftBg,
+                        title: l.action,
+                        subtitle:
+                            '${l.username} (${l.role ?? 'Staff'}) · ${l.branch ?? 'HQ'} · ${l.timestamp}',
+                        trailingBadge: IcareStatusBadge.fromStatus(
+                          l.status ?? 'LOGGED',
                         ),
                       );
                     }).toList(),
@@ -1155,23 +1247,27 @@ class UmLoginHistoryTab extends ConsumerWidget {
           builder: (context, constraints) {
             final width = constraints.maxWidth;
             final isMobile = IcareSpacing.isMobile(context);
-            final useMobileCards = isMobile || width < 740;
+            final kpiGap = isMobile ? 8.0 : 12.0;
+            final halfWidth = (width - kpiGap) / 2;
+            final thirdWidth = (width - 24) / 3;
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 IcareSectionHeader(
-                  title: isMobile ? 'Login History' : 'Authentication & Login History',
+                  title: isMobile
+                      ? 'Login History'
+                      : 'Authentication & Login History',
                   subtitle: isMobile
                       ? null
                       : 'System-wide sign-in telemetry, failures, and active session audits.',
                 ),
                 const SizedBox(height: 12),
                 Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
+                  spacing: kpiGap,
+                  runSpacing: kpiGap,
                   children: [
                     SizedBox(
-                      width: useMobileCards ? width : (width - 24) / 3,
+                      width: isMobile ? halfWidth : thirdWidth,
                       child: IcareMetricCard(
                         label: 'Total Auth Events',
                         value: '${history.length}',
@@ -1180,7 +1276,7 @@ class UmLoginHistoryTab extends ConsumerWidget {
                       ),
                     ),
                     SizedBox(
-                      width: useMobileCards ? (width - 12) / 2 : (width - 24) / 3,
+                      width: isMobile ? halfWidth : thirdWidth,
                       child: IcareMetricCard(
                         label: 'Successful Logins',
                         value: '$successCount',
@@ -1190,7 +1286,7 @@ class UmLoginHistoryTab extends ConsumerWidget {
                       ),
                     ),
                     SizedBox(
-                      width: useMobileCards ? (width - 12) / 2 : (width - 24) / 3,
+                      width: isMobile ? width : thirdWidth,
                       child: IcareMetricCard(
                         label: 'Failed Attempts',
                         value: '$failedCount',
@@ -1315,70 +1411,39 @@ class UmLoginHistoryTab extends ConsumerWidget {
                   const SizedBox(height: 14),
                 ],
                 if (history.isEmpty)
-                  buildUmInfoCard(context, 'No login history recorded yet.')
-                else if (useMobileCards)
-                  Column(
+                  buildUmEmptyState(
+                    context,
+                    icon: Icons.login_outlined,
+                    mobileTitle: 'No login history yet',
+                    desktopMessage: 'No login history recorded yet.',
+                  )
+                else if (isMobile)
+                  IcareGroupedListCard(
                     children: history.map((h) {
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: IcareCard(
-                          padding: const EdgeInsets.all(12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    h.username,
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      color: tokens.textPrimary,
-                                    ),
-                                  ),
-                                  IcareStatusBadge.fromStatus(h.status),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Login: ${h.loginTime}',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: tokens.textSecondary,
-                                ),
-                              ),
-                              if ((h.ipAddress ?? '').isNotEmpty ||
-                                  (h.browser ?? '').isNotEmpty ||
-                                  (h.deviceName ?? '').isNotEmpty)
-                                Text(
-                                  [
-                                    h.ipAddress,
-                                    h.deviceName,
-                                    h.browser,
-                                    h.operatingSystem,
-                                  ]
-                                      .where(
-                                          (e) => e != null && e.trim().isNotEmpty)
-                                      .join(' · '),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    color: tokens.textMuted,
-                                  ),
-                                ),
-                              if (h.failedAttempts > 0)
-                                Text(
-                                  'Failed Attempts: ${h.failedAttempts}',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    color: tokens.dangerText,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
+                      final isOk = h.status.toUpperCase() == 'SUCCESS';
+                      final deviceParts = [
+                        h.ipAddress,
+                        h.deviceName,
+                        h.browser,
+                        h.operatingSystem,
+                      ]
+                          .where((e) => e != null && e.trim().isNotEmpty)
+                          .join(' · ');
+                      final meta = <String>[
+                        h.loginTime,
+                        if (deviceParts.isNotEmpty) deviceParts,
+                        if (h.failedAttempts > 0)
+                          'Failed: ${h.failedAttempts}',
+                      ];
+                      return IcareGroupedListTile(
+                        leadingIcon:
+                            isOk ? Icons.login_rounded : Icons.gpp_maybe_outlined,
+                        leadingColor:
+                            isOk ? tokens.successDot : tokens.dangerDot,
+                        leadingBg: isOk ? tokens.successBg : tokens.dangerBg,
+                        title: h.username,
+                        subtitle: meta.join(' · '),
+                        trailingBadge: IcareStatusBadge.fromStatus(h.status),
                       );
                     }).toList(),
                   )

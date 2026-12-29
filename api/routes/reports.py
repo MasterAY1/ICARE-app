@@ -9,7 +9,7 @@ from datetime import date, datetime
 import io
 import csv
 import pandas as pd
-from fastapi import APIRouter, Depends, Query, HTTPException, status
+from fastapi import APIRouter, Depends, Header, Query, HTTPException, status
 from fastapi.responses import StreamingResponse
 
 from database.repositories.unit_of_work import SupabaseUnitOfWork
@@ -1620,10 +1620,12 @@ def export_monthly_master_cashbook_excel(
 @router.post("/bank-reconciliation/post-bank-item")
 def post_bank_reconciliation_item(
     payload: BankItemQuickPostRequest,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     current_user: CurrentUser = Depends(get_current_user),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
     """Posts Bank Interest or Bank Charges directly to the General Ledger from Bank Reconciliation."""
+    from services.idempotency_service import IdempotencyService
     _check_bf_reconciliation_write_permission(current_user, allow_bm_bank_statement=True)
     scope_level, resolved_branch_id, _, _ = _resolve_scope_and_branches(current_user, uow, payload.branch_name)
     bid = _resolve_validated_branch_id(scope_level, resolved_branch_id, payload.branch_id, uow)
@@ -1643,11 +1645,22 @@ def post_bank_reconciliation_item(
     if norm_role == "Branch Manager" and wf_status not in ("DRAFT", "RETURNED", "RETURNED_FOR_CORRECTION", ""):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Monthly statement is submitted or locked.")
 
+    idem_key = IdempotencyService.resolve_key(payload.idempotency_key, x_idempotency_key)
     res_b = uow.client.table("branches").select("name").eq("branch_id", bid).limit(1).execute()
     b_name = res_b.data[0]["name"] if res_b.data else (payload.branch_name or current_user.branch)
 
     from services.branch_treasury_request_service import BranchTreasuryRequestService
-    try:
+    req_payload = {
+        "branch_id": bid,
+        "date": tx_date.isoformat(),
+        "entry_type": payload.entry_type,
+        "amount": payload.amount,
+        "bank_account_code": payload.bank_account_code,
+        "reason": payload.reason,
+        "reference": payload.reference,
+    }
+
+    def _run() -> Dict[str, Any]:
         tx_id = BranchTreasuryRequestService.post_bank_interest_or_charge(
             uow=uow,
             branch_id=bid,
@@ -1660,16 +1673,23 @@ def post_bank_reconciliation_item(
             actor_username=current_user.username,
             actor_role=current_user.role,
             reference=payload.reference,
+            idempotency_key=idem_key,
         )
         return {
             "success": True,
             "treasury_id": tx_id,
             "message": f"{payload.entry_type.replace('_', ' ').title()} of NGN {payload.amount:,.2f} posted to General Ledger.",
         }
-    except ValueError as ve:
-        raise HTTPException(status_code=400, detail=str(ve))
-    except Exception as ex:
-        raise HTTPException(status_code=500, detail=f"Failed to post bank entry: {ex}")
+
+    return IdempotencyService.execute_idempotent(
+        uow=uow,
+        key=idem_key,
+        scope="bank_rec_post_item",
+        payload=req_payload,
+        user_id=current_user.id,
+        branch_id=bid,
+        handler_fn=_run,
+    )
 
 
 @router.get("/fiscal-year-close/status")

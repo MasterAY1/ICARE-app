@@ -812,6 +812,7 @@ class ReportsApiService {
     required String date,
     required String entryType, // BANK_INTEREST | BANK_CHARGES
     required double amount,
+    required String idempotencyKey,
     String? bankAccountCode,
     required String reason,
     String? reference,
@@ -824,10 +825,12 @@ class ReportsApiService {
         'date': date,
         'entry_type': entryType,
         'amount': amount,
+        'idempotency_key': idempotencyKey,
         if (bankAccountCode != null && bankAccountCode.isNotEmpty) 'bank_account_code': bankAccountCode,
         'reason': reason,
         if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
       },
+      options: Options(headers: {'X-Idempotency-Key': idempotencyKey}),
     );
     return response.data as Map<String, dynamic>;
   }

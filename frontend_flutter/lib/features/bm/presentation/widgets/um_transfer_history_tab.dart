@@ -3,10 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
-import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_data_table.dart';
+import '../../../../core/widgets/icare_grouped_list_card.dart';
 import '../../../../core/widgets/icare_section_header.dart';
 import '../../../../core/widgets/icare_skeleton_loader.dart';
+import '../../../../core/widgets/icare_status_badge.dart';
 import '../../../hr/data/hr_api_service.dart';
 import 'um_shared_widgets.dart';
 
@@ -54,13 +55,14 @@ class _UmTransferHistoryTabState extends ConsumerState<UmTransferHistoryTab> {
           builder: (context, constraints) {
             final width = constraints.maxWidth;
             final isMobile = IcareSpacing.isMobile(context);
-            final useMobileCards = isMobile || width < 720;
 
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 IcareSectionHeader(
-                  title: isMobile ? 'Transfer History' : 'Branch & Role Transfer History',
+                  title: isMobile
+                      ? 'Transfer History'
+                      : 'Branch & Role Transfer History',
                   subtitle: isMobile
                       ? null
                       : 'Immutable workforce posting and role movement ledger.',
@@ -81,68 +83,39 @@ class _UmTransferHistoryTabState extends ConsumerState<UmTransferHistoryTab> {
                 ),
                 const SizedBox(height: 14),
                 if (filtered.isEmpty)
-                  buildUmInfoCard(
+                  buildUmEmptyState(
                     context,
-                    isMobile
-                        ? 'No transfer records.'
-                        : (items.isEmpty
-                            ? 'No branch postings or role transfers have been recorded yet.'
-                            : 'No transfer records match your current search.'),
+                    icon: Icons.compare_arrows_rounded,
+                    mobileTitle: 'No transfer records',
+                    desktopMessage: items.isEmpty
+                        ? 'No branch postings or role transfers have been recorded yet.'
+                        : 'No transfer records match your current search.',
                   )
-                else if (useMobileCards)
-                  Column(
+                else if (isMobile)
+                  IcareGroupedListCard(
                     children: filtered.map((t) {
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: IcareCard(
-                          padding: const EdgeInsets.all(12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '${t.fullName} (@${t.username})',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  color: tokens.textPrimary,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Branch: ${t.fromBranchName} -> ${t.toBranchName}',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: tokens.textSecondary,
-                                ),
-                              ),
-                              if ((t.fromRole ?? '') != (t.toRole ?? '') &&
-                                  (t.toRole ?? '').isNotEmpty)
-                                Text(
-                                  'Role: ${t.fromRole ?? '-'} -> ${t.toRole ?? '-'}',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: tokens.textSecondary,
-                                  ),
-                                ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Effective ${t.effectiveDate} · By ${t.transferredByName}',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: tokens.textMuted,
-                                ),
-                              ),
-                              if (t.reason.isNotEmpty) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  'Reason: ${t.reason}',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    color: tokens.textMuted,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
+                      final roleChanged = (t.fromRole ?? '') != (t.toRole ?? '') &&
+                          (t.toRole ?? '').isNotEmpty;
+                      final parts = <String>[
+                        '${t.fromBranchName} -> ${t.toBranchName}',
+                        if (roleChanged) '${t.fromRole ?? '-'} -> ${t.toRole}',
+                        t.effectiveDate,
+                        if (t.reason.isNotEmpty) t.reason,
+                      ];
+                      return IcareGroupedListTile(
+                        monogramText: umInitials(
+                          t.fullName.isNotEmpty ? t.fullName : t.username,
+                        ),
+                        leadingColor: tokens.brandPrimary,
+                        leadingBg: tokens.brandSoftBg,
+                        title: t.fullName.isNotEmpty ? t.fullName : t.username,
+                        subtitle: parts.join(' · '),
+                        trailingBadge: IcareStatusBadge(
+                          label: roleChanged ? 'Role + Branch' : 'Transfer',
+                          variant: roleChanged
+                              ? IcareBadgeVariant.info
+                              : IcareBadgeVariant.neutral,
+                          showDot: false,
                         ),
                       );
                     }).toList(),

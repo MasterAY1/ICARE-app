@@ -173,7 +173,7 @@ class TestCoCashbookProjectionBuilder(unittest.TestCase):
         # Finance Daily 60D loan: Principal = 100k, Gap Fee = 2k, Active Credit = 98k, Markup = 11k
         entries = [
             {
-                "account_code": "1000",
+                "account_code": "1050",
                 "side": "Credit",
                 "amount": 100000.0,
                 "financial_transactions": {
@@ -240,6 +240,44 @@ class TestCoCashbookProjectionBuilder(unittest.TestCase):
         self.assertEqual(result["total_inflows"], 111000.0)
         self.assertEqual(result["total_outflows"], 111000.0)
         self.assertEqual(result["closing_balance"], 0.0)
+
+    def test_vault_cash_loan_disbursed_from_account_1000_does_not_inflate_bank_withdrawal(self):
+        # Vault-funded Finance loan (CR 1000): must NOT add phantom bank_withdrawal
+        entries = [
+            {
+                "account_code": "1000",
+                "side": "Credit",
+                "amount": 100000.0,
+                "financial_transactions": {
+                    "event_id": "ev-vault-disb",
+                    "officer_id": "off-01",
+                    "posting_date": "2026-10-19",
+                    "event_store": {
+                        "event_type": "LoanDisbursed",
+                        "payload": {
+                            "amount": 100000.0,
+                            "active_credit": 99000.0,
+                            "product_type": "Weekly 12 Weeks Finance",
+                            "repayment_cycle": "Weekly",
+                            "duration": 12,
+                            "product_category": "Finance",
+                            "narration": "Vault-funded Weekly 12W Loan",
+                        },
+                    },
+                },
+            },
+        ]
+        self.mock_uow.client.table().select().eq().eq().eq().execute().data = entries
+
+        result = CoCashbookProjectionBuilder.rebuild_co_projection(
+            self.mock_uow, "branch-01", "off-01", date(2026, 10, 19)
+        )
+
+        self.assertEqual(result["bank_withdrawal"], 0.0)
+        self.assertEqual(result["disb_12w"], 100000.0)
+        self.assertEqual(result["total_inflows"], 0.0)
+        self.assertEqual(result["total_outflows"], 100000.0)
+        self.assertEqual(result["closing_balance"], -100000.0)
 
     def test_misc_savings_and_misc_fee_route_into_savings_deposit(self):
         entries = [

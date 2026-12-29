@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/errors/app_error_formatter.dart';
+import '../../../../core/theme/icare_motion.dart';
+import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/widgets/icare_card.dart';
+import '../../../../core/widgets/icare_fintech_mobile_widgets.dart';
+import '../../../../core/widgets/icare_grouped_list_card.dart';
 import '../../../../core/widgets/icare_section_header.dart';
 import '../../../../core/widgets/icare_skeleton_loader.dart';
 import '../../data/datasources/audit_api_service.dart';
@@ -38,29 +42,34 @@ class _AuditExplorerTabState extends ConsumerState<AuditExplorerTab> {
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
+    final isMobile = IcareSpacing.isMobile(context);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const IcareSectionHeader(
-          title: '360° Universal Search & Loan Lifecycle Timeline',
-          subtitle: 'Cross-system forensic lookup by client code, member name, loan number, officer, or receipt reference.',
+        IcareSectionHeader(
+          title: isMobile
+              ? '360° Search & Timeline'
+              : '360° Universal Search & Loan Lifecycle Timeline',
+          subtitle: isMobile
+              ? null
+              : 'Cross-system forensic lookup by client code, member name, loan number, officer, or receipt reference.',
         ),
         const SizedBox(height: 12),
         IcareCard(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.all(isMobile ? 12 : 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               LayoutBuilder(
                 builder: (context, constraints) {
-                  final isMobile = constraints.maxWidth < 680;
                   final input = TextField(
                     controller: _searchCtrl,
                     onChanged: (_) => setState(() {}),
                     onSubmitted: (_) => _executeSearch(),
                     decoration: auditInputDecoration(
                       context,
-                      label: 'Forensic Search Query',
+                      label: isMobile ? 'Search Query' : 'Forensic Search Query',
                       hint: 'e.g. OGI-12-005, Adewale, REF-00382',
                       prefixIcon: const Icon(Icons.search, size: 18),
                       suffixIcon: _searchCtrl.text.isNotEmpty
@@ -82,9 +91,10 @@ class _AuditExplorerTabState extends ConsumerState<AuditExplorerTab> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: tokens.brandPrimaryDark,
                       foregroundColor: Colors.white,
+                      minimumSize: Size(0, isMobile ? 46 : 44),
                       padding: const EdgeInsets.symmetric(
                         horizontal: 18,
-                        vertical: 14,
+                        vertical: 12,
                       ),
                     ),
                     icon: _loading
@@ -98,7 +108,9 @@ class _AuditExplorerTabState extends ConsumerState<AuditExplorerTab> {
                           )
                         : const Icon(Icons.travel_explore, size: 18),
                     label: Text(
-                      _loading ? 'Searching...' : 'Search Sub-Systems',
+                      _loading
+                          ? 'Searching...'
+                          : (isMobile ? 'Search' : 'Search Sub-Systems'),
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                   );
@@ -122,24 +134,34 @@ class _AuditExplorerTabState extends ConsumerState<AuditExplorerTab> {
                 },
               ),
               const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    'Examples:',
-                    style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
-                  ),
-                  for (final tag in const ['Disbursement', 'Withdrawal', 'Repayment'])
-                    ActionChip(
-                      label: Text(tag),
-                      onPressed: () {
-                        _searchCtrl.text = tag;
-                        _executeSearch();
-                      },
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    Text(
+                      'Examples:',
+                      style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
                     ),
-                ],
+                    const SizedBox(width: 8),
+                    for (final tag in const [
+                      'Disbursement',
+                      'Withdrawal',
+                      'Repayment'
+                    ]) ...[
+                      ActionChip(
+                        label: Text(tag),
+                        onPressed: () {
+                          IcareFluidMotion.lightImpactHaptic(
+                            !IcareFluidMotion.isReduced(context),
+                          );
+                          _searchCtrl.text = tag;
+                          _executeSearch();
+                        },
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                  ],
+                ),
               ),
             ],
           ),
@@ -154,17 +176,19 @@ class _AuditExplorerTabState extends ConsumerState<AuditExplorerTab> {
         else if (_loading)
           const IcareTableSkeleton(rowCount: 6, hasFilterBar: false)
         else if (_result != null)
-          _buildResults(tokens),
+          _buildResults(tokens, isMobile),
       ],
     );
   }
 
-  Widget _buildResults(IcareSurfaceTokens tokens) {
+  Widget _buildResults(IcareSurfaceTokens tokens, bool isMobile) {
     final res = _result!;
     if (!res.found) {
       return buildAuditEmptyCard(
         context,
-        'No records matched "${res.query}" within your branch scope.',
+        isMobile
+            ? 'No matching records found'
+            : 'No records matched "${res.query}" within your branch scope.',
       );
     }
 
@@ -174,15 +198,22 @@ class _AuditExplorerTabState extends ConsumerState<AuditExplorerTab> {
         IcareCard(
           topAccentColor: tokens.successDot,
           backgroundColor: tokens.successBg,
+          padding: EdgeInsets.symmetric(
+            horizontal: isMobile ? 12 : 16,
+            vertical: isMobile ? 10 : 14,
+          ),
           child: Row(
             children: [
-              Icon(Icons.check_circle_outline, color: tokens.successDot),
+              Icon(Icons.check_circle_outline, color: tokens.successDot, size: 18),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'Matched records for "${res.query}" across core sub-systems.',
+                  isMobile
+                      ? 'Results for "${res.query}"'
+                      : 'Matched records for "${res.query}" across core sub-systems.',
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
+                    fontSize: isMobile ? 12.5 : 13.5,
                     color: tokens.successText,
                   ),
                 ),
@@ -211,7 +242,7 @@ class _AuditExplorerTabState extends ConsumerState<AuditExplorerTab> {
             ],
           ),
           const SizedBox(height: 10),
-          _buildTimelineAccordion(res.loans, tokens),
+          _buildTimelineAccordion(res.loans, tokens, isMobile),
           const SizedBox(height: 18),
         ],
         if (res.repayments.isNotEmpty) ...[
@@ -338,75 +369,96 @@ class _AuditExplorerTabState extends ConsumerState<AuditExplorerTab> {
   Widget _buildTimelineAccordion(
     List<Map<String, dynamic>> loans,
     IcareSurfaceTokens tokens,
+    bool isMobile,
   ) {
-    return IcareCard(
-      padding: EdgeInsets.zero,
-      child: ExpansionTile(
-        title: Text(
-          'Inspect Loan Lifecycle Audit Timelines',
-          style: TextStyle(
-            fontSize: 13.5,
-            fontWeight: FontWeight.w700,
-            color: tokens.textPrimary,
+    final tile = Theme(
+      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+      child: Material(
+        type: MaterialType.transparency,
+        child: ExpansionTile(
+          title: Text(
+            isMobile
+                ? 'Loan Lifecycle Timelines'
+                : 'Inspect Loan Lifecycle Audit Timelines',
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+              color: tokens.textPrimary,
+            ),
           ),
-        ),
-        children: loans.take(5).map((l) {
-          final raw = l['_raw_record'] as Map<String, dynamic>? ?? {};
-          final lid = (raw['loan_id'] ?? raw['id'] ?? '').toString();
-          final label =
-              '${l['Loan Number'] ?? 'Loan'} — ${l['Client Name'] ?? ''} (${l['Principal'] ?? ''})';
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        label,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: tokens.textPrimary,
+          children: loans.take(5).map((l) {
+            final raw = l['_raw_record'] as Map<String, dynamic>? ?? {};
+            final lid = (raw['loan_id'] ?? raw['id'] ?? '').toString();
+            final label =
+                '${l['Loan Number'] ?? 'Loan'} — ${l['Client Name'] ?? ''} (${l['Principal'] ?? ''})';
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: tokens.textPrimary,
+                          ),
                         ),
                       ),
-                    ),
-                    TextButton.icon(
-                      icon: const Icon(Icons.timeline, size: 16),
-                      label: const Text('Load Timeline'),
-                      onPressed: lid.isEmpty ? null : () => _loadTimeline(lid),
-                    ),
+                      TextButton.icon(
+                        icon: const Icon(Icons.timeline, size: 16),
+                        label: const Text('Timeline'),
+                        onPressed: lid.isEmpty ? null : () => _loadTimeline(lid),
+                      ),
+                    ],
+                  ),
+                  if (_timelineLoanId == lid) ...[
+                    if (_loadingTimeline)
+                      const Padding(
+                        padding: EdgeInsets.all(8),
+                        child:
+                            IcareTableSkeleton(rowCount: 3, hasFilterBar: false),
+                      )
+                    else if (_timelineError != null)
+                      buildAuditErrorCard(context, _timelineError)
+                    else if (_timelineRows != null && _timelineRows!.isNotEmpty)
+                      buildAuditDataDisplay(
+                        context,
+                        forceCardView: false,
+                        records: _timelineRows!,
+                        columns: _timelineRows!.first.keys.toList(),
+                      )
+                    else if (isMobile)
+                      const IcareCompactEmptyState(
+                        icon: Icons.timeline_outlined,
+                        title: 'No timeline events',
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                      )
+                    else
+                      Text(
+                        'No lifecycle timeline events recorded.',
+                        style: TextStyle(fontSize: 12, color: tokens.textMuted),
+                      ),
                   ],
-                ),
-                if (_timelineLoanId == lid) ...[
-                  if (_loadingTimeline)
-                    const Padding(
-                      padding: EdgeInsets.all(8),
-                      child: IcareTableSkeleton(rowCount: 3, hasFilterBar: false),
-                    )
-                  else if (_timelineError != null)
-                    buildAuditErrorCard(context, _timelineError)
-                  else if (_timelineRows != null && _timelineRows!.isNotEmpty)
-                    buildAuditDataDisplay(
-                      context,
-                      forceCardView: false,
-                      records: _timelineRows!,
-                      columns: _timelineRows!.first.keys.toList(),
-                    )
-                  else
-                    Text(
-                      'No lifecycle timeline events recorded.',
-                      style: TextStyle(fontSize: 12, color: tokens.textMuted),
-                    ),
+                  Divider(
+                    color: tokens.borderSubtle.withValues(alpha: 0.7),
+                    height: 16,
+                  ),
                 ],
-                Divider(color: tokens.borderSubtle),
-              ],
-            ),
-          );
-        }).toList(),
+              ),
+            );
+          }).toList(),
+        ),
       ),
     );
+
+    if (isMobile) {
+      return IcareGroupedListCard(children: [tile]);
+    }
+    return IcareCard(padding: EdgeInsets.zero, child: tile);
   }
 
   Future<void> _executeSearch() async {

@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/auth/auth_controller.dart';
 import '../../../../core/network/api_client.dart';
 import '../models/master_cashbook_models.dart';
 
@@ -9,6 +10,7 @@ final masterCashbookApiServiceProvider = Provider<MasterCashbookApiService>((ref
 });
 
 final treasuryCategoriesCatalogProvider = FutureProvider<TreasuryCategoriesCatalog>((ref) async {
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(masterCashbookApiServiceProvider);
   try {
     return await api.getExpenseCategories();
@@ -31,6 +33,7 @@ class MasterCashbookApiService {
     final response = await _apiClient.get(
       '/api/v1/bm/cashbook/daily',
       queryParameters: queryParams,
+      options: Options(extra: {'bypass_offline_cache': true}),
     );
     return MasterCashbookDailyData.fromJson(response.data as Map<String, dynamic>);
   }
@@ -41,66 +44,13 @@ class MasterCashbookApiService {
     return TreasuryCategoriesCatalog.fromJson(response.data as Map<String, dynamic>);
   }
 
-  /// Post explicit append-only Vault-to-Bank cash deposit
-  Future<Map<String, dynamic>> postBankDeposit({
-    required String date,
-    required double amount,
-    required String reason,
-    String? officer,
-    String? reference,
-    String? branch,
-    String? bankAccountCode,
-  }) async {
-    final queryParams = <String, dynamic>{};
-    if (branch != null && branch.isNotEmpty) queryParams['branch'] = branch;
-    final response = await _apiClient.post(
-      '/api/v1/bm/cashbook/treasury/bank-deposit',
-      queryParameters: queryParams.isNotEmpty ? queryParams : null,
-      data: {
-        'date': date,
-        'amount': amount,
-        'reason': reason,
-        if (officer != null && officer.isNotEmpty) 'officer': officer,
-        if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
-        if (bankAccountCode != null && bankAccountCode.isNotEmpty) 'bank_account_code': bankAccountCode,
-      },
-    );
-    return response.data as Map<String, dynamic>;
-  }
-
-  /// Post BM-authorized local physical field cash expense
-  Future<Map<String, dynamic>> postCashExpense({
-    required String date,
-    required double amount,
-    required String reason,
-    String? officer,
-    String? reference,
-    String? branch,
-    String? subAccountCode,
-  }) async {
-    final queryParams = <String, dynamic>{};
-    if (branch != null && branch.isNotEmpty) queryParams['branch'] = branch;
-    final response = await _apiClient.post(
-      '/api/v1/bm/cashbook/treasury/cash-expense',
-      queryParameters: queryParams.isNotEmpty ? queryParams : null,
-      data: {
-        'date': date,
-        'amount': amount,
-        'reason': reason,
-        if (officer != null && officer.isNotEmpty) 'officer': officer,
-        if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
-        if (subAccountCode != null && subAccountCode.isNotEmpty) 'sub_account_code': subAccountCode,
-      },
-    );
-    return response.data as Map<String, dynamic>;
-  }
-
   /// Record explicit bank funding received (HO Main, HO Asset, Branch Office, Other Area, Internal Fund)
   Future<Map<String, dynamic>> postBankFundingIn({
     required String date,
     required String sourceType,
     required double amount,
     required String reason,
+    required String idempotencyKey,
     String? reference,
     String? branch,
     String? bankAccountCode,
@@ -115,9 +65,11 @@ class MasterCashbookApiService {
         'source_type': sourceType,
         'amount': amount,
         'reason': reason,
+        'idempotency_key': idempotencyKey,
         if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
         if (bankAccountCode != null && bankAccountCode.isNotEmpty) 'bank_account_code': bankAccountCode,
       },
+      options: Options(headers: {'X-Idempotency-Key': idempotencyKey}),
     );
     return response.data as Map<String, dynamic>;
   }
@@ -128,6 +80,7 @@ class MasterCashbookApiService {
     required String category,
     required double amount,
     required String reason,
+    required String idempotencyKey,
     String? beneficiary,
     String? reference,
     String? branch,
@@ -144,11 +97,13 @@ class MasterCashbookApiService {
         'category': category,
         'amount': amount,
         'reason': reason,
+        'idempotency_key': idempotencyKey,
         if (beneficiary != null && beneficiary.trim().isNotEmpty) 'beneficiary': beneficiary.trim(),
         if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
         if (subAccountCode != null && subAccountCode.isNotEmpty) 'sub_account_code': subAccountCode,
         if (bankAccountCode != null && bankAccountCode.isNotEmpty) 'bank_account_code': bankAccountCode,
       },
+      options: Options(headers: {'X-Idempotency-Key': idempotencyKey}),
     );
     return response.data as Map<String, dynamic>;
   }
@@ -156,6 +111,7 @@ class MasterCashbookApiService {
   /// Approve pending CO local field cash expense request
   Future<Map<String, dynamic>> approveCoCashExpense({
     required String requestId,
+    required String idempotencyKey,
     String? notes,
     String? branch,
   }) async {
@@ -166,8 +122,10 @@ class MasterCashbookApiService {
       queryParameters: queryParams.isNotEmpty ? queryParams : null,
       data: {
         'request_id': requestId,
+        'idempotency_key': idempotencyKey,
         if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
       },
+      options: Options(headers: {'X-Idempotency-Key': idempotencyKey}),
     );
     return response.data as Map<String, dynamic>;
   }
@@ -176,6 +134,7 @@ class MasterCashbookApiService {
   Future<Map<String, dynamic>> rejectCoCashExpense({
     required String requestId,
     required String notes,
+    required String idempotencyKey,
     String? branch,
   }) async {
     final queryParams = <String, dynamic>{};
@@ -186,7 +145,9 @@ class MasterCashbookApiService {
       data: {
         'request_id': requestId,
         'notes': notes.trim(),
+        'idempotency_key': idempotencyKey,
       },
+      options: Options(headers: {'X-Idempotency-Key': idempotencyKey}),
     );
     return response.data as Map<String, dynamic>;
   }
@@ -208,6 +169,7 @@ class MasterCashbookApiService {
   /// Execute EOD Day Close to advance operational date
   Future<Map<String, dynamic>> executeEodClose(
     String date, {
+    required String idempotencyKey,
     String? reasonTag,
     String? notes,
   }) async {
@@ -215,9 +177,11 @@ class MasterCashbookApiService {
       '/api/v1/bm/cashbook/eod-close',
       data: {
         'date': date,
+        'idempotency_key': idempotencyKey,
         if (reasonTag != null && reasonTag.isNotEmpty) 'reason_tag': reasonTag,
         if (notes != null && notes.isNotEmpty) 'notes': notes,
       },
+      options: Options(headers: {'X-Idempotency-Key': idempotencyKey}),
     );
     return response.data as Map<String, dynamic>;
   }
@@ -238,31 +202,45 @@ class MasterCashbookApiService {
   }
 
   /// Approve pending reversal request
-  Future<Map<String, dynamic>> approveReversal(String requestId) async {
+  Future<Map<String, dynamic>> approveReversal(
+    String requestId, {
+    required String idempotencyKey,
+  }) async {
     final response = await _apiClient.post(
       '/api/v1/bm/cashbook/reversals/approve',
-      data: {'request_id': requestId},
+      data: {'request_id': requestId, 'idempotency_key': idempotencyKey},
+      options: Options(headers: {'X-Idempotency-Key': idempotencyKey}),
     );
     return response.data as Map<String, dynamic>;
   }
 
   /// Reject pending reversal request
-  Future<Map<String, dynamic>> rejectReversal(String requestId) async {
+  Future<Map<String, dynamic>> rejectReversal(
+    String requestId, {
+    required String idempotencyKey,
+  }) async {
     final response = await _apiClient.post(
       '/api/v1/bm/cashbook/reversals/reject',
-      data: {'request_id': requestId},
+      data: {'request_id': requestId, 'idempotency_key': idempotencyKey},
+      options: Options(headers: {'X-Idempotency-Key': idempotencyKey}),
     );
     return response.data as Map<String, dynamic>;
   }
 
   /// Submit branch treasury reversal request
-  Future<Map<String, dynamic>> flagTreasuryReversal(String transactionId, String reason) async {
+  Future<Map<String, dynamic>> flagTreasuryReversal(
+    String transactionId,
+    String reason, {
+    required String idempotencyKey,
+  }) async {
     final response = await _apiClient.post(
       '/api/v1/bm/cashbook/reversals/flag-treasury',
       data: {
         'transaction_id': transactionId,
         'reason': reason,
+        'idempotency_key': idempotencyKey,
       },
+      options: Options(headers: {'X-Idempotency-Key': idempotencyKey}),
     );
     return response.data as Map<String, dynamic>;
   }

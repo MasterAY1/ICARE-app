@@ -29,11 +29,13 @@ import 'package:frontend_flutter/core/theme/icare_motion.dart';
 final loanOriginationTabProvider = StateProvider<String>((ref) => 'Client Registration');
 
 final originationGroupsProvider = FutureProvider<List<dynamic>>((ref) async {
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(coApiServiceProvider);
   return api.getOriginationGroups();
 });
 
 final pendingDisbursementsProvider = FutureProvider<Map<String, dynamic>>((ref) async {
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(coApiServiceProvider);
   return api.getPendingDisbursements();
 });

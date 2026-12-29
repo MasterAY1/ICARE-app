@@ -40,7 +40,7 @@ class CorrectionService:
         return raw
 
     @staticmethod
-    def request_correction(uow: SupabaseUnitOfWork, record_id: str, record_type: str, reason: str, requested_by: str, branch_id: str = None) -> str:
+    def request_correction(uow: SupabaseUnitOfWork, record_id: str, record_type: str, reason: str, requested_by: str, branch_id: str = None, idempotency_key: Optional[str] = None) -> str:
         """
         Creates a pending correction request (BR-ERR-001).
         Enforces idempotency: blocks duplicate requests if a pending, processing, or approved request exists.
@@ -99,6 +99,8 @@ class CorrectionService:
             "created_at": datetime.now().isoformat(),
             "updated_at": datetime.now().isoformat()
         }
+        if idempotency_key and str(idempotency_key).strip():
+            record["idempotency_key"] = str(idempotency_key).strip()
         uow.client.table("correction_requests").insert(record).execute()
         return req_id
 

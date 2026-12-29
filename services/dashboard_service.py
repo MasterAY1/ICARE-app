@@ -1025,47 +1025,111 @@ class DashboardService:
                 return cp
             try:
                 p_date_str = target_date.isoformat()
+                from database.query_utils import fetch_all_paginated
                 from services.business_date_service import BusinessDateService
+                closures = BusinessDateService.get_branch_closures(uow, branch_id)
+                target_is_work, _ = BusinessDateService.is_working_day(target_date, custom_closures=closures)
                 is_open, _ = BusinessDateService.is_operational_open(uow, branch_id, target_date)
-                mb = MasterCashbookProjectionBuilder.rebuild_master_projection(uow, branch_id, target_date) if is_open else None
+
+                # Authoritative Vault Cash (Account 1000) cumulative net balance & daily movement
+                acct_1000_net = 0.0
+                acct_1000_today_in = 0.0
+                acct_1000_today_out = 0.0
+                has_acct_1000_rows = False
+                try:
+                    q_1000 = uow.client.table("financial_ledger_entries") \
+                        .select("amount, side, financial_transactions!inner(posting_date)") \
+                        .eq("branch_id", branch_id) \
+                        .eq("account_code", "1000") \
+                        .lte("financial_transactions.posting_date", p_date_str)
+                    rows_1000 = q_1000.execute().data or [] if hasattr(q_1000, "assert_called") else fetch_all_paginated(q_1000)
+                    if rows_1000:
+                        has_acct_1000_rows = True
+                    for r_v in (rows_1000 or []):
+                        amt_v = float(r_v.get("amount") or 0.0)
+                        side_v = str(r_v.get("side") or "").strip().lower()
+                        ft_info = r_v.get("financial_transactions") or {}
+                        pd_str = str(ft_info.get("posting_date") or "")[:10] if isinstance(ft_info, dict) else ""
+                        if side_v == "debit":
+                            acct_1000_net += amt_v
+                            if pd_str == p_date_str:
+                                acct_1000_today_in += amt_v
+                        else:
+                            acct_1000_net -= amt_v
+                            if pd_str == p_date_str:
+                                acct_1000_today_out += amt_v
+                    acct_1000_net = round(acct_1000_net, 2)
+                except Exception:
+                    acct_1000_net = 0.0
+
+                mb = MasterCashbookProjectionBuilder.rebuild_master_projection(uow, branch_id, target_date) if (is_open and target_is_work) else None
                 if not mb:
                     res_mc = uow.client.table("master_cashbook").select("*").eq("branch_id", branch_id).eq("date", p_date_str).execute()
                     if res_mc.data:
                         mb = res_mc.data[0]
-                    else:
+                    elif target_is_work:
                         mb = MasterCashbookProjectionBuilder.rebuild_master_projection(uow, branch_id, target_date)
-                if mb:
-                    op_bal = float(mb.get("opening_balance") or 0.0)
-                    tot_left = float(mb.get("total_inflows") or 0.0)
-                    today_in = max(0.0, round(tot_left - op_bal, 2))
-                    c_out = float(mb.get("total_outflows") or 0.0)
-                    cl_bal = float(mb.get("closing_balance") or 0.0)
-                    diff = abs(round(op_bal + today_in - c_out - cl_bal, 2))
-                    bank_bal = 0.0
-                    try:
-                        from database.query_utils import fetch_all_paginated
-                        q_bk = uow.client.table("financial_ledger_entries") \
-                            .select("amount, side, financial_transactions!inner(posting_date)") \
+                    else:
+                        # Non-working day: read most recent prior row without creating ghost Open rows
+                        res_prior = uow.client.table("master_cashbook").select("*") \
                             .eq("branch_id", branch_id) \
-                            .in_("account_code", ["1050", "1051", "1052"]) \
-                            .lte("financial_transactions.posting_date", p_date_str)
-                        bk_rows = q_bk.execute().data or [] if hasattr(q_bk, "assert_called") else fetch_all_paginated(q_bk)
-                        for r_b in (bk_rows or []):
-                            amt_b = float(r_b.get("amount") or 0.0)
-                            bank_bal += amt_b if str(r_b.get("side") or "").strip().lower() == "debit" else -amt_b
-                        bank_bal = round(bank_bal, 2)
-                    except Exception:
-                        bank_bal = 0.0
+                            .lt("date", p_date_str) \
+                            .order("date", desc=True) \
+                            .limit(1) \
+                            .execute()
+                        if res_prior.data:
+                            mb = res_prior.data[0]
+
+                bank_bal = 0.0
+                try:
+                    q_bk = uow.client.table("financial_ledger_entries") \
+                        .select("amount, side, financial_transactions!inner(posting_date)") \
+                        .eq("branch_id", branch_id) \
+                        .in_("account_code", ["1050", "1051", "1052"]) \
+                        .lte("financial_transactions.posting_date", p_date_str)
+                    bk_rows = q_bk.execute().data or [] if hasattr(q_bk, "assert_called") else fetch_all_paginated(q_bk)
+                    for r_b in (bk_rows or []):
+                        amt_b = float(r_b.get("amount") or 0.0)
+                        bank_bal += amt_b if str(r_b.get("side") or "").strip().lower() == "debit" else -amt_b
+                    bank_bal = round(bank_bal, 2)
+                except Exception:
+                    bank_bal = 0.0
+
+                if mb:
+                    mb_is_same_day = str(mb.get("date") or "")[:10] == p_date_str
+                    op_bal = float(mb.get("opening_balance") or 0.0) if mb_is_same_day else float(mb.get("closing_balance") or acct_1000_net)
+                    tot_left = float(mb.get("total_inflows") or 0.0)
+                    today_in = max(0.0, round(tot_left - op_bal, 2)) if mb_is_same_day else round(acct_1000_today_in, 2)
+                    c_out = float(mb.get("total_outflows") or 0.0) if mb_is_same_day else round(acct_1000_today_out, 2)
+                    mb_closing = float(mb.get("closing_balance") or 0.0)
+                    # Rule 1: Authoritative Vault Cash comes from Account 1000
+                    cl_bal = acct_1000_net if (has_acct_1000_rows or not is_open) else mb_closing
+                    if has_acct_1000_rows:
+                        diff = abs(round(mb_closing - acct_1000_net, 2))
+                    else:
+                        diff = abs(round(mb_closing - acct_1000_net, 2)) if mb_closing != 0.0 else 0.0
                     return {
                         "opening_balance": op_bal,
                         "cash_in": today_in,
                         "cash_out": c_out,
-                        "bank_deposit": float(mb.get("bank_deposit") or 0.0),
-                        "bank_withdrawal": float(mb.get("bank_withdrawal") or 0.0),
+                        "bank_deposit": float(mb.get("bank_deposit") or 0.0) if mb_is_same_day else 0.0,
+                        "bank_withdrawal": float(mb.get("bank_withdrawal") or 0.0) if mb_is_same_day else 0.0,
                         "closing_balance": cl_bal,
                         "bank_balance": bank_bal,
-                        "status": "Balanced" if diff == 0.0 else "Unbalanced",
+                        "status": "Balanced" if diff < 0.01 else "Unbalanced",
                         "difference": diff
+                    }
+                if has_acct_1000_rows or bank_bal != 0.0:
+                    return {
+                        "opening_balance": round(acct_1000_net - acct_1000_today_in + acct_1000_today_out, 2),
+                        "cash_in": round(acct_1000_today_in, 2),
+                        "cash_out": round(acct_1000_today_out, 2),
+                        "bank_deposit": 0.0,
+                        "bank_withdrawal": 0.0,
+                        "closing_balance": acct_1000_net,
+                        "bank_balance": bank_bal,
+                        "status": "Balanced",
+                        "difference": 0.0
                     }
             except Exception:
                 pass

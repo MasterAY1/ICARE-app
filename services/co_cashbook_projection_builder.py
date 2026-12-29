@@ -336,21 +336,27 @@ class CoCashbookProjectionBuilder:
                     if is_asset:
                         asset_credit_sales += orig_amt
                         asset_loan_principal += orig_amt
-                    else:
+                        disb_val = act_cr
+                    elif acc in BANK_ACCOUNT_CODES:
                         bank_withdrawal += orig_amt
                         finance_loan_principal += orig_amt
+                        disb_val = act_cr
+                    else:
+                        # Vault-funded Finance loan (Account 1000): no bank withdrawal occurred
+                        finance_loan_principal += orig_amt
+                        disb_val = amount
 
                     bucket = CoCashbookProjectionBuilder._classify_loan_product(p_type or p_narr, cycle, duration)
                     if bucket == "120d":
-                        daily_active_120d += act_cr
+                        daily_active_120d += disb_val
                     elif bucket == "60d":
-                        daily_active_60d += act_cr
+                        daily_active_60d += disb_val
                     elif bucket == "24w":
-                        weekly_24_active += act_cr
+                        weekly_24_active += disb_val
                     elif bucket == "monthly":
-                        monthly_active += act_cr
+                        monthly_active += disb_val
                     else:
-                        weekly_active += act_cr
+                        weekly_active += disb_val
                 continue
 
             if event_type in ["SavingsWithdrawn", "INDIVIDUAL_SAVINGS_WITHDRAWAL", "AUTOMATIC_DEDUCTION"] and acc in ["2000", "2010", "2020"] and side == "Debit":

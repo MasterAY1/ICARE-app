@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/network/api_client.dart';
 import '../models/bm_dashboard_models.dart';
@@ -22,6 +23,7 @@ class BmApiService {
     final response = await _apiClient.get(
       '/api/v1/bm/dashboard',
       queryParameters: queryParams.isNotEmpty ? queryParams : null,
+      options: Options(extra: {'bypass_offline_cache': true}),
     );
 
     return response.data as Map<String, dynamic>;

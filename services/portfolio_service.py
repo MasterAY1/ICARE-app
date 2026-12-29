@@ -103,16 +103,11 @@ class PortfolioService:
                 end_date = branch_biz_date
 
 
-        # 1. Concurrently Fetch Loans, Clients & Groups based on scope
+        # 1. Concurrently Fetch Loans, Clients & Groups based on scope (fail-closed)
         def _fetch_loans():
             try:
                 l_query = uow.client.table("loans").select("*, clients(name, client_code), loan_products(name, repayment_cycle), app_users(username), branches(name)")
-                if scope.scope_level == "OFFICER" and scope.user_id:
-                    l_query = l_query.eq("officer_id", scope.user_id)
-                elif scope.scope_level == "BRANCH" and scope.branch_id:
-                    l_query = l_query.eq("branch_id", scope.branch_id)
-                elif scope.scope_level == "REGION" and scope.assigned_branch_ids:
-                    l_query = l_query.in_("branch_id", scope.assigned_branch_ids)
+                l_query = RBACScopeService.apply_scope_to_query(l_query, scope, branch_col="branch_id", officer_col="officer_id")
                 return fetch_all_paginated(l_query)
             except Exception:
                 return []
@@ -120,19 +115,21 @@ class PortfolioService:
         def _fetch_clients():
             try:
                 c_query = uow.client.table("clients").select("*, client_statuses(name, color_code, icon)")
-                if scope.scope_level == "OFFICER" and scope.user_id:
-                    c_query = c_query.eq("officer_id", scope.user_id)
-                elif scope.scope_level == "BRANCH" and scope.branch_id:
-                    c_query = c_query.eq("branch_id", scope.branch_id)
-                elif scope.scope_level == "REGION" and scope.assigned_branch_ids:
-                    c_query = c_query.in_("branch_id", scope.assigned_branch_ids)
+                c_query = RBACScopeService.apply_scope_to_query(c_query, scope, branch_col="branch_id", officer_col="officer_id")
                 return fetch_all_paginated(c_query)
             except Exception:
                 return []
 
         def _fetch_groups():
             try:
-                g_query = uow.client.table("groups").select("group_id, name, group_number, meeting_day")
+                g_query = uow.client.table("groups").select("group_id, name, group_number, meeting_day, branch_id, officer_id")
+                if scope.scope_level == "OFFICER":
+                    if scope.branch_id:
+                        g_query = g_query.eq("branch_id", scope.branch_id)
+                    else:
+                        g_query = RBACScopeService.apply_scope_to_query(g_query, scope, branch_col="branch_id", officer_col="officer_id")
+                else:
+                    g_query = RBACScopeService.apply_scope_to_query(g_query, scope, branch_col="branch_id", officer_col="officer_id")
                 return fetch_all_paginated(g_query)
             except Exception:
                 return []
@@ -185,12 +182,16 @@ class PortfolioService:
             group_map[cid_str] = group_name_by_id.get(gid_str, "Individual")
 
         # 2. Filter in memory by active dropdown selections (BM, AM, Admin)
+        if scope.scope_level in ("OFFICER", "BRANCH"):
+            selected_branch = scope.branch_name or None
         if selected_branch and selected_branch != "All":
             b_id = None
             try:
                 b_id = uow.loans._resolve_branch_id(selected_branch)
             except Exception:
                 pass
+            if scope.scope_level in ("OFFICER", "BRANCH") and scope.branch_id:
+                b_id = scope.branch_id
             loans_raw = [l for l in loans_raw if str(l.get("branch_id")).lower() == str(b_id).lower() or str(l.get("branch") or "").lower() == selected_branch.lower()]
             clients_raw = [c for c in clients_raw if str(c.get("branch_id")).lower() == str(b_id).lower() or str(c.get("branch") or "").lower() == selected_branch.lower()]
 
@@ -227,12 +228,7 @@ class PortfolioService:
                 return []
             try:
                 s_query = uow.client.table("individual_savings").select("client_id, deposit_amount, withdrawal_amount, posting_date, reference, remarks")
-                if scope.scope_level == "OFFICER" and scope.user_id:
-                    s_query = s_query.eq("officer_id", scope.user_id)
-                elif scope.scope_level == "BRANCH" and scope.branch_id:
-                    s_query = s_query.eq("branch_id", scope.branch_id)
-                elif scope.scope_level == "REGION" and scope.assigned_branch_ids:
-                    s_query = s_query.in_("branch_id", scope.assigned_branch_ids)
+                s_query = RBACScopeService.apply_scope_to_query(s_query, scope, branch_col="branch_id", officer_col="officer_id")
                 s_query = s_query.lte("posting_date", end_date_str)
                 rows = fetch_all_paginated(s_query)
                 cid_set = set(filtered_cids)
@@ -326,12 +322,7 @@ class PortfolioService:
             try:
                 e_d_str = end_date_str + "T23:59:59"
                 r_query = uow.client.table("repayments").select("*").gte("date", rep_fetch_start_str).lte("date", e_d_str)
-                if scope.scope_level == "OFFICER" and scope.user_id:
-                    r_query = r_query.eq("officer_id", scope.user_id)
-                elif scope.scope_level == "BRANCH" and scope.branch_id:
-                    r_query = r_query.eq("branch_id", scope.branch_id)
-                elif scope.scope_level == "REGION" and scope.assigned_branch_ids:
-                    r_query = r_query.in_("branch_id", scope.assigned_branch_ids)
+                r_query = RBACScopeService.apply_scope_to_query(r_query, scope, branch_col="branch_id", officer_col="officer_id")
                 raw_reps = fetch_all_paginated(r_query)
                 reps = [
                     r for r in raw_reps 
@@ -390,12 +381,7 @@ class PortfolioService:
         def _fetch_payoffs():
             try:
                 payoff_q = uow.client.table("loan_payoff_excess_records").select("*, loans(loan_products(name)), clients(name, client_code), app_users(username, full_name)").gte("date", start_date_str).lte("date", end_date_str)
-                if scope.scope_level == "OFFICER" and scope.user_id:
-                    payoff_q = payoff_q.eq("officer_id", scope.user_id)
-                elif scope.scope_level == "BRANCH" and scope.branch_id:
-                    payoff_q = payoff_q.eq("branch_id", scope.branch_id)
-                elif scope.scope_level == "REGION" and scope.assigned_branch_ids:
-                    payoff_q = payoff_q.in_("branch_id", scope.assigned_branch_ids)
+                payoff_q = RBACScopeService.apply_scope_to_query(payoff_q, scope, branch_col="branch_id", officer_col="officer_id")
                 return fetch_all_paginated(payoff_q)
             except Exception:
                 return []
@@ -403,12 +389,7 @@ class PortfolioService:
         def _fetch_recoveries():
             try:
                 rec_q = uow.client.table("loan_overdue_recovery_records").select("*, loans(loan_products(name)), clients(name, client_code), app_users(username, full_name)").gte("recovery_date", start_date_str).lte("recovery_date", end_date_str)
-                if scope.scope_level == "OFFICER" and scope.user_id:
-                    rec_q = rec_q.eq("officer_id", scope.user_id)
-                elif scope.scope_level == "BRANCH" and scope.branch_id:
-                    rec_q = rec_q.eq("branch_id", scope.branch_id)
-                elif scope.scope_level == "REGION" and scope.assigned_branch_ids:
-                    rec_q = rec_q.in_("branch_id", scope.assigned_branch_ids)
+                rec_q = RBACScopeService.apply_scope_to_query(rec_q, scope, branch_col="branch_id", officer_col="officer_id")
                 return fetch_all_paginated(rec_q)
             except Exception:
                 return []

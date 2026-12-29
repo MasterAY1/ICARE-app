@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/widgets/icare_section_header.dart';
 import '../../../../core/widgets/icare_skeleton_loader.dart';
@@ -57,6 +58,7 @@ class _AuditFeesTabState extends ConsumerState<AuditFeesTab> {
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
+    final isMobile = IcareSpacing.isMobile(context);
     if (widget.ctx.branchOptions.isNotEmpty &&
         !widget.ctx.branchOptions.contains(_branch)) {
       _branch = widget.ctx.branchOptions.first;
@@ -76,9 +78,11 @@ class _AuditFeesTabState extends ConsumerState<AuditFeesTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const IcareSectionHeader(
+        IcareSectionHeader(
           title: 'Fees Audit Ledger',
-          subtitle: 'Itemized trail of loan origination fees, passbook charges, and administrative levies.',
+          subtitle: isMobile
+              ? null
+              : 'Itemized trail of loan origination fees, passbook charges, and administrative levies.',
         ),
         const SizedBox(height: 12),
         buildAuditFilterCard(
@@ -94,7 +98,7 @@ class _AuditFeesTabState extends ConsumerState<AuditFeesTab> {
             runSpacing: 10,
             children: [
               SizedBox(
-                width: 150,
+                width: isMobile ? double.infinity : 150,
                 child: buildAuditDatePicker(
                   context,
                   label: 'Date From',
@@ -103,7 +107,7 @@ class _AuditFeesTabState extends ConsumerState<AuditFeesTab> {
                 ),
               ),
               SizedBox(
-                width: 150,
+                width: isMobile ? double.infinity : 150,
                 child: buildAuditDatePicker(
                   context,
                   label: 'Date To',
@@ -112,7 +116,7 @@ class _AuditFeesTabState extends ConsumerState<AuditFeesTab> {
                 ),
               ),
               SizedBox(
-                width: 190,
+                width: isMobile ? double.infinity : 190,
                 child: buildAuditDropdown(
                   context,
                   label: 'Fee Bucket',
@@ -134,7 +138,7 @@ class _AuditFeesTabState extends ConsumerState<AuditFeesTab> {
               ),
               if (widget.ctx.branchOptions.isNotEmpty)
                 SizedBox(
-                  width: 185,
+                  width: isMobile ? double.infinity : 185,
                   child: buildAuditDropdown(
                     context,
                     label: 'Branch',
@@ -145,7 +149,7 @@ class _AuditFeesTabState extends ConsumerState<AuditFeesTab> {
                   ),
                 ),
               SizedBox(
-                width: 185,
+                width: isMobile ? double.infinity : 185,
                 child: buildAuditDropdown(
                   context,
                   label: 'Officer',
@@ -156,7 +160,7 @@ class _AuditFeesTabState extends ConsumerState<AuditFeesTab> {
                 ),
               ),
               SizedBox(
-                width: 220,
+                width: isMobile ? double.infinity : 220,
                 child: buildAuditSearchField(
                   context,
                   hint: 'Client, ref, code...',
@@ -219,14 +223,24 @@ class _AuditFeesTabState extends ConsumerState<AuditFeesTab> {
                 if (data.records.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   Align(
-                    alignment: Alignment.centerRight,
-                    child: OutlinedButton.icon(
-                      onPressed: () => exportAuditCsv(
-                        data.records,
-                        'fees_${_feeType.toLowerCase()}',
+                    alignment: isMobile
+                        ? Alignment.center
+                        : Alignment.centerRight,
+                    child: SizedBox(
+                      width: isMobile ? double.infinity : null,
+                      child: OutlinedButton.icon(
+                        onPressed: () => exportAuditCsv(
+                          data.records,
+                          'fees_${_feeType.toLowerCase()}',
+                        ),
+                        style: isMobile
+                            ? OutlinedButton.styleFrom(
+                                minimumSize: const Size.fromHeight(46),
+                              )
+                            : null,
+                        icon: const Icon(Icons.download_outlined, size: 16),
+                        label: Text('Export $_feeType CSV'),
                       ),
-                      icon: const Icon(Icons.download_outlined, size: 16),
-                      label: Text('Export $_feeType CSV'),
                     ),
                   ),
                 ],
@@ -264,6 +278,7 @@ class _AuditTreasuryTabState extends ConsumerState<AuditTreasuryTab> {
 
   @override
   Widget build(BuildContext context) {
+    final isMobile = IcareSpacing.isMobile(context);
     if (widget.ctx.branchOptions.isNotEmpty &&
         !widget.ctx.branchOptions.contains(_branch)) {
       _branch = widget.ctx.branchOptions.first;
@@ -283,9 +298,11 @@ class _AuditTreasuryTabState extends ConsumerState<AuditTreasuryTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const IcareSectionHeader(
+        IcareSectionHeader(
           title: 'Treasury & Inter-Branch Movements Audit',
-          subtitle: 'Bank deposits, withdrawals, Head Office transfers, salaries, and branch expenses.',
+          subtitle: isMobile
+              ? null
+              : 'Bank deposits, withdrawals, Head Office transfers, salaries, and branch expenses.',
         ),
         const SizedBox(height: 12),
         buildAuditFilterCard(
@@ -301,7 +318,7 @@ class _AuditTreasuryTabState extends ConsumerState<AuditTreasuryTab> {
             runSpacing: 10,
             children: [
               SizedBox(
-                width: 150,
+                width: isMobile ? double.infinity : 150,
                 child: buildAuditDatePicker(
                   context,
                   label: 'Date From',
@@ -310,7 +327,7 @@ class _AuditTreasuryTabState extends ConsumerState<AuditTreasuryTab> {
                 ),
               ),
               SizedBox(
-                width: 150,
+                width: isMobile ? double.infinity : 150,
                 child: buildAuditDatePicker(
                   context,
                   label: 'Date To',
@@ -319,7 +336,7 @@ class _AuditTreasuryTabState extends ConsumerState<AuditTreasuryTab> {
                 ),
               ),
               SizedBox(
-                width: 210,
+                width: isMobile ? double.infinity : 210,
                 child: buildAuditDropdown(
                   context,
                   label: 'Treasury Category',
@@ -343,7 +360,7 @@ class _AuditTreasuryTabState extends ConsumerState<AuditTreasuryTab> {
               ),
               if (widget.ctx.branchOptions.isNotEmpty)
                 SizedBox(
-                  width: 185,
+                  width: isMobile ? double.infinity : 185,
                   child: buildAuditDropdown(
                     context,
                     label: 'Branch',
@@ -354,7 +371,7 @@ class _AuditTreasuryTabState extends ConsumerState<AuditTreasuryTab> {
                   ),
                 ),
               SizedBox(
-                width: 185,
+                width: isMobile ? double.infinity : 185,
                 child: buildAuditDropdown(
                   context,
                   label: 'Officer',
@@ -365,7 +382,7 @@ class _AuditTreasuryTabState extends ConsumerState<AuditTreasuryTab> {
                 ),
               ),
               SizedBox(
-                width: 220,
+                width: isMobile ? double.infinity : 220,
                 child: buildAuditSearchField(
                   context,
                   hint: 'Ref, narration, officer...',
@@ -424,14 +441,24 @@ class _AuditTreasuryTabState extends ConsumerState<AuditTreasuryTab> {
                 if (data.records.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   Align(
-                    alignment: Alignment.centerRight,
-                    child: OutlinedButton.icon(
-                      onPressed: () => exportAuditCsv(
-                        data.records,
-                        'treasury_${_category.toLowerCase()}',
+                    alignment: isMobile
+                        ? Alignment.center
+                        : Alignment.centerRight,
+                    child: SizedBox(
+                      width: isMobile ? double.infinity : null,
+                      child: OutlinedButton.icon(
+                        onPressed: () => exportAuditCsv(
+                          data.records,
+                          'treasury_${_category.toLowerCase()}',
+                        ),
+                        style: isMobile
+                            ? OutlinedButton.styleFrom(
+                                minimumSize: const Size.fromHeight(46),
+                              )
+                            : null,
+                        icon: const Icon(Icons.download_outlined, size: 16),
+                        label: Text('Export $_category CSV'),
                       ),
-                      icon: const Icon(Icons.download_outlined, size: 16),
-                      label: Text('Export $_category CSV'),
                     ),
                   ),
                 ],
@@ -470,6 +497,7 @@ class _AuditSavingsTabState extends ConsumerState<AuditSavingsTab> {
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
+    final isMobile = IcareSpacing.isMobile(context);
     if (widget.ctx.branchOptions.isNotEmpty &&
         !widget.ctx.branchOptions.contains(_branch)) {
       _branch = widget.ctx.branchOptions.first;
@@ -489,9 +517,11 @@ class _AuditSavingsTabState extends ConsumerState<AuditSavingsTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const IcareSectionHeader(
+        IcareSectionHeader(
           title: 'Savings Audit Ledgers',
-          subtitle: 'Unified audit trail of individual savings, solidarity group collateral, miscellaneous reserves, and legacy LAPS balances.',
+          subtitle: isMobile
+              ? null
+              : 'Unified audit trail of individual savings, solidarity group collateral, miscellaneous reserves, and legacy LAPS balances.',
         ),
         const SizedBox(height: 12),
         buildAuditFilterCard(
@@ -507,7 +537,7 @@ class _AuditSavingsTabState extends ConsumerState<AuditSavingsTab> {
             runSpacing: 10,
             children: [
               SizedBox(
-                width: 150,
+                width: isMobile ? double.infinity : 150,
                 child: buildAuditDatePicker(
                   context,
                   label: 'Date From',
@@ -516,7 +546,7 @@ class _AuditSavingsTabState extends ConsumerState<AuditSavingsTab> {
                 ),
               ),
               SizedBox(
-                width: 150,
+                width: isMobile ? double.infinity : 150,
                 child: buildAuditDatePicker(
                   context,
                   label: 'Date To',
@@ -525,7 +555,7 @@ class _AuditSavingsTabState extends ConsumerState<AuditSavingsTab> {
                 ),
               ),
               SizedBox(
-                width: 195,
+                width: isMobile ? double.infinity : 195,
                 child: buildAuditDropdown(
                   context,
                   label: 'Savings Sub-Ledger',
@@ -542,7 +572,7 @@ class _AuditSavingsTabState extends ConsumerState<AuditSavingsTab> {
               ),
               if (widget.ctx.branchOptions.isNotEmpty)
                 SizedBox(
-                  width: 185,
+                  width: isMobile ? double.infinity : 185,
                   child: buildAuditDropdown(
                     context,
                     label: 'Branch',
@@ -553,7 +583,7 @@ class _AuditSavingsTabState extends ConsumerState<AuditSavingsTab> {
                   ),
                 ),
               SizedBox(
-                width: 185,
+                width: isMobile ? double.infinity : 185,
                 child: buildAuditDropdown(
                   context,
                   label: 'Officer',
@@ -564,7 +594,7 @@ class _AuditSavingsTabState extends ConsumerState<AuditSavingsTab> {
                 ),
               ),
               SizedBox(
-                width: 220,
+                width: isMobile ? double.infinity : 220,
                 child: buildAuditSearchField(
                   context,
                   hint: 'Client code or name...',
@@ -649,14 +679,24 @@ class _AuditSavingsTabState extends ConsumerState<AuditSavingsTab> {
                 if (data.records.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   Align(
-                    alignment: Alignment.centerRight,
-                    child: OutlinedButton.icon(
-                      onPressed: () => exportAuditCsv(
-                        data.records,
-                        'savings_${_subLedger.toLowerCase().replaceAll(' ', '_')}',
+                    alignment: isMobile
+                        ? Alignment.center
+                        : Alignment.centerRight,
+                    child: SizedBox(
+                      width: isMobile ? double.infinity : null,
+                      child: OutlinedButton.icon(
+                        onPressed: () => exportAuditCsv(
+                          data.records,
+                          'savings_${_subLedger.toLowerCase().replaceAll(' ', '_')}',
+                        ),
+                        style: isMobile
+                            ? OutlinedButton.styleFrom(
+                                minimumSize: const Size.fromHeight(46),
+                              )
+                            : null,
+                        icon: const Icon(Icons.download_outlined, size: 16),
+                        label: Text('Export $_subLedger CSV'),
                       ),
-                      icon: const Icon(Icons.download_outlined, size: 16),
-                      label: Text('Export $_subLedger CSV'),
                     ),
                   ),
                 ],
@@ -695,6 +735,7 @@ class _AuditWithdrawalsTabState extends ConsumerState<AuditWithdrawalsTab> {
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
+    final isMobile = IcareSpacing.isMobile(context);
     if (widget.ctx.branchOptions.isNotEmpty &&
         !widget.ctx.branchOptions.contains(_branch)) {
       _branch = widget.ctx.branchOptions.first;
@@ -713,9 +754,11 @@ class _AuditWithdrawalsTabState extends ConsumerState<AuditWithdrawalsTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const IcareSectionHeader(
+        IcareSectionHeader(
           title: 'Withdrawal Requests & Authorization Lifecycle Audit',
-          subtitle: 'End-to-end supervisory review of withdrawal requests, maker-checker approvals, rejections, and payout channels.',
+          subtitle: isMobile
+              ? null
+              : 'End-to-end supervisory review of withdrawal requests, maker-checker approvals, rejections, and payout channels.',
         ),
         const SizedBox(height: 12),
         buildAuditFilterCard(
@@ -731,7 +774,7 @@ class _AuditWithdrawalsTabState extends ConsumerState<AuditWithdrawalsTab> {
             runSpacing: 10,
             children: [
               SizedBox(
-                width: 150,
+                width: isMobile ? double.infinity : 150,
                 child: buildAuditDatePicker(
                   context,
                   label: 'Date From',
@@ -740,7 +783,7 @@ class _AuditWithdrawalsTabState extends ConsumerState<AuditWithdrawalsTab> {
                 ),
               ),
               SizedBox(
-                width: 150,
+                width: isMobile ? double.infinity : 150,
                 child: buildAuditDatePicker(
                   context,
                   label: 'Date To',
@@ -749,7 +792,7 @@ class _AuditWithdrawalsTabState extends ConsumerState<AuditWithdrawalsTab> {
                 ),
               ),
               SizedBox(
-                width: 175,
+                width: isMobile ? double.infinity : 175,
                 child: buildAuditDropdown(
                   context,
                   label: 'Approval Status',
@@ -760,7 +803,7 @@ class _AuditWithdrawalsTabState extends ConsumerState<AuditWithdrawalsTab> {
               ),
               if (widget.ctx.branchOptions.isNotEmpty)
                 SizedBox(
-                  width: 185,
+                  width: isMobile ? double.infinity : 185,
                   child: buildAuditDropdown(
                     context,
                     label: 'Branch',
@@ -771,7 +814,7 @@ class _AuditWithdrawalsTabState extends ConsumerState<AuditWithdrawalsTab> {
                   ),
                 ),
               SizedBox(
-                width: 220,
+                width: isMobile ? double.infinity : 220,
                 child: buildAuditSearchField(
                   context,
                   hint: 'Client, requester, ref...',
@@ -935,6 +978,7 @@ class _AuditLoansTabState extends ConsumerState<AuditLoansTab> {
 
   @override
   Widget build(BuildContext context) {
+    final isMobile = IcareSpacing.isMobile(context);
     if (widget.ctx.branchOptions.isNotEmpty &&
         !widget.ctx.branchOptions.contains(_branch)) {
       _branch = widget.ctx.branchOptions.first;
@@ -960,9 +1004,11 @@ class _AuditLoansTabState extends ConsumerState<AuditLoansTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const IcareSectionHeader(
+        IcareSectionHeader(
           title: 'Loan Portfolio Audit Ledgers',
-          subtitle: 'Inspect disbursed principal facilities and scheduled loan repayments across branches.',
+          subtitle: isMobile
+              ? null
+              : 'Inspect disbursed principal facilities and scheduled loan repayments across branches.',
         ),
         const SizedBox(height: 12),
         buildAuditFilterCard(
@@ -978,7 +1024,7 @@ class _AuditLoansTabState extends ConsumerState<AuditLoansTab> {
             runSpacing: 10,
             children: [
               SizedBox(
-                width: 150,
+                width: isMobile ? double.infinity : 150,
                 child: buildAuditDatePicker(
                   context,
                   label: 'Date From',
@@ -987,7 +1033,7 @@ class _AuditLoansTabState extends ConsumerState<AuditLoansTab> {
                 ),
               ),
               SizedBox(
-                width: 150,
+                width: isMobile ? double.infinity : 150,
                 child: buildAuditDatePicker(
                   context,
                   label: 'Date To',
@@ -996,7 +1042,7 @@ class _AuditLoansTabState extends ConsumerState<AuditLoansTab> {
                 ),
               ),
               SizedBox(
-                width: 190,
+                width: isMobile ? double.infinity : 190,
                 child: buildAuditDropdown(
                   context,
                   label: 'Audit View',
@@ -1006,7 +1052,7 @@ class _AuditLoansTabState extends ConsumerState<AuditLoansTab> {
                 ),
               ),
               SizedBox(
-                width: 185,
+                width: isMobile ? double.infinity : 185,
                 child: buildAuditDropdown(
                   context,
                   label: 'Loan Product',
@@ -1017,7 +1063,7 @@ class _AuditLoansTabState extends ConsumerState<AuditLoansTab> {
               ),
               if (widget.ctx.branchOptions.isNotEmpty)
                 SizedBox(
-                  width: 185,
+                  width: isMobile ? double.infinity : 185,
                   child: buildAuditDropdown(
                     context,
                     label: 'Branch',
@@ -1028,7 +1074,7 @@ class _AuditLoansTabState extends ConsumerState<AuditLoansTab> {
                   ),
                 ),
               SizedBox(
-                width: 185,
+                width: isMobile ? double.infinity : 185,
                 child: buildAuditDropdown(
                   context,
                   label: 'Officer',
@@ -1039,7 +1085,7 @@ class _AuditLoansTabState extends ConsumerState<AuditLoansTab> {
                 ),
               ),
               SizedBox(
-                width: 220,
+                width: isMobile ? double.infinity : 220,
                 child: buildAuditSearchField(
                   context,
                   hint: 'Loan #, client, code...',
@@ -1148,14 +1194,24 @@ class _AuditLoansTabState extends ConsumerState<AuditLoansTab> {
                 if (data.records.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   Align(
-                    alignment: Alignment.centerRight,
-                    child: OutlinedButton.icon(
-                      onPressed: () => exportAuditCsv(
-                        data.records,
-                        isDisb ? 'loan_disbursements' : 'loan_repayments',
+                    alignment: isMobile
+                        ? Alignment.center
+                        : Alignment.centerRight,
+                    child: SizedBox(
+                      width: isMobile ? double.infinity : null,
+                      child: OutlinedButton.icon(
+                        onPressed: () => exportAuditCsv(
+                          data.records,
+                          isDisb ? 'loan_disbursements' : 'loan_repayments',
+                        ),
+                        style: isMobile
+                            ? OutlinedButton.styleFrom(
+                                minimumSize: const Size.fromHeight(46),
+                              )
+                            : null,
+                        icon: const Icon(Icons.download_outlined, size: 16),
+                        label: Text('Export $_viewType CSV'),
                       ),
-                      icon: const Icon(Icons.download_outlined, size: 16),
-                      label: Text('Export $_viewType CSV'),
                     ),
                   ),
                 ],
@@ -1195,6 +1251,7 @@ class _AuditCollectionsTabState extends ConsumerState<AuditCollectionsTab> {
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
+    final isMobile = IcareSpacing.isMobile(context);
     if (widget.ctx.branchOptions.isNotEmpty &&
         !widget.ctx.branchOptions.contains(_branch)) {
       _branch = widget.ctx.branchOptions.first;
@@ -1214,9 +1271,11 @@ class _AuditCollectionsTabState extends ConsumerState<AuditCollectionsTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const IcareSectionHeader(
+        IcareSectionHeader(
           title: 'Collection Performance Audit',
-          subtitle: 'Schedule compliance audit comparing expected collections against actual verified inflows.',
+          subtitle: isMobile
+              ? null
+              : 'Schedule compliance audit comparing expected collections against actual verified inflows.',
         ),
         const SizedBox(height: 12),
         buildAuditFilterCard(
@@ -1232,7 +1291,7 @@ class _AuditCollectionsTabState extends ConsumerState<AuditCollectionsTab> {
             runSpacing: 10,
             children: [
               SizedBox(
-                width: 150,
+                width: isMobile ? double.infinity : 150,
                 child: buildAuditDatePicker(
                   context,
                   label: 'Date From',
@@ -1241,7 +1300,7 @@ class _AuditCollectionsTabState extends ConsumerState<AuditCollectionsTab> {
                 ),
               ),
               SizedBox(
-                width: 150,
+                width: isMobile ? double.infinity : 150,
                 child: buildAuditDatePicker(
                   context,
                   label: 'Date To',
@@ -1250,7 +1309,7 @@ class _AuditCollectionsTabState extends ConsumerState<AuditCollectionsTab> {
                 ),
               ),
               SizedBox(
-                width: 185,
+                width: isMobile ? double.infinity : 185,
                 child: buildAuditDropdown(
                   context,
                   label: 'Compliance Status',
@@ -1261,7 +1320,7 @@ class _AuditCollectionsTabState extends ConsumerState<AuditCollectionsTab> {
               ),
               if (widget.ctx.branchOptions.isNotEmpty)
                 SizedBox(
-                  width: 185,
+                  width: isMobile ? double.infinity : 185,
                   child: buildAuditDropdown(
                     context,
                     label: 'Branch',
@@ -1272,7 +1331,7 @@ class _AuditCollectionsTabState extends ConsumerState<AuditCollectionsTab> {
                   ),
                 ),
               SizedBox(
-                width: 185,
+                width: isMobile ? double.infinity : 185,
                 child: buildAuditDropdown(
                   context,
                   label: 'Officer',
@@ -1283,7 +1342,7 @@ class _AuditCollectionsTabState extends ConsumerState<AuditCollectionsTab> {
                 ),
               ),
               SizedBox(
-                width: 220,
+                width: isMobile ? double.infinity : 220,
                 child: buildAuditSearchField(
                   context,
                   hint: 'Client, group, code...',
@@ -1361,14 +1420,24 @@ class _AuditCollectionsTabState extends ConsumerState<AuditCollectionsTab> {
                 if (data.records.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   Align(
-                    alignment: Alignment.centerRight,
-                    child: OutlinedButton.icon(
-                      onPressed: () => exportAuditCsv(
-                        data.records,
-                        'collection_performance',
+                    alignment: isMobile
+                        ? Alignment.center
+                        : Alignment.centerRight,
+                    child: SizedBox(
+                      width: isMobile ? double.infinity : null,
+                      child: OutlinedButton.icon(
+                        onPressed: () => exportAuditCsv(
+                          data.records,
+                          'collection_performance',
+                        ),
+                        style: isMobile
+                            ? OutlinedButton.styleFrom(
+                                minimumSize: const Size.fromHeight(46),
+                              )
+                            : null,
+                        icon: const Icon(Icons.download_outlined, size: 16),
+                        label: const Text('Export Collection Performance CSV'),
                       ),
-                      icon: const Icon(Icons.download_outlined, size: 16),
-                      label: const Text('Export Collection Performance CSV'),
                     ),
                   ),
                 ],
@@ -1409,6 +1478,7 @@ class _AuditOverdueRecoveriesTabState
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
+    final isMobile = IcareSpacing.isMobile(context);
     if (widget.ctx.branchOptions.isNotEmpty &&
         !widget.ctx.branchOptions.contains(_branch)) {
       _branch = widget.ctx.branchOptions.first;
@@ -1428,10 +1498,11 @@ class _AuditOverdueRecoveriesTabState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const IcareSectionHeader(
+        IcareSectionHeader(
           title: 'Overdue Recoveries Audit Ledger',
-          subtitle:
-              'Permanent audit log of overdue arrears cleared via regular, off-meeting, and catch-up repayments.',
+          subtitle: isMobile
+              ? null
+              : 'Permanent audit log of overdue arrears cleared via regular, off-meeting, and catch-up repayments.',
         ),
         const SizedBox(height: 12),
         buildAuditFilterCard(
@@ -1447,7 +1518,7 @@ class _AuditOverdueRecoveriesTabState
             runSpacing: 10,
             children: [
               SizedBox(
-                width: 150,
+                width: isMobile ? double.infinity : 150,
                 child: buildAuditDatePicker(
                   context,
                   label: 'Date From',
@@ -1456,7 +1527,7 @@ class _AuditOverdueRecoveriesTabState
                 ),
               ),
               SizedBox(
-                width: 150,
+                width: isMobile ? double.infinity : 150,
                 child: buildAuditDatePicker(
                   context,
                   label: 'Date To',
@@ -1465,7 +1536,7 @@ class _AuditOverdueRecoveriesTabState
                 ),
               ),
               SizedBox(
-                width: 185,
+                width: isMobile ? double.infinity : 185,
                 child: buildAuditDropdown(
                   context,
                   label: 'Recovery Type',
@@ -1476,7 +1547,7 @@ class _AuditOverdueRecoveriesTabState
               ),
               if (widget.ctx.branchOptions.isNotEmpty)
                 SizedBox(
-                  width: 185,
+                  width: isMobile ? double.infinity : 185,
                   child: buildAuditDropdown(
                     context,
                     label: 'Branch',
@@ -1487,7 +1558,7 @@ class _AuditOverdueRecoveriesTabState
                   ),
                 ),
               SizedBox(
-                width: 185,
+                width: isMobile ? double.infinity : 185,
                 child: buildAuditDropdown(
                   context,
                   label: 'Officer',
@@ -1498,7 +1569,7 @@ class _AuditOverdueRecoveriesTabState
                 ),
               ),
               SizedBox(
-                width: 220,
+                width: isMobile ? double.infinity : 220,
                 child: buildAuditSearchField(
                   context,
                   hint: 'Client, code, officer...',
@@ -1574,14 +1645,24 @@ class _AuditOverdueRecoveriesTabState
                 if (data.records.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   Align(
-                    alignment: Alignment.centerRight,
-                    child: OutlinedButton.icon(
-                      onPressed: () => exportAuditCsv(
-                        data.records,
-                        'overdue_recoveries',
+                    alignment: isMobile
+                        ? Alignment.center
+                        : Alignment.centerRight,
+                    child: SizedBox(
+                      width: isMobile ? double.infinity : null,
+                      child: OutlinedButton.icon(
+                        onPressed: () => exportAuditCsv(
+                          data.records,
+                          'overdue_recoveries',
+                        ),
+                        style: isMobile
+                            ? OutlinedButton.styleFrom(
+                                minimumSize: const Size.fromHeight(46),
+                              )
+                            : null,
+                        icon: const Icon(Icons.download_outlined, size: 16),
+                        label: const Text('Export Overdue Recoveries CSV'),
                       ),
-                      icon: const Icon(Icons.download_outlined, size: 16),
-                      label: const Text('Export Overdue Recoveries CSV'),
                     ),
                   ),
                 ],

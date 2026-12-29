@@ -105,7 +105,7 @@ class TestCashbookProjections020(unittest.TestCase):
                 },
             },
             {
-                "account_code": "1000",
+                "account_code": "1050",
                 "side": "Credit",
                 "amount": 100000.0,
                 "aggregate_id": "loan-new-120",
@@ -355,7 +355,7 @@ class TestCashbookProjections020(unittest.TestCase):
              }):
             with self.assertRaises(HTTPException) as ctx:
                 submit_eod_adjustments(
-                    payload=EodAdjustmentsInput(date="2026-10-15", officer="co1", misc_fee=5000.0),
+                    payload=EodAdjustmentsInput(date="2026-10-15", officer="co1", misc_fee=5000.0, idempotency_key="eod-misc-rej-1"),
                     current_user=user,
                     uow=mock_uow,
                 )
@@ -377,6 +377,7 @@ class TestCashbookProjections020(unittest.TestCase):
                 opening_balance=0.0,
                 office_expenses=0.0,
                 bank_deposit=0.0,
+                idempotency_key="eod-down-1",
             )
             submit_eod_adjustments(payload=payload_down, current_user=user, uow=mock_uow)
 
@@ -396,6 +397,7 @@ class TestCashbookProjections020(unittest.TestCase):
                     client_id="cli-01",
                     fee_type="Misc Fee",
                     amount=5000.0,
+                    idempotency_key="cli-fee-1",
                 ),
                 current_user=user,
                 uow=mock_uow,
@@ -903,11 +905,14 @@ class TestWaveA5CashbookIntegrity023(unittest.TestCase):
             fee_type="Passbook Fee",
             amount=1000.0,
             date="2026-10-15",
+            idempotency_key="fee-atomic-1",
         )
         with patch("api.routes.co.cashbook.check_branch_access"), \
              patch("api.routes.co.cashbook.BusinessDateService.is_operational_open", return_value=(True, "Working Day")), \
              patch("services.posting_engine.FinancialPostingEngine._resolve_branch_id", return_value="br-1"), \
              patch("services.posting_engine.FinancialPostingEngine._resolve_officer_id", return_value="off-1"), \
+             patch("services.idempotency_service.IdempotencyService.acquire_lock", return_value={"action": "PROCEED"}), \
+             patch("services.idempotency_service.IdempotencyService.commit_result"), \
              patch("services.master_cashbook_projection_builder.MasterCashbookProjectionBuilder.rebuild_master_projection") as mock_mb_rebuild:
             resp = record_client_fee(payload=payload, current_user=user, uow=uow)
 
@@ -917,6 +922,8 @@ class TestWaveA5CashbookIntegrity023(unittest.TestCase):
         p_ops = uow.client.rpc.call_args.args[1]["p_operations"]
         tables = {op.get("table") for op in p_ops}
         self.assertTrue({"event_store", "financial_transactions", "fees", "audit_logs"}.issubset(tables))
+        fee_op = next(op for op in p_ops if op.get("table") == "fees")
+        self.assertEqual(fee_op["record"].get("idempotency_key"), "fee-atomic-1")
         uow.cashbook.rebuild_projection.assert_called_once()
         mock_mb_rebuild.assert_called_once()
 

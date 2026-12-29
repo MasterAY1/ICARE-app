@@ -12,6 +12,7 @@ import '../../../core/theme/icare_typography.dart';
 import '../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../core/offline/connectivity_service.dart';
 import '../../../core/offline/offline_database_service.dart';
+import '../../../core/auth/auth_controller.dart';
 import '../data/datasources/bm_api_service.dart';
 import '../data/models/bm_dashboard_models.dart';
 import '../../shared/presentation/co_app_scaffold.dart';
@@ -51,6 +52,7 @@ String _formatShortBmDate(String rawDate) {
 }
 
 final bmDashboardDataProvider = FutureProvider.autoDispose<BmDashboardDataModel>((ref) async {
+  ref.watch(authSessionScopeProvider);
   // Retain data in memory for 60 seconds after unmount to prevent tab-switching refetches
   final link = ref.keepAlive();
   final timer = Timer(const Duration(seconds: 60), () {
@@ -61,11 +63,15 @@ final bmDashboardDataProvider = FutureProvider.autoDispose<BmDashboardDataModel>
   final api = ref.watch(bmApiServiceProvider);
   final isOnline = ref.watch(isOnlineProvider);
   final dbService = ref.watch(offlineDatabaseServiceProvider);
+  final todayIso = DateFormat('yyyy-MM-dd').format(DateTime.now());
 
   if (!isOnline) {
     final cached = await dbService.getCachedDashboardData(role: 'bm');
     if (cached != null) {
-      return BmDashboardDataModel.fromJson(cached);
+      final cachedDate = (cached['business_date'] ?? '').toString().trim();
+      if (cachedDate == todayIso) {
+        return BmDashboardDataModel.fromJson(cached);
+      }
     }
   }
 
@@ -657,7 +663,7 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
                               ref.read(activeCoPageProvider.notifier).state = 'Master Cashbook';
                             },
                             style: OutlinedButton.styleFrom(
-                              side: BorderSide(color: tokens.brandPrimaryDark),
+                              side: BorderSide(color: tokens.isDark ? tokens.brandPrimary : tokens.brandPrimaryDark),
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                               minimumSize: const Size(0, 36),
@@ -667,7 +673,7 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
                               style: TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w700,
-                                color: tokens.brandPrimaryDark,
+                                color: tokens.isDark ? tokens.brandPrimary : tokens.brandPrimaryDark,
                               ),
                             ),
                           ),
@@ -773,17 +779,17 @@ class _BmDashboardScreenState extends ConsumerState<BmDashboardScreen> {
                         }
                         ref.read(activeCoPageProvider.notifier).state = 'Master Cashbook';
                       },
-                      icon: Icon(Icons.arrow_forward_rounded, size: 14, color: tokens.brandPrimaryDark),
+                      icon: Icon(Icons.arrow_forward_rounded, size: 14, color: tokens.isDark ? tokens.brandPrimary : tokens.brandPrimaryDark),
                       label: Text(
                         'Review & Close',
                         style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700,
-                          color: tokens.brandPrimaryDark,
+                          color: tokens.isDark ? tokens.brandPrimary : tokens.brandPrimaryDark,
                         ),
                       ),
                       style: OutlinedButton.styleFrom(
-                        side: BorderSide(color: tokens.brandPrimaryDark),
+                        side: BorderSide(color: tokens.isDark ? tokens.brandPrimary : tokens.brandPrimaryDark),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                         minimumSize: const Size(0, 32),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../../core/auth/auth_state.dart';
+import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../shared/presentation/widgets/user_avatar_circle.dart';
 
@@ -40,7 +41,7 @@ class ProfileIdentityHeroCard extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isCompact = constraints.maxWidth < 580;
+        final isCompact = IcareSpacing.isMobile(context) || constraints.maxWidth < 580;
         final avatarSize = isCompact ? 62.0 : 80.0;
 
         final heroAvatar = Stack(
@@ -219,9 +220,9 @@ class ProfileIdentityHeroCard extends StatelessWidget {
 
         return Container(
           width: double.infinity,
-          padding: EdgeInsets.all(isCompact ? 14 : 20),
+          padding: EdgeInsets.all(isCompact ? 16 : 20),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(isCompact ? 20 : 14),
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,

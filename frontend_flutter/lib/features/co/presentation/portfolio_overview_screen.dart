@@ -51,6 +51,7 @@ String defaultCurrentMonthPortfolioFilterKey() {
 }
 
 final portfolioDataProvider = FutureProvider.family<Map<String, dynamic>, String>((ref, filterKey) async {
+  ref.watch(authSessionScopeProvider);
   final parts = filterKey.split('||');
   final branch = parts.isNotEmpty && parts[0] != 'null' ? parts[0] : null;
   final officer = parts.length > 1 && parts[1] != 'null' ? parts[1] : null;
@@ -72,6 +73,7 @@ final portfolioDataProvider = FutureProvider.family<Map<String, dynamic>, String
 });
 
 final clientDossierDataProvider = FutureProvider.family<Map<String, dynamic>, String>((ref, clientCode) async {
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(coApiServiceProvider);
   return api.getClientDossier(clientCode);
 });
@@ -103,6 +105,7 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
   bool _groupMatrixExpanded = true;
   bool _matrixCardView = false;
   bool _hidePortfolioBalances = false;
+  String? _lastAuthScope;
 
   Future<void> _exportRecordsToCsv({
     required List<dynamic> rows,
@@ -238,6 +241,15 @@ class _PortfolioOverviewScreenState extends ConsumerState<PortfolioOverviewScree
 
   @override
   Widget build(BuildContext context) {
+    final authScope = ref.watch(authSessionScopeProvider);
+    if (_lastAuthScope != null && _lastAuthScope != authScope) {
+      _selectedBranch = 'All';
+      _selectedOfficer = 'All';
+      _selectedGroup = 'All';
+      _selectedProduct = 'All';
+      _clientSearchCtrl.clear();
+    }
+    _lastAuthScope = authScope;
     final authState = ref.watch(authControllerProvider);
     final user = authState is AuthStateAuthenticated ? authState.user : null;
     final role = user?.role ?? 'CO';

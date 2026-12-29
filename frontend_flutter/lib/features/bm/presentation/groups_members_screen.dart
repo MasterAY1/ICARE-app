@@ -4,6 +4,7 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/auth_state.dart';
 import '../../../core/auth/role_utils.dart';
 import '../../../core/errors/app_error_formatter.dart';
+import '../../../core/theme/icare_motion.dart';
 import '../../../core/theme/icare_spacing.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
 import '../../../core/widgets/icare_card.dart';
@@ -130,6 +131,39 @@ class _GroupsMembersScreenState extends ConsumerState<GroupsMembersScreen> {
 
     final isMobile = IcareSpacing.isMobile(context);
 
+    final branchDropdown =
+        (isAdmin || isAm || isAuditor) && availableBranches.isNotEmpty
+            ? DropdownButtonFormField<String>(
+                key: ValueKey('gd_br_$selectedBranch'),
+                initialValue:
+                    availableBranches.any((b) => b.branchId == selectedBranch)
+                        ? selectedBranch
+                        : 'ALL',
+                isExpanded: true,
+                dropdownColor: tokens.surfaceElevated,
+                decoration:
+                    umInputDecoration(context, label: 'Operational Branch'),
+                items: [
+                  const DropdownMenuItem(
+                    value: 'ALL',
+                    child: Text('All Operational Branches'),
+                  ),
+                  ...availableBranches.map(
+                    (b) => DropdownMenuItem(
+                      value: b.branchId,
+                      child: Text(b.name),
+                    ),
+                  ),
+                ],
+                onChanged: (val) {
+                  ref.read(gdGroupOffsetProvider.notifier).state = 0;
+                  ref.read(gdMemberOffsetProvider.notifier).state = 0;
+                  ref.read(gdSelectedBranchProvider.notifier).state =
+                      (val == null || val == 'ALL') ? null : val;
+                },
+              )
+            : null;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -140,7 +174,7 @@ class _GroupsMembersScreenState extends ConsumerState<GroupsMembersScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Expanded(
                     child: Column(
@@ -150,7 +184,9 @@ class _GroupsMembersScreenState extends ConsumerState<GroupsMembersScreen> {
                           children: [
                             Expanded(
                               child: Text(
-                                isMobile ? 'Groups & Members' : 'Branch Groups & Members Directory',
+                                isMobile
+                                    ? 'Groups & Members'
+                                    : 'Branch Groups & Members Directory',
                                 style: TextStyle(
                                   fontSize: isMobile ? 18 : 22,
                                   fontWeight: FontWeight.w800,
@@ -177,101 +213,202 @@ class _GroupsMembersScreenState extends ConsumerState<GroupsMembersScreen> {
                             (isBm || isAm)
                                 ? 'Manage branch groups, officer portfolios, member movements, and profile approvals.'
                                 : 'Inspect operational groups, member lifecycle balances, and pending profile updates.',
-                            style: TextStyle(fontSize: 12.5, color: tokens.textSecondary),
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: tokens.textSecondary,
+                            ),
                           ),
                         ],
                       ],
                     ),
                   ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if ((isAdmin || isAm || isAuditor) && availableBranches.isNotEmpty)
-                    SizedBox(
-                      width: isMobile ? double.infinity : 230,
-                      child: DropdownButtonFormField<String>(
-                        key: ValueKey('gd_br_$selectedBranch'),
-                        initialValue: availableBranches.any((b) => b.branchId == selectedBranch)
-                            ? selectedBranch
-                            : 'ALL',
-                        isExpanded: true,
-                        dropdownColor: tokens.surfaceElevated,
-                        decoration: umInputDecoration(context, label: 'Operational Branch'),
-                        items: [
-                          const DropdownMenuItem(
-                            value: 'ALL',
-                            child: Text('All Operational Branches'),
+                  if (isMobile) ...[
+                    const SizedBox(width: 4),
+                    PopupMenuButton<String>(
+                      tooltip: 'More actions',
+                      icon: Icon(
+                        Icons.more_vert_rounded,
+                        color: tokens.textSecondary,
+                      ),
+                      onSelected: (val) {
+                        if (val == 'refresh') {
+                          _refreshAll();
+                        } else if (val == 'csv' || val == 'xlsx') {
+                          _exportCurrentTab(val);
+                        }
+                      },
+                      itemBuilder: (ctx) => [
+                        const PopupMenuItem(
+                          value: 'refresh',
+                          child: Row(
+                            children: [
+                              Icon(Icons.refresh, size: 18),
+                              SizedBox(width: 8),
+                              Text('Refresh'),
+                            ],
                           ),
-                          ...availableBranches.map(
-                            (b) => DropdownMenuItem(value: b.branchId, child: Text(b.name)),
+                        ),
+                        if (_activeTab != 2) ...[
+                          PopupMenuItem(
+                            value: 'csv',
+                            enabled: !_isExporting,
+                            child: const Row(
+                              children: [
+                                Icon(Icons.download_outlined, size: 18),
+                                SizedBox(width: 8),
+                                Text('Export CSV'),
+                              ],
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'xlsx',
+                            enabled: !_isExporting,
+                            child: const Row(
+                              children: [
+                                Icon(Icons.table_view_outlined, size: 18),
+                                SizedBox(width: 8),
+                                Text('Export Excel'),
+                              ],
+                            ),
                           ),
                         ],
-                        onChanged: (val) {
-                          ref.read(gdGroupOffsetProvider.notifier).state = 0;
-                          ref.read(gdMemberOffsetProvider.notifier).state = 0;
-                          ref.read(gdSelectedBranchProvider.notifier).state =
-                              (val == null || val == 'ALL') ? null : val;
-                        },
-                      ),
-                    ),
-                  if (_activeTab != 2) ...[
-                    OutlinedButton.icon(
-                      onPressed: _isExporting ? null : () => _exportCurrentTab('csv'),
-                      icon: const Icon(Icons.download_outlined, size: 16),
-                      label: const Text('Export CSV'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: _isExporting ? null : () => _exportCurrentTab('xlsx'),
-                      icon: const Icon(Icons.table_view_outlined, size: 16),
-                      label: const Text('Export Excel'),
-                    ),
-                  ],
-                  IconButton(
-                    tooltip: 'Refresh Directory',
-                    onPressed: _refreshAll,
-                    icon: const Icon(Icons.refresh, size: 20),
-                  ),
-                  if (!isReadOnly) ...[
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        final changed = await showPortfolioTransferDialog(
-                          context: context,
-                          ref: ref,
-                          canSelectBranch: isAdmin || isAm,
-                          availableBranches: availableBranches,
-                          availableOfficers: availableOfficers,
-                          defaultBranchId: activeBranchForWrite,
-                          onFlash: _flash,
-                        );
-                        if (changed == true) _refreshAll();
-                      },
-                      icon: const Icon(Icons.swap_horiz_rounded, size: 18),
-                      label: const Text('Transfer / Swap Portfolio'),
-                    ),
-                    FilledButton.icon(
-                      onPressed: () async {
-                        final created = await showCreateOrEditGroupDialog(
-                          context: context,
-                          ref: ref,
-                          isAdmin: isAdmin || isAm,
-                          availableBranches: availableBranches,
-                          availableOfficers: availableOfficers,
-                          defaultBranchId: activeBranchForWrite,
-                          onFlash: _flash,
-                        );
-                        if (created == true) _refreshAll();
-                      },
-                      icon: const Icon(Icons.group_add_outlined, size: 18),
-                      label: const Text('+ New Group'),
+                      ],
                     ),
                   ],
                 ],
               ),
+              if (isMobile) ...[
+                if (branchDropdown != null) ...[
+                  const SizedBox(height: 10),
+                  branchDropdown,
+                ],
+                if (!isReadOnly) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: () async {
+                            final created = await showCreateOrEditGroupDialog(
+                              context: context,
+                              ref: ref,
+                              isAdmin: isAdmin || isAm,
+                              availableBranches: availableBranches,
+                              availableOfficers: availableOfficers,
+                              defaultBranchId: activeBranchForWrite,
+                              onFlash: _flash,
+                            );
+                            if (created == true) _refreshAll();
+                          },
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(44),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                          ),
+                          icon: const Icon(Icons.group_add_outlined, size: 17),
+                          label: const Text(
+                            '+ New Group',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final changed = await showPortfolioTransferDialog(
+                              context: context,
+                              ref: ref,
+                              canSelectBranch: isAdmin || isAm,
+                              availableBranches: availableBranches,
+                              availableOfficers: availableOfficers,
+                              defaultBranchId: activeBranchForWrite,
+                              onFlash: _flash,
+                            );
+                            if (changed == true) _refreshAll();
+                          },
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(44),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                          ),
+                          icon: const Icon(Icons.swap_horiz_rounded, size: 17),
+                          label: const Text(
+                            'Transfer Portfolio',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ] else ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (branchDropdown != null)
+                      SizedBox(width: 230, child: branchDropdown),
+                    if (_activeTab != 2) ...[
+                      OutlinedButton.icon(
+                        onPressed: _isExporting
+                            ? null
+                            : () => _exportCurrentTab('csv'),
+                        icon: const Icon(Icons.download_outlined, size: 16),
+                        label: const Text('Export CSV'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _isExporting
+                            ? null
+                            : () => _exportCurrentTab('xlsx'),
+                        icon: const Icon(Icons.table_view_outlined, size: 16),
+                        label: const Text('Export Excel'),
+                      ),
+                    ],
+                    IconButton(
+                      tooltip: 'Refresh Directory',
+                      onPressed: _refreshAll,
+                      icon: const Icon(Icons.refresh, size: 20),
+                    ),
+                    if (!isReadOnly) ...[
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final changed = await showPortfolioTransferDialog(
+                            context: context,
+                            ref: ref,
+                            canSelectBranch: isAdmin || isAm,
+                            availableBranches: availableBranches,
+                            availableOfficers: availableOfficers,
+                            defaultBranchId: activeBranchForWrite,
+                            onFlash: _flash,
+                          );
+                          if (changed == true) _refreshAll();
+                        },
+                        icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                        label: const Text('Transfer / Swap Portfolio'),
+                      ),
+                      FilledButton.icon(
+                        onPressed: () async {
+                          final created = await showCreateOrEditGroupDialog(
+                            context: context,
+                            ref: ref,
+                            isAdmin: isAdmin || isAm,
+                            availableBranches: availableBranches,
+                            availableOfficers: availableOfficers,
+                            defaultBranchId: activeBranchForWrite,
+                            onFlash: _flash,
+                          );
+                          if (created == true) _refreshAll();
+                        },
+                        icon: const Icon(Icons.group_add_outlined, size: 18),
+                        label: const Text('+ New Group'),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
             ],
           ),
         ),
@@ -282,7 +419,9 @@ class _GroupsMembersScreenState extends ConsumerState<GroupsMembersScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
               color: _bannerErr ? tokens.dangerBg : tokens.brandSoftBg,
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: isMobile
+                  ? IcareSpacing.roundedInputMobile
+                  : BorderRadius.circular(8),
               border: Border.all(
                 color: _bannerErr ? tokens.dangerBorder : tokens.brandSoftBorder,
               ),
@@ -423,16 +562,24 @@ class _DirectoryTabPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
+    final isMobile = IcareSpacing.isMobile(context);
     return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
+      onTap: () {
+        IcareFluidMotion.lightImpactHaptic(
+          !IcareFluidMotion.isReduced(context),
+        );
+        onTap();
+      },
+      borderRadius: BorderRadius.circular(999),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
           color: selected ? tokens.brandPrimary : tokens.surface,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(999),
           border: Border.all(
-            color: selected ? tokens.brandPrimary : tokens.borderSubtle,
+            color: selected
+                ? tokens.brandPrimary
+                : tokens.borderSubtle.withValues(alpha: isMobile ? 0.8 : 1.0),
           ),
         ),
         child: Row(

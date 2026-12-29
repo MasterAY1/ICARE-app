@@ -388,6 +388,7 @@ class BankItemQuickPostRequest(BaseModel):
     bank_account_code: Optional[str] = None
     reason: str
     reference: Optional[str] = None
+    idempotency_key: Optional[str] = None
 
 
 class FiscalYearCloseRequest(BaseModel):

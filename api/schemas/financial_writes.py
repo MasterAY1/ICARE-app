@@ -57,6 +57,7 @@ class EodAdjustmentsInput(BaseModel):
     misc_fee: Optional[float] = None
     credit_form_damage: Optional[float] = None
     bonus: Optional[float] = None
+    idempotency_key: Optional[str] = None
 
 
 class EodAdjustmentsResponse(BaseModel):

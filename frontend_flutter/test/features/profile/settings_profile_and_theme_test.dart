@@ -571,7 +571,7 @@ void main() {
         await tester.tap(find.text('Email & Recovery'));
         await tester.pumpAndSettle();
         expect(find.byType(EmailRecoveryCard), findsOneWidget);
-        expect(find.text('Supervisor-Managed Recovery Policy'), findsOneWidget);
+        expect(find.text('Supervisor-Managed Recovery'), findsOneWidget);
 
         await tester.ensureVisible(find.text('Security & Sign-In'));
         await tester.tap(find.text('Security & Sign-In'));
@@ -720,7 +720,7 @@ void main() {
           find.widgetWithText(TextField, 'Email Address'),
           'ngozi.bm@gmail.com',
         );
-        await tester.tap(find.text('Send Verification Code'));
+        await tester.tap(find.text('Send Code'));
         await tester.pumpAndSettle();
         expect(fakeProfileApi.requestedVerifyEmail, 'ngozi.bm@gmail.com');
 
@@ -728,7 +728,7 @@ void main() {
           find.widgetWithText(TextField, '6-Digit Verification Code'),
           '654321',
         );
-        await tester.tap(find.text('Confirm & Verify'));
+        await tester.tap(find.text('Confirm'));
         await tester.pumpAndSettle();
         expect(fakeProfileApi.confirmedVerifyCode, '654321');
         expect(find.text('Verified'), findsWidgets);
@@ -740,7 +740,7 @@ void main() {
         await tester.tap(find.text('Enable Email 2FA'));
         await tester.pumpAndSettle();
         expect(fakeProfileApi.enableEmail2faCalls, 1);
-        expect(find.text('Save Your 2FA Recovery Codes'), findsOneWidget);
+        expect(find.text('2FA Backup Codes'), findsOneWidget);
         expect(find.text('ABCD-1234'), findsOneWidget);
         await tester.tap(find.text('I Have Saved These Codes'));
         await tester.pumpAndSettle();
@@ -767,7 +767,7 @@ void main() {
 
         await tester.tap(find.text('Sign Out All Other Devices'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Sign Out Other Devices'));
+        await tester.tap(find.text('Sign Out Others'));
         await tester.pumpAndSettle();
         expect(fakeProfileApi.revokeOtherCalls, 1);
 

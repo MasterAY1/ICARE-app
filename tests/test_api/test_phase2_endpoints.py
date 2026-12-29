@@ -191,7 +191,8 @@ def test_cashbook_reversal_request(setup_dependencies):
         payload = {
             "record_id": "cb-exp-456",
             "record_type": "Cashbook",
-            "reason": "Wrong office expense amount entered"
+            "reason": "Wrong office expense amount entered",
+            "idempotency_key": "p2-cb-rev-1",
         }
 
         res = client.post("/api/v1/co/cashbook/reversal-request", json=payload, headers=HEADERS)

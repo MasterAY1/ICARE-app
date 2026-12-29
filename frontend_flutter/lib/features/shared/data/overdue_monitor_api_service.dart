@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/auth/auth_controller.dart';
 import '../../../core/network/api_client.dart';
 
 @immutable
@@ -74,6 +75,7 @@ final overdueMonitorApiServiceProvider = Provider<OverdueMonitorApiService>((ref
 
 final overdueMonitorProvider =
     FutureProvider.family<OverdueMonitorResponseModel, OverdueMonitorQuery>((ref, query) async {
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(overdueMonitorApiServiceProvider);
   return api.fetchMonitor(query);
 });

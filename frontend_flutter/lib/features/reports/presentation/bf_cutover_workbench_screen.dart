@@ -6,10 +6,12 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/auth_state.dart';
 import '../../../core/auth/role_utils.dart';
 import '../../../core/errors/app_error_formatter.dart';
+import '../../../core/theme/icare_motion.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../core/widgets/icare_card.dart';
 import '../../../core/widgets/icare_data_table.dart';
+import '../../../core/widgets/icare_sheet_container.dart';
 import '../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../core/widgets/icare_status_badge.dart';
 import '../data/bf_governance_api_service.dart';
@@ -258,32 +260,39 @@ class _BfCutoverWorkbenchScreenState
 
   Future<void> _reverseCutover(String cutoverId, String branchId) async {
     final reasonCtrl = TextEditingController();
-    final ok = await showDialog<bool>(
+    final ok = await showIcareAdaptiveSheet<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Reverse Sealed B/F Cutover'),
-        content: SizedBox(
-          width: 420,
-          child: TextField(
-            controller: reasonCtrl,
-            maxLines: 3,
-            decoration: const InputDecoration(
-              labelText: 'Mandatory Audit Reason (min 5 chars)',
-              border: OutlineInputBorder(),
-            ),
+      fitContent: true,
+      desktopConstraints: const BoxConstraints(maxWidth: 460),
+      builder: (ctx, isDialog) => IcareSheetContainer(
+        isDialog: isDialog,
+        title: 'Reverse B/F Cutover',
+        icon: Icons.history_rounded,
+        body: TextField(
+          controller: reasonCtrl,
+          maxLines: 3,
+          decoration: const InputDecoration(
+            labelText: 'Audit Reason (min 5 chars)',
+            hintText: 'Explain why cutover is reversed',
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
+        secondaryAction: OutlinedButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          style: IcareSheetContainer.secondaryButtonStyle(
+            IcareSurfaceTokens.of(ctx),
+            isDialog: isDialog,
           ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
-            child: const Text('Reverse Cutover', style: TextStyle(color: Colors.white)),
+          child: const Text('Cancel'),
+        ),
+        primaryAction: ElevatedButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          style: IcareSheetContainer.primaryButtonStyle(
+            IcareSurfaceTokens.of(ctx),
+            backgroundColor: const Color(0xFFDC2626),
+            isDialog: isDialog,
           ),
-        ],
+          child: const Text('Reverse Cutover'),
+        ),
       ),
     );
     final reason = reasonCtrl.text.trim();

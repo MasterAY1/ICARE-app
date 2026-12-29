@@ -29,7 +29,7 @@ class OnlineStatusNotifier extends StateNotifier<bool> {
         state = online;
       }
     });
-    final online = await _service.checkActualConnection(forceImmediateOffline: true);
+    final online = await _service.checkActualConnection(forceImmediateOffline: false);
     if (mounted) {
       state = online;
     }
@@ -68,8 +68,8 @@ class OnlineStatusNotifier extends StateNotifier<bool> {
 class ConnectivityService {
   final Connectivity _connectivity = Connectivity();
   final Dio _healthClient = Dio(BaseOptions(
-    connectTimeout: const Duration(seconds: 15),
-    receiveTimeout: const Duration(seconds: 20),
+    connectTimeout: const Duration(seconds: 20),
+    receiveTimeout: const Duration(seconds: 45),
   ));
 
   final StreamController<bool> _controller = StreamController<bool>.broadcast();
@@ -144,8 +144,8 @@ class ConnectivityService {
       final healthRes = await _healthClient.get(
         _healthUrl,
         options: Options(
-          sendTimeout: const Duration(seconds: 15),
-          receiveTimeout: const Duration(seconds: 20),
+          sendTimeout: const Duration(seconds: 20),
+          receiveTimeout: const Duration(seconds: 45),
         ),
       );
       final isHealthy = healthRes.statusCode == 200;

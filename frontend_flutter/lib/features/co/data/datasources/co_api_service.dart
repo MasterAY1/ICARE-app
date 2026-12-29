@@ -227,8 +227,15 @@ class CoApiService {
   }
 
   /// POST /api/v1/co/cashbook/eod-adjustments
-  Future<Map<String, dynamic>> submitEodAdjustments(Map<String, dynamic> payload) async {
-    final response = await _client.post('/api/v1/co/cashbook/eod-adjustments', data: payload);
+  Future<Map<String, dynamic>> submitEodAdjustments(
+    Map<String, dynamic> payload, {
+    required String idempotencyKey,
+  }) async {
+    final response = await _client.post(
+      '/api/v1/co/cashbook/eod-adjustments',
+      data: {...payload, 'idempotency_key': idempotencyKey},
+      options: Options(headers: {'X-Idempotency-Key': idempotencyKey}),
+    );
     return response.data as Map<String, dynamic>;
   }
 
@@ -242,6 +249,7 @@ class CoApiService {
   Future<Map<String, dynamic>> postBankDeposit({
     required double amount,
     required String reason,
+    required String idempotencyKey,
     String? reference,
     String? date,
     String? officer,
@@ -252,11 +260,13 @@ class CoApiService {
       data: {
         'amount': amount,
         'reason': reason,
+        'idempotency_key': idempotencyKey,
         if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
         if (date != null && date.isNotEmpty) 'date': date,
         if (officer != null && officer.isNotEmpty) 'officer': officer,
         if (bankAccountCode != null && bankAccountCode.isNotEmpty) 'bank_account_code': bankAccountCode,
       },
+      options: Options(headers: {'X-Idempotency-Key': idempotencyKey}),
     );
     return response.data as Map<String, dynamic>;
   }
@@ -265,6 +275,7 @@ class CoApiService {
   Future<Map<String, dynamic>> submitCashExpenseRequest({
     required double amount,
     required String reason,
+    required String idempotencyKey,
     String? reference,
     String? date,
     String? officer,
@@ -275,18 +286,27 @@ class CoApiService {
       data: {
         'amount': amount,
         'reason': reason,
+        'idempotency_key': idempotencyKey,
         if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
         if (date != null && date.isNotEmpty) 'date': date,
         if (officer != null && officer.isNotEmpty) 'officer': officer,
         if (subAccountCode != null && subAccountCode.isNotEmpty) 'sub_account_code': subAccountCode,
       },
+      options: Options(headers: {'X-Idempotency-Key': idempotencyKey}),
     );
     return response.data as Map<String, dynamic>;
   }
 
   /// POST /api/v1/co/cashbook/client-fee
-  Future<Map<String, dynamic>> recordClientFee(Map<String, dynamic> payload) async {
-    final response = await _client.post('/api/v1/co/cashbook/client-fee', data: payload);
+  Future<Map<String, dynamic>> recordClientFee(
+    Map<String, dynamic> payload, {
+    required String idempotencyKey,
+  }) async {
+    final response = await _client.post(
+      '/api/v1/co/cashbook/client-fee',
+      data: {...payload, 'idempotency_key': idempotencyKey},
+      options: Options(headers: {'X-Idempotency-Key': idempotencyKey}),
+    );
     return response.data as Map<String, dynamic>;
   }
 
@@ -300,8 +320,15 @@ class CoApiService {
   }
 
   /// POST /api/v1/co/cashbook/reversal-request
-  Future<Map<String, dynamic>> requestCashbookReversal(Map<String, dynamic> payload) async {
-    final response = await _client.post('/api/v1/co/cashbook/reversal-request', data: payload);
+  Future<Map<String, dynamic>> requestCashbookReversal(
+    Map<String, dynamic> payload, {
+    required String idempotencyKey,
+  }) async {
+    final response = await _client.post(
+      '/api/v1/co/cashbook/reversal-request',
+      data: {...payload, 'idempotency_key': idempotencyKey},
+      options: Options(headers: {'X-Idempotency-Key': idempotencyKey}),
+    );
     return response.data as Map<String, dynamic>;
   }
 

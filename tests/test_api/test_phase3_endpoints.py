@@ -121,7 +121,8 @@ def test_eod_adjustments_closed_date(setup_dependencies):
     mock_uow, mock_user = setup_dependencies
     with patch("services.business_date_service.BusinessDateService.is_operational_open", return_value=(False, "Sunday Closure")):
         payload = {
-            "office_expenses": 2000.0
+            "office_expenses": 2000.0,
+            "idempotency_key": "p3-closed-1",
         }
         res = client.post("/api/v1/co/cashbook/eod-adjustments", json=payload, headers=HEADERS)
         assert res.status_code == 403
@@ -164,7 +165,8 @@ def test_eod_adjustments_success(setup_dependencies):
         payload = {
             "officer": "co_ayomide",
             "office_expenses": 1200.0,   # Delta +700
-            "bank_deposit": 5000.0       # Delta +5000
+            "bank_deposit": 5000.0,      # Delta +5000
+            "idempotency_key": "p3-bm-ok-1",
         }
 
         res = client.post("/api/v1/co/cashbook/eod-adjustments", json=payload, headers=HEADERS)
@@ -195,7 +197,7 @@ def test_eod_adjustments_co_blocked_from_direct_local_cash_expense(setup_depende
 
         res = client.post(
             "/api/v1/co/cashbook/eod-adjustments",
-            json={"office_expenses": 1200.0},
+            json={"office_expenses": 1200.0, "idempotency_key": "p3-co-exp-1"},
             headers=HEADERS,
         )
         assert res.status_code == 403
@@ -215,7 +217,7 @@ def test_eod_adjustments_co_can_post_bank_deposit_but_blocked_from_opening_balan
 
         res_blocked = client.post(
             "/api/v1/co/cashbook/eod-adjustments",
-            json={"opening_balance": 15000.0, "bank_deposit": 5000.0},
+            json={"opening_balance": 15000.0, "bank_deposit": 5000.0, "idempotency_key": "p3-co-op-1"},
             headers=HEADERS,
         )
         assert res_blocked.status_code == 403
@@ -223,7 +225,7 @@ def test_eod_adjustments_co_can_post_bank_deposit_but_blocked_from_opening_balan
 
         res = client.post(
             "/api/v1/co/cashbook/eod-adjustments",
-            json={"bank_deposit": 5000.0},
+            json={"bank_deposit": 5000.0, "idempotency_key": "p3-co-dep-1"},
             headers=HEADERS,
         )
         assert res.status_code == 200, res.text
@@ -255,7 +257,7 @@ def test_eod_adjustments_area_manager_can_update_opening_balance(setup_dependenc
 
         res = client.post(
             "/api/v1/co/cashbook/eod-adjustments",
-            json={"officer": "co_ayomide", "opening_balance": 15000.0},
+            json={"officer": "co_ayomide", "opening_balance": 15000.0, "idempotency_key": "p3-am-op-1"},
             headers=HEADERS,
         )
         assert res.status_code == 200, res.text
@@ -270,6 +272,6 @@ def test_eod_adjustments_rejects_unattributed_fees(setup_dependencies):
         mock_uow.cashbook._resolve_branch_id.return_value = "b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22"
         mock_uow.loans._resolve_officer_id.return_value = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
 
-        res = client.post("/api/v1/co/cashbook/eod-adjustments", json={"app_fee": 2500.0}, headers=HEADERS)
+        res = client.post("/api/v1/co/cashbook/eod-adjustments", json={"app_fee": 2500.0, "idempotency_key": "p3-fee-1"}, headers=HEADERS)
         assert res.status_code == 400
         assert "Single Client Quick Entry" in res.json()["detail"]

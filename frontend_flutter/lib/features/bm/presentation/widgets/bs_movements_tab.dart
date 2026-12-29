@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/theme/icare_motion.dart';
 import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_data_table.dart';
+import '../../../../core/widgets/icare_fintech_mobile_widgets.dart';
+import '../../../../core/widgets/icare_grouped_list_card.dart';
 import '../../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../../core/widgets/icare_status_badge.dart';
 import '../providers/branch_stock_providers.dart';
@@ -21,6 +24,7 @@ class BsMovementsTab extends ConsumerStatefulWidget {
 
 class _BsMovementsTabState extends ConsumerState<BsMovementsTab> {
   final _searchCtrl = TextEditingController();
+  bool _showMobileFilters = false;
 
   @override
   void dispose() {
@@ -35,71 +39,101 @@ class _BsMovementsTabState extends ConsumerState<BsMovementsTab> {
     final asyncData = ref.watch(branchStockMovementsProvider);
     final mtFilter = ref.watch(bsMovementTypeFilterProvider);
     final stFilter = ref.watch(bsMovementSaleTypeFilterProvider);
+    final activeFilters = (mtFilter != 'ALL' ? 1 : 0) + (stFilter != 'ALL' ? 1 : 0);
+
+    final searchField = TextField(
+      controller: _searchCtrl,
+      decoration: umInputDecoration(
+        context,
+        label: isMobile ? 'Search SKU or ref' : 'Search SKU, waybill, actor, serial',
+        prefixIcon: const Icon(Icons.search, size: 18),
+      ),
+      onChanged: (v) => ref.read(bsMovementSearchProvider.notifier).state = v,
+    );
+
+    final movementTypeField = DropdownButtonFormField<String>(
+      key: ValueKey('mv_type_$mtFilter'),
+      initialValue: mtFilter,
+      isExpanded: true,
+      dropdownColor: tokens.surfaceElevated,
+      decoration: umInputDecoration(context, label: 'Movement Type'),
+      items: const [
+        DropdownMenuItem(value: 'ALL', child: Text('All Movements')),
+        DropdownMenuItem(value: 'HO_DISPATCH_IN', child: Text('Received from Head Office')),
+        DropdownMenuItem(value: 'TRANSFER_IN_CONFIRMED', child: Text('Inter-Branch Transfer In')),
+        DropdownMenuItem(value: 'TRANSFER_DISPATCH_OUT', child: Text('Inter-Branch Transfer Out')),
+        DropdownMenuItem(value: 'DEDUCT_ON_DISBURSE', child: Text('Disbursed / Sold')),
+        DropdownMenuItem(value: 'RESERVE_ON_APPLY', child: Text('Reserved on Loan Apply')),
+        DropdownMenuItem(value: 'RELEASE_ON_REJECT', child: Text('Released on Reject')),
+        DropdownMenuItem(value: 'DAMAGE_WRITE_OFF', child: Text('Damage / Loss Write-Off')),
+        DropdownMenuItem(value: 'COUNT_SHORTAGE', child: Text('Physical Count Shortage')),
+        DropdownMenuItem(value: 'COUNT_SURPLUS', child: Text('Physical Count Surplus')),
+        DropdownMenuItem(value: 'DISPATCH_VARIANCE', child: Text('Dispatch Variance')),
+      ],
+      onChanged: (v) => ref.read(bsMovementTypeFilterProvider.notifier).state = v ?? 'ALL',
+    );
+
+    final saleTypeField = DropdownButtonFormField<String>(
+      key: ValueKey('mv_sale_$stFilter'),
+      initialValue: stFilter,
+      isExpanded: true,
+      dropdownColor: tokens.surfaceElevated,
+      decoration: umInputDecoration(context, label: 'Sale Type'),
+      items: const [
+        DropdownMenuItem(value: 'ALL', child: Text('All Sale Types')),
+        DropdownMenuItem(value: 'ASSET_LOAN', child: Text('Asset Loan')),
+        DropdownMenuItem(value: 'CASH_AND_CARRY', child: Text('Cash & Carry')),
+      ],
+      onChanged: (v) => ref.read(bsMovementSaleTypeFilterProvider.notifier).state = v ?? 'ALL',
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         IcareCard(
           padding: EdgeInsets.all(isMobile ? 12 : 14),
-          child: Wrap(
-            spacing: 12,
-            runSpacing: 10,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              SizedBox(
-                width: isMobile ? double.infinity : 240,
-                child: TextField(
-                  controller: _searchCtrl,
-                  decoration: umInputDecoration(
-                    context,
-                    label: isMobile ? 'Search SKU or ref' : 'Search SKU, waybill, actor, serial',
-                    prefixIcon: const Icon(Icons.search, size: 18),
-                  ),
-                  onChanged: (v) => ref.read(bsMovementSearchProvider.notifier).state = v,
-                ),
-              ),
-              SizedBox(
-                width: isMobile ? double.infinity : 220,
-                child: DropdownButtonFormField<String>(
-                  key: ValueKey('mv_type_$mtFilter'),
-                  initialValue: mtFilter,
-                  isExpanded: true,
-                  dropdownColor: tokens.surfaceElevated,
-                  decoration: umInputDecoration(context, label: 'Movement Type'),
-                  items: const [
-                    DropdownMenuItem(value: 'ALL', child: Text('All Movements')),
-                    DropdownMenuItem(value: 'HO_DISPATCH_IN', child: Text('Received from Head Office')),
-                    DropdownMenuItem(value: 'TRANSFER_IN_CONFIRMED', child: Text('Inter-Branch Transfer In')),
-                    DropdownMenuItem(value: 'TRANSFER_DISPATCH_OUT', child: Text('Inter-Branch Transfer Out')),
-                    DropdownMenuItem(value: 'DEDUCT_ON_DISBURSE', child: Text('Disbursed / Sold')),
-                    DropdownMenuItem(value: 'RESERVE_ON_APPLY', child: Text('Reserved on Loan Apply')),
-                    DropdownMenuItem(value: 'RELEASE_ON_REJECT', child: Text('Released on Reject')),
-                    DropdownMenuItem(value: 'DAMAGE_WRITE_OFF', child: Text('Damage / Loss Write-Off')),
-                    DropdownMenuItem(value: 'COUNT_SHORTAGE', child: Text('Physical Count Shortage')),
-                    DropdownMenuItem(value: 'COUNT_SURPLUS', child: Text('Physical Count Surplus')),
-                    DropdownMenuItem(value: 'DISPATCH_VARIANCE', child: Text('Dispatch Variance')),
+          child: isMobile
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(child: searchField),
+                        const SizedBox(width: 8),
+                        FilterChip(
+                          avatar: const Icon(Icons.tune_rounded, size: 16),
+                          label: Text(
+                            activeFilters > 0 ? 'Filters ($activeFilters)' : 'Filters',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                          ),
+                          selected: _showMobileFilters || activeFilters > 0,
+                          onSelected: (_) {
+                            IcareFluidMotion.lightImpactHaptic(
+                              !IcareFluidMotion.isReduced(context),
+                            );
+                            setState(() => _showMobileFilters = !_showMobileFilters);
+                          },
+                        ),
+                      ],
+                    ),
+                    if (_showMobileFilters) ...[
+                      const SizedBox(height: 10),
+                      movementTypeField,
+                      const SizedBox(height: 10),
+                      saleTypeField,
+                    ],
                   ],
-                  onChanged: (v) => ref.read(bsMovementTypeFilterProvider.notifier).state = v ?? 'ALL',
-                ),
-              ),
-              SizedBox(
-                width: isMobile ? double.infinity : 190,
-                child: DropdownButtonFormField<String>(
-                  key: ValueKey('mv_sale_$stFilter'),
-                  initialValue: stFilter,
-                  isExpanded: true,
-                  dropdownColor: tokens.surfaceElevated,
-                  decoration: umInputDecoration(context, label: 'Sale Type'),
-                  items: const [
-                    DropdownMenuItem(value: 'ALL', child: Text('All Sale Types')),
-                    DropdownMenuItem(value: 'ASSET_LOAN', child: Text('Asset Loan')),
-                    DropdownMenuItem(value: 'CASH_AND_CARRY', child: Text('Cash & Carry')),
+                )
+              : Wrap(
+                  spacing: 12,
+                  runSpacing: 10,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    SizedBox(width: 240, child: searchField),
+                    SizedBox(width: 220, child: movementTypeField),
+                    SizedBox(width: 190, child: saleTypeField),
                   ],
-                  onChanged: (v) => ref.read(bsMovementSaleTypeFilterProvider.notifier).state = v ?? 'ALL',
                 ),
-              ),
-            ],
-          ),
         ),
         const SizedBox(height: 14),
         asyncData.when(
@@ -107,16 +141,11 @@ class _BsMovementsTabState extends ConsumerState<BsMovementsTab> {
           error: (e, _) => buildUmErrorCard(context, e, onRetry: widget.onRefresh),
           data: (movs) {
             if (isMobile) {
-              if (movs.isEmpty) {
-                return IcareCard(
-                  padding: const EdgeInsets.all(14),
-                  child: Text(
-                    'No stock movements found.',
-                    style: TextStyle(color: tokens.textMuted),
-                  ),
-                );
-              }
-              return Column(
+              return IcareGroupedListCard(
+                emptyState: const IcareCompactEmptyState(
+                  icon: Icons.history_edu_outlined,
+                  title: 'No stock movements',
+                ),
                 children: movs.map((m) {
                   final variant = m.quantityDelta > 0
                       ? IcareBadgeVariant.success
@@ -124,69 +153,18 @@ class _BsMovementsTabState extends ConsumerState<BsMovementsTab> {
                   final ts = m.createdAt.length >= 16
                       ? m.createdAt.substring(0, 16).replaceFirst('T', ' ')
                       : m.createdAt;
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: IcareCard(
-                      padding: const EdgeInsets.all(12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  m.itemName,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: tokens.textPrimary),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              IcareStatusBadge(
-                                label: m.quantityDelta > 0 ? '+${m.quantityDelta}' : '${m.quantityDelta}',
-                                variant: variant,
-                                showDot: false,
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  '${m.skuCode} · ${m.movementType.replaceAll('_', ' ')}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 11.5, color: tokens.textSecondary),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                'Bal ${m.balanceAfter}',
-                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: tokens.textPrimary),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  '$ts · ${m.performedBy}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 11, color: tokens.textMuted),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                CurrencyFormatter.formatNaira(m.unitSellingPrice),
-                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: tokens.textSecondary),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
+                  final isIn = m.quantityDelta > 0;
+                  return IcareGroupedListTile(
+                    leadingIcon: isIn ? Icons.south_west_rounded : Icons.north_east_rounded,
+                    leadingColor: isIn ? tokens.successDot : tokens.warningDot,
+                    leadingBg: isIn ? tokens.successBg : tokens.warningBg,
+                    title: m.itemName,
+                    subtitle: '${m.skuCode} · ${m.movementType.replaceAll('_', ' ')} · Bal ${m.balanceAfter} · $ts',
+                    trailingAmount: CurrencyFormatter.formatNaira(m.unitSellingPrice),
+                    trailingBadge: IcareStatusBadge(
+                      label: isIn ? '+${m.quantityDelta}' : '${m.quantityDelta}',
+                      variant: variant,
+                      showDot: false,
                     ),
                   );
                 }).toList(),

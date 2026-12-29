@@ -217,6 +217,61 @@ class ClientStatusService:
         )
 
     @classmethod
+    def on_loan_rejected(
+        cls,
+        uow: UnitOfWork,
+        client_id: str,
+        loan_id: str,
+        rejected_by: Optional[str] = None,
+        reason: Optional[str] = None,
+        defer_operations: Optional[List[Dict[str, Any]]] = None,
+    ) -> str:
+        """
+        Auto transition upon loan rejection (trigger_type="SYSTEM").
+        Resolves the client's lifecycle status from all remaining non-deleted loans:
+          1. Another Pending loan -> Pending Loan
+          2. Active / Approved / Disbursed loan -> On Loan
+          3. Defaulter loan -> Defaulter
+          4. Completed loan -> Completed
+          5. Otherwise -> Registered
+        """
+        rem_res = (
+            uow.client.table("loans")
+            .select("loan_id, status, is_deleted")
+            .eq("client_id", client_id)
+            .neq("loan_id", loan_id)
+            .execute()
+        )
+        remaining = [
+            r for r in (getattr(rem_res, "data", None) or [])
+            if isinstance(r, dict) and not r.get("is_deleted")
+        ]
+        statuses = {str(r.get("status") or "").strip().lower() for r in remaining}
+
+        if "pending" in statuses:
+            target_status = "Pending Loan"
+        elif statuses & {"active", "approved", "disbursed"}:
+            target_status = "On Loan"
+        elif "defaulter" in statuses:
+            target_status = "Defaulter"
+        elif "completed" in statuses:
+            target_status = "Completed"
+        else:
+            target_status = "Registered"
+
+        cls.transition_status(
+            uow=uow,
+            client_id=client_id,
+            new_status_name=target_status,
+            changed_by=rejected_by,
+            reason=f"Loan application rejected: {reason or 'Not approved'}",
+            trigger_type="SYSTEM",
+            trigger_reference=loan_id,
+            defer_operations=defer_operations,
+        )
+        return target_status
+
+    @classmethod
     def on_loan_repayment_check(
         cls,
         uow: UnitOfWork,

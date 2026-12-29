@@ -275,21 +275,25 @@ class RejectTransferRequest(BaseModel):
 
 class ApproveBranchReversalRequest(BaseModel):
     request_id: str
+    idempotency_key: Optional[str] = None
 
 
 class RejectBranchReversalRequest(BaseModel):
     request_id: str
     reason: str
+    idempotency_key: Optional[str] = None
 
 
 class ApproveBranchWithdrawalRequest(BaseModel):
     request_id: str
     notes: Optional[str] = None
+    idempotency_key: Optional[str] = None
 
 
 class RejectBranchWithdrawalRequest(BaseModel):
     request_id: str
     reason: str
+    idempotency_key: Optional[str] = None
 
 
 class AmActionResponse(BaseModel):

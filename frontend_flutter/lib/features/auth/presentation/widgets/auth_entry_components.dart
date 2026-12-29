@@ -716,7 +716,7 @@ class OnboardingAccessPanel extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'New staff with temporary credentials?',
+                      'New staff with a temp password?',
                       softWrap: true,
                       style: TextStyle(
                         color: tokens.infoText,
@@ -726,7 +726,7 @@ class OnboardingAccessPanel extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Sign in with your temporary password to activate your account.',
+                      'Sign in to activate your account.',
                       softWrap: true,
                       style: TextStyle(
                         color: tokens.textSecondary,

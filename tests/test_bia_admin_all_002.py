@@ -738,10 +738,11 @@ def test_bf_rbac_lockdown_blocks_co_and_bm_with_403(override_ctx, role_name):
          patch("services.business_date_service.BusinessDateService.is_operational_open", return_value=(True, "Open")):
         # 1. CO Cashbook EOD opening balance mutation blocked (403)
         tables["co_cashbooks"].append({"branch_id": ids["b1"], "officer_id": ids["co1"], "date": "2026-12-07", "opening_balance": 1000.0, "status": "Open"})
-        r_cb = client.post(
-            "/api/v1/co/cashbook/eod-adjustments",
-            json={"date": "2026-12-07", "officer": "co_zero", "opening_balance": 99999.0},
-        )
+        with patch("services.idempotency_service.IdempotencyService.acquire_lock", return_value={"action": "PROCEED"}):
+            r_cb = client.post(
+                "/api/v1/co/cashbook/eod-adjustments",
+                json={"date": "2026-12-07", "officer": "co_zero", "opening_balance": 99999.0, "idempotency_key": f"lockdown-{role_name}"},
+            )
         assert r_cb.status_code == 403
 
         # 2. Monthly Reconciliation B/F mutation blocked (403)

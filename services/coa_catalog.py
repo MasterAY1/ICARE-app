@@ -98,7 +98,7 @@ ANNEX1_PAYMENT_ITEMS: List[Dict[str, Any]] = [
     {"annex_code": "PD1", "group_code": "PD", "group_name": "Miscellaneous", "label": "Trainee Allowance", "account_code": "4401", "channels": ("VAULT", "BANK")},
     {"annex_code": "PD2", "group_code": "PD", "group_name": "Miscellaneous", "label": "Training Expenses", "account_code": "4402", "channels": ("VAULT", "BANK")},
     {"annex_code": "PD3", "group_code": "PD", "group_name": "Miscellaneous", "label": "Charity", "account_code": "4403", "channels": ("VAULT", "BANK")},
-    {"annex_code": "PD4", "group_code": "PD", "group_name": "Miscellaneous", "label": "Contingency Remittance", "account_code": "4404", "channels": ("VAULT", "BANK")},
+    {"annex_code": "PD4", "group_code": "PD", "group_name": "Miscellaneous", "label": "Contingency Remittance", "account_code": "4404", "channels": ("BANK",)},
 ]
 
 # --- ANNEX-1 RECEIPT ITEMS (RA1-RA2, RB1-RB2, RC1-RC3, RD1-RD4) ---
@@ -221,6 +221,10 @@ def validate_sub_account_for_category(category: str, sub_account_code: Optional[
     if cat_u in ("OFFICE_EXPENSE", "BANK_OFFICE_EXPENSE", "OTHER_BANK_WITHDRAWAL", "VAULT_ADJUSTMENT"):
         if raw not in ALL_EXPENSE_SUB_ACCOUNTS:
             raise ValueError("Selected category does not belong to Office, Transport, or Miscellaneous Expenses.")
+        if cat_u == "OFFICE_EXPENSE":
+            item_meta = PAYMENT_ITEM_BY_CODE.get(raw)
+            if item_meta and "VAULT" not in item_meta.get("channels", ()):
+                raise ValueError(f"{item_meta['label']} must be paid via Bank Transfer, not physical Vault Cash.")
         return raw
     if cat_u == "SUNDRY_RECEIPT":
         if raw not in RECEIPT_ITEM_BY_CODE:

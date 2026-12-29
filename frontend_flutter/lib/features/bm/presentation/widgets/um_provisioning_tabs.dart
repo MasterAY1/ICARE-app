@@ -5,6 +5,7 @@ import '../../../../core/auth/auth_state.dart';
 import '../../../../core/auth/role_utils.dart';
 import '../../../../core/errors/app_error_formatter.dart';
 import 'package:frontend_flutter/core/theme/icare_motion.dart';
+import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_section_header.dart';
@@ -160,20 +161,26 @@ class _UmCreateUserTabState extends ConsumerState<UmCreateUserTab> {
 
         final canSubmit = !_submitting && (!requiresBranch || branchOptions.isNotEmpty);
 
+        final isMobile = IcareSpacing.isMobile(context);
+
         return IcareCard(
-          padding: const EdgeInsets.all(20),
+          padding: EdgeInsets.all(isMobile ? 14 : 20),
           child: Form(
             key: _formKey,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const IcareSectionHeader(
+                IcareSectionHeader(
                   title: 'Provision New Staff Account',
-                  subtitle: 'Creates an operational login profile scoped to role and branch governance.',
+                  subtitle: isMobile
+                      ? null
+                      : 'Creates an operational login profile scoped to role and branch governance.',
                 ),
-                const SizedBox(height: 12),
-                buildUmInfoCard(context, infoMsg),
-                const SizedBox(height: 18),
+                if (!isMobile) ...[
+                  const SizedBox(height: 12),
+                  buildUmInfoCard(context, infoMsg),
+                ],
+                SizedBox(height: isMobile ? 14 : 18),
                 TextFormField(
                   controller: _usernameCtrl,
                   decoration: umInputDecoration(
@@ -263,7 +270,7 @@ class _UmCreateUserTabState extends ConsumerState<UmCreateUserTab> {
                       context,
                       'Assigned to Head Office (${IcareRoleUtils.defaultHeadOfficeUnitCode(_role)}).',
                     ),
-                  if (IcareRoleUtils.isAreaRole(_role)) ...[
+                  if (!isMobile && IcareRoleUtils.isAreaRole(_role)) ...[
                     const SizedBox(height: 8),
                     buildUmInfoCard(
                       context,
@@ -312,6 +319,7 @@ class _UmCreateUserTabState extends ConsumerState<UmCreateUserTab> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: tokens.brandPrimaryDark,
                       foregroundColor: Colors.white,
+                      minimumSize: isMobile ? const Size.fromHeight(46) : null,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                     ),
                     icon: _submitting
@@ -459,15 +467,18 @@ class _UmPasswordResetTabState extends ConsumerState<UmPasswordResetTab> {
             targetEmail.isNotEmpty && extra['email_verified'] == true;
         final useOtpWorkflow = !targetIsCo && hasVerifiedEmail;
 
+        final isMobile = IcareSpacing.isMobile(context);
+
         return IcareCard(
-          padding: const EdgeInsets.all(20),
+          padding: EdgeInsets.all(isMobile ? 14 : 20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const IcareSectionHeader(
+              IcareSectionHeader(
                 title: 'Administrative Password Reset',
-                subtitle:
-                    'Send a verified email recovery code or issue temporary supervisor credentials for Credit Officers.',
+                subtitle: isMobile
+                    ? null
+                    : 'Send a verified email recovery code or issue temporary supervisor credentials for Credit Officers.',
               ),
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
@@ -499,8 +510,12 @@ class _UmPasswordResetTabState extends ConsumerState<UmPasswordResetTab> {
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
                     color: tokens.successBg,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: tokens.successBorder),
+                    borderRadius: isMobile
+                        ? IcareSpacing.roundedInputMobile
+                        : BorderRadius.circular(10),
+                    border: isMobile
+                        ? null
+                        : Border.all(color: tokens.successBorder),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -515,7 +530,9 @@ class _UmPasswordResetTabState extends ConsumerState<UmPasswordResetTab> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'A 6-digit password reset code will be delivered to $targetEmail. Blind temporary password resets are blocked for verified staff accounts.',
+                        isMobile
+                            ? 'Code will be sent to $targetEmail.'
+                            : 'A 6-digit password reset code will be delivered to $targetEmail. Blind temporary password resets are blocked for verified staff accounts.',
                         style: TextStyle(
                           fontSize: 12,
                           color: tokens.textSecondary,
@@ -533,13 +550,16 @@ class _UmPasswordResetTabState extends ConsumerState<UmPasswordResetTab> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: tokens.brandPrimaryDark,
                       foregroundColor: Colors.white,
+                      minimumSize: isMobile ? const Size.fromHeight(46) : null,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                     ),
                     icon: const Icon(Icons.mark_email_read_outlined, size: 18),
                     label: Text(
                       _submitting
                           ? 'Sending Code...'
-                          : 'Send Reset Code to Verified Email',
+                          : (isMobile
+                              ? 'Send Reset Code'
+                              : 'Send Reset Code to Verified Email'),
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                   ),
@@ -555,15 +575,17 @@ class _UmPasswordResetTabState extends ConsumerState<UmPasswordResetTab> {
                       style:
                           TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                     ),
-                    subtitle: const Text(
-                      'Use only when staff cannot access their verified inbox.',
-                      style: TextStyle(fontSize: 11.5),
-                    ),
+                    subtitle: isMobile
+                        ? null
+                        : const Text(
+                            'Use only when staff cannot access their verified inbox.',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
                   ),
                 ],
               ],
               if (!useOtpWorkflow || (callerIsSuper && _superAdminOverride)) ...[
-                if (!targetIsCo && !hasVerifiedEmail) ...[
+                if (!isMobile && !targetIsCo && !hasVerifiedEmail) ...[
                   buildUmInfoCard(
                     context,
                     'This staff account has no confirmed email yet. Issuing a temporary password requires them to rotate it at next sign-in.',
@@ -596,6 +618,7 @@ class _UmPasswordResetTabState extends ConsumerState<UmPasswordResetTab> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: tokens.brandPrimaryDark,
                       foregroundColor: Colors.white,
+                      minimumSize: isMobile ? const Size.fromHeight(46) : null,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                     ),
                     icon: const Icon(Icons.lock_reset, size: 18),
@@ -751,6 +774,7 @@ class _UmOfficerTurnoverTabState extends ConsumerState<UmOfficerTurnoverTab> {
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
+    final isMobile = IcareSpacing.isMobile(context);
     final asyncUsers = ref.watch(userDirectoryProvider);
 
     return asyncUsers.when(
@@ -766,9 +790,12 @@ class _UmOfficerTurnoverTabState extends ConsumerState<UmOfficerTurnoverTab> {
             .toList();
 
         if (coUsers.isEmpty) {
-          return buildUmInfoCard(
+          return buildUmEmptyState(
             context,
-            'No Credit Officer accounts found for officer turnover.',
+            icon: Icons.swap_horiz_rounded,
+            mobileTitle: 'No Credit Officers',
+            desktopMessage:
+                'No Credit Officer accounts found for officer turnover.',
           );
         }
 
@@ -783,13 +810,15 @@ class _UmOfficerTurnoverTabState extends ConsumerState<UmOfficerTurnoverTab> {
         );
 
         return IcareCard(
-          padding: const EdgeInsets.all(20),
+          padding: EdgeInsets.all(isMobile ? 14 : 20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const IcareSectionHeader(
+              IcareSectionHeader(
                 title: 'Officer Handover & Name Update',
-                subtitle: 'Update the officer full name linked to a standing generic desk username so historical ledgers remain intact.',
+                subtitle: isMobile
+                    ? null
+                    : 'Update the officer full name linked to a standing generic desk username so historical ledgers remain intact.',
               ),
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
@@ -817,7 +846,9 @@ class _UmOfficerTurnoverTabState extends ConsumerState<UmOfficerTurnoverTab> {
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: tokens.surfaceSubtle,
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: isMobile
+                      ? IcareSpacing.roundedInputMobile
+                      : BorderRadius.circular(8),
                   border: Border.all(color: tokens.borderSubtle),
                 ),
                 child: Row(
@@ -860,6 +891,7 @@ class _UmOfficerTurnoverTabState extends ConsumerState<UmOfficerTurnoverTab> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: tokens.brandPrimaryDark,
                     foregroundColor: Colors.white,
+                    minimumSize: isMobile ? const Size.fromHeight(46) : null,
                     padding: const EdgeInsets.symmetric(vertical: 14),
                   ),
                   icon: const Icon(Icons.swap_horiz_rounded, size: 18),

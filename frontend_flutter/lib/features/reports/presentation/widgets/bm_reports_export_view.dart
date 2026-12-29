@@ -262,20 +262,23 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
     );
     final bool compactStatementMode =
         isStatementSection(widget.activeSection);
+    final bool isMobileOuter = IcareSpacing.isMobile(context);
     return Container(
-      padding: EdgeInsets.all(compactStatementMode ? 14 : 18),
+      padding: EdgeInsets.all(isMobileOuter ? 16 : (compactStatementMode ? 14 : 18)),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: tokens.isDark
-              ? const [Color(0xFF0B1F33), Color(0xFF042821)]
-              : const [Color(0xFF0F2942), Color(0xFF064E3B)],
+              ? [tokens.brandPrimaryDark, const Color(0xFF062C22)]
+              : [tokens.brandPrimary, tokens.brandPrimaryDark],
         ),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: const Color(0xFF34D399).withValues(alpha: 0.30),
-        ),
+        borderRadius: BorderRadius.circular(isMobileOuter ? 20 : 12),
+        border: isMobileOuter
+            ? null
+            : Border.all(
+                color: const Color(0xFF34D399).withValues(alpha: 0.30),
+              ),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -284,10 +287,10 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
           final Widget scopeChip = Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.10),
+              color: Colors.white.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(8),
               border: Border.all(
-                color: const Color(0xFF93C5FD).withValues(alpha: 0.35),
+                color: Colors.white.withValues(alpha: 0.25),
               ),
             ),
             child: const Row(
@@ -296,7 +299,7 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
                 Icon(
                   Icons.storefront_outlined,
                   size: 16,
-                  color: Color(0xFF93C5FD),
+                  color: Colors.white,
                 ),
                 SizedBox(width: 8),
                 Flexible(
@@ -318,19 +321,59 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
           final Widget headerText = Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (isMobile) ...[
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '${_monthNames[widget.selectedMonth - 1].substring(0, 3)} ${widget.selectedYear}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    Icon(
+                      Icons.analytics_outlined,
+                      size: 18,
+                      color: Colors.white.withValues(alpha: 0.85),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+              ],
               Text(
-                hasSidebarNav
-                    ? '${widget.branchName} — $sectionLabel'
-                    : (isMobile ? widget.branchName : 'Branch Operational Reports — ${widget.branchName}'),
+                isMobile
+                    ? sectionLabel
+                    : (hasSidebarNav
+                        ? '${widget.branchName} — $sectionLabel'
+                        : 'Branch Operational Reports — ${widget.branchName}'),
                 softWrap: true,
                 style: TextStyle(
-                  fontSize: compactStatementMode ? 17 : 19,
+                  fontSize: isMobile ? 21 : (compactStatementMode ? 17 : 19),
                   fontWeight: FontWeight.w800,
                   color: Colors.white,
-                  letterSpacing: -0.3,
+                  letterSpacing: -0.4,
                 ),
               ),
-              if (!isMobile) ...[
+              if (isMobile) ...[
+                const SizedBox(height: 2),
+                Text(
+                  widget.branchName,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white.withValues(alpha: 0.85),
+                  ),
+                ),
+              ] else ...[
                 const SizedBox(height: 4),
                 Text(
                   compactStatementMode
@@ -346,6 +389,10 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
               ],
             ],
           );
+
+          if (isMobile) {
+            return headerText;
+          }
 
           if (isCompact) {
             return Column(
@@ -533,11 +580,11 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
                 decoration: BoxDecoration(
-                  color: isSelected ? const Color(0xFF1D4ED8) : tokens.surface,
+                  color: isSelected ? tokens.brandPrimaryDark : tokens.surface,
                   borderRadius: BorderRadius.circular(999),
                   border: Border.all(
                     color: isSelected
-                        ? const Color(0xFF1D4ED8)
+                        ? tokens.brandPrimaryDark
                         : tokens.borderSubtle,
                   ),
                 ),
@@ -548,7 +595,7 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
                       isSelected ? item.activeIcon : item.icon,
                       size: 15,
                       color:
-                          isSelected ? Colors.white : const Color(0xFF1D4ED8),
+                          isSelected ? Colors.white : tokens.brandPrimary,
                     ),
                     const SizedBox(width: 6),
                     Text(
@@ -785,7 +832,7 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
             break;
 
           default:
-            accentColor = const Color(0xFF1D4ED8);
+            accentColor = tokens.brandPrimary;
             bgTint = tokens.surfaceSubtle;
             borderTint = tokens.borderSubtle;
             badgeVariant = IcareBadgeVariant.info;
@@ -1438,7 +1485,7 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
 
         // Card 1: Official Monthly Statements & Print Pack
         IcareCard(
-          topAccentColor: const Color(0xFF1D4ED8),
+          topAccentColor: tokens.brandPrimary,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1449,7 +1496,7 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
                     padding: const EdgeInsets.all(9),
                     decoration: BoxDecoration(
                       color: tokens.infoBg,
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: tokens.infoBorder),
                     ),
                     child: Icon(
@@ -1464,7 +1511,9 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Official Monthly Statements & Print Pack',
+                          IcareSpacing.isMobile(context)
+                              ? 'Monthly Statements'
+                              : 'Official Monthly Statements & Print Pack',
                           softWrap: true,
                           style: TextStyle(
                             fontSize: 15.5,
@@ -1472,16 +1521,18 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
                             color: tokens.textPrimary,
                           ),
                         ),
-                        const SizedBox(height: 3),
-                        Text(
-                          'Preview, print, share, or save statutory month-end financial packs for ${widget.branchName} ($periodLabel).',
-                          softWrap: true,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: tokens.textMuted,
-                            height: 1.4,
+                        if (!IcareSpacing.isMobile(context)) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            'Preview, print, share, or save statutory month-end financial packs for ${widget.branchName} ($periodLabel).',
+                            softWrap: true,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: tokens.textMuted,
+                              height: 1.4,
+                            ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
                   ),
@@ -1686,7 +1737,9 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Branch Operational Registers & Ledger Extracts',
+                          IcareSpacing.isMobile(context)
+                              ? 'Operational Registers'
+                              : 'Branch Operational Registers & Ledger Extracts',
                           softWrap: true,
                           style: TextStyle(
                             fontSize: 15.5,
@@ -1694,16 +1747,18 @@ class _BmReportsExportViewState extends ConsumerState<BmReportsExportView> {
                             color: tokens.textPrimary,
                           ),
                         ),
-                        const SizedBox(height: 3),
-                        Text(
-                          'Export filtered loan ledgers, repayment registers, and master operational sheets for ${widget.branchName}.',
-                          softWrap: true,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: tokens.textMuted,
-                            height: 1.4,
+                        if (!IcareSpacing.isMobile(context)) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            'Export filtered loan ledgers, repayment registers, and master operational sheets for ${widget.branchName}.',
+                            softWrap: true,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: tokens.textMuted,
+                              height: 1.4,
+                            ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
                   ),

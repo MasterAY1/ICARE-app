@@ -889,7 +889,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(fakeApi.areaComparisonCalls, 0);
-      expect(find.text('SINGLE BRANCH • TIER-1 CERTIFICATION'), findsOneWidget);
+      expect(find.text('SINGLE BRANCH • TIER-1 CERTIFICATION'), findsNothing);
+      expect(
+        find.textContaining(RegExp(r'^[A-Z][a-z]{2} \d{4}$')),
+        findsOneWidget,
+      );
       expect(find.text('RETURNED FOR CORRECTION'), findsOneWidget);
       expect(
           find.textContaining('Verify vault physical count'), findsOneWidget);
@@ -910,8 +914,7 @@ void main() {
 
       // Switch to Exports & Downloads tab and verify Share / PDF controls
       await _tapLabel(tester, 'Exports & Downloads');
-      expect(find.text('Official Monthly Statements & Print Pack'),
-          findsOneWidget);
+      expect(find.text('Monthly Statements'), findsOneWidget);
       expect(find.text('Share PDF'), findsOneWidget);
       expect(find.text('Preview & Print PDF'), findsOneWidget);
     },
@@ -1019,8 +1022,13 @@ void main() {
         // Regional header & charts
         expect(
             find.text('REGIONAL SUPERVISION & B/F CONTROL'), findsOneWidget);
-        expect(find.byType(BarChart), findsOneWidget);
-        expect(find.byType(PieChart), findsOneWidget);
+        if (size.width < 680) {
+          expect(find.byType(BarChart), findsNothing);
+          expect(find.byType(PieChart), findsNothing);
+        } else {
+          expect(find.byType(BarChart), findsOneWidget);
+          expect(find.byType(PieChart), findsOneWidget);
+        }
 
         // Default All Assigned shows all 3; filtering Submitted Queue (2) hides DRAFT
         expect(find.text('Submitted Queue (2)'), findsOneWidget);
@@ -1047,8 +1055,14 @@ void main() {
 
         // Exports & Downloads has Share & Preview controls
         await _tapLabel(tester, 'Exports & Downloads');
-        expect(find.text('Regional Consolidated Supervisory Package'),
-            findsOneWidget);
+        expect(
+          find.text(
+            size.width < 680
+                ? 'Regional Package'
+                : 'Regional Consolidated Supervisory Package',
+          ),
+          findsOneWidget,
+        );
         expect(find.text('Share Regional Workbook'), findsOneWidget);
         expect(find.text('Preview & Print PDF'), findsOneWidget);
       },

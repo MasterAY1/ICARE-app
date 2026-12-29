@@ -218,19 +218,28 @@ class AmApiService {
   }
 
   /// Approve branch-level reversal / correction request
-  Future<Map<String, dynamic>> approveBranchReversal(String requestId) async {
+  Future<Map<String, dynamic>> approveBranchReversal(
+    String requestId, {
+    required String idempotencyKey,
+  }) async {
     final response = await _apiClient.post(
       '/api/v1/am/approve-branch-reversal',
-      data: {'request_id': requestId},
+      data: {'request_id': requestId, 'idempotency_key': idempotencyKey},
+      options: Options(headers: {'X-Idempotency-Key': idempotencyKey}),
     );
     return response.data as Map<String, dynamic>;
   }
 
   /// Reject branch-level reversal / correction request
-  Future<Map<String, dynamic>> rejectBranchReversal(String requestId, String reason) async {
+  Future<Map<String, dynamic>> rejectBranchReversal(
+    String requestId,
+    String reason, {
+    required String idempotencyKey,
+  }) async {
     final response = await _apiClient.post(
       '/api/v1/am/reject-branch-reversal',
-      data: {'request_id': requestId, 'reason': reason},
+      data: {'request_id': requestId, 'reason': reason, 'idempotency_key': idempotencyKey},
+      options: Options(headers: {'X-Idempotency-Key': idempotencyKey}),
     );
     return response.data as Map<String, dynamic>;
   }
@@ -238,14 +247,17 @@ class AmApiService {
   /// Approve manual branch-level bank withdrawal request
   Future<Map<String, dynamic>> approveBranchWithdrawal({
     required String requestId,
+    required String idempotencyKey,
     String? notes,
   }) async {
     final response = await _apiClient.post(
       '/api/v1/am/approve-branch-withdrawal',
       data: {
         'request_id': requestId,
+        'idempotency_key': idempotencyKey,
         if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
       },
+      options: Options(headers: {'X-Idempotency-Key': idempotencyKey}),
     );
     return response.data as Map<String, dynamic>;
   }
@@ -254,13 +266,16 @@ class AmApiService {
   Future<Map<String, dynamic>> rejectBranchWithdrawal({
     required String requestId,
     required String notes,
+    required String idempotencyKey,
   }) async {
     final response = await _apiClient.post(
       '/api/v1/am/reject-branch-withdrawal',
       data: {
         'request_id': requestId,
         'reason': notes.trim(),
+        'idempotency_key': idempotencyKey,
       },
+      options: Options(headers: {'X-Idempotency-Key': idempotencyKey}),
     );
     return response.data as Map<String, dynamic>;
   }

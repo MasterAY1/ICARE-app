@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/auth/auth_controller.dart';
 import '../../../../core/auth/auth_state.dart';
 import '../../../../core/auth/role_utils.dart';
+import '../../../../core/theme/icare_motion.dart';
+import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../shared/presentation/co_app_scaffold.dart';
@@ -238,8 +240,7 @@ class _AuditLedgerScreenState extends ConsumerState<AuditLedgerScreen> {
             ? null
             : user.branchId;
     final asyncMeta = ref.watch(auditMetaProvider(metaScopeBranch));
-    final width = MediaQuery.sizeOf(context).width;
-    final isMobile = width < 740;
+    final isMobile = IcareSpacing.isMobile(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -247,45 +248,87 @@ class _AuditLedgerScreenState extends ConsumerState<AuditLedgerScreen> {
         Text(
           pageTitle,
           style: TextStyle(
-            fontSize: isMobile ? 20 : 25,
+            fontSize: isMobile ? 19 : 25,
             fontWeight: FontWeight.w800,
             color: tokens.textPrimary,
             letterSpacing: -0.4,
           ),
         ),
-        const SizedBox(height: 4),
-        Text(
-          pageCaption,
-          style: TextStyle(fontSize: 13, color: tokens.textMuted),
-        ),
-        if (isDirector || isAuditor || isAccountManager) ...[
-          const SizedBox(height: 12),
-          IcareCard(
-            topAccentColor: tokens.infoDot,
-            backgroundColor: tokens.infoBg,
-            child: Row(
-              children: [
-                Icon(Icons.visibility_outlined, color: tokens.infoDot, size: 18),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    isAccountManager
-                        ? 'Read-Only Finance Audit Mode: Financial verification ledgers are open across all branches. Repair utilities are restricted to Admin.'
-                        : (isAuditor
-                            ? 'Read-Only Internal Audit Mode: Institution-wide verification ledgers and controls are open. Repair utilities are restricted to Admin.'
-                            : 'Read-Only Executive Oversight Mode: Projection repair and mutating utilities are locked for Director accounts.'),
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: tokens.infoText,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+        if (!isMobile) ...[
+          const SizedBox(height: 4),
+          Text(
+            pageCaption,
+            style: TextStyle(fontSize: 13, color: tokens.textMuted),
           ),
         ],
-        const SizedBox(height: 16),
+        if (isDirector || isAuditor || isAccountManager) ...[
+          SizedBox(height: isMobile ? 8 : 12),
+          if (isMobile)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: tokens.infoBg,
+                borderRadius: IcareSpacing.roundedInputMobile,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.visibility_outlined,
+                    color: tokens.infoDot,
+                    size: 16,
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      isAccountManager
+                          ? 'Read-only finance audit scope'
+                          : (isAuditor
+                              ? 'Read-only internal audit scope'
+                              : 'Read-only executive oversight'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: tokens.infoText,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            IcareCard(
+              topAccentColor: tokens.infoDot,
+              backgroundColor: tokens.infoBg,
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.visibility_outlined,
+                    color: tokens.infoDot,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      isAccountManager
+                          ? 'Read-Only Finance Audit Mode: Financial verification ledgers are open across all branches. Repair utilities are restricted to Admin.'
+                          : (isAuditor
+                              ? 'Read-Only Internal Audit Mode: Institution-wide verification ledgers and controls are open. Repair utilities are restricted to Admin.'
+                              : 'Read-Only Executive Oversight Mode: Projection repair and mutating utilities are locked for Director accounts.'),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.infoText,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+        SizedBox(height: isMobile ? 12 : 16),
 
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
@@ -295,12 +338,17 @@ class _AuditLedgerScreenState extends ConsumerState<AuditLedgerScreen> {
               return Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: InkWell(
-                  onTap: () => setState(() => _activeTab = tab),
+                  onTap: () {
+                    IcareFluidMotion.lightImpactHaptic(
+                      !IcareFluidMotion.isReduced(context),
+                    );
+                    setState(() => _activeTab = tab);
+                  },
                   borderRadius: BorderRadius.circular(999),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 9,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: isMobile ? 13 : 14,
+                      vertical: isMobile ? 8 : 9,
                     ),
                     decoration: BoxDecoration(
                       color:
@@ -309,7 +357,9 @@ class _AuditLedgerScreenState extends ConsumerState<AuditLedgerScreen> {
                       border: Border.all(
                         color: selected
                             ? tokens.brandPrimaryDark
-                            : tokens.borderSubtle,
+                            : tokens.borderSubtle.withValues(
+                                alpha: isMobile ? 0.8 : 1.0,
+                              ),
                       ),
                     ),
                     child: Row(
@@ -338,7 +388,7 @@ class _AuditLedgerScreenState extends ConsumerState<AuditLedgerScreen> {
             }).toList(),
           ),
         ),
-        const SizedBox(height: 18),
+        SizedBox(height: isMobile ? 14 : 18),
 
         asyncMeta.when(
           loading: () => _buildTabBody(

@@ -948,6 +948,54 @@ class TreasuryCategoriesCatalog {
   }
 
   static const TreasuryCategoriesCatalog fallback = TreasuryCategoriesCatalog(
+    expenseGroups: [
+      ExpenseCategoryGroup(
+        groupCode: 'PA',
+        groupName: 'Personnel Gross Salary',
+        items: [
+          ExpenseCategoryOption(annexCode: 'PA1', code: '4101', label: 'Head Office Personnel Salary', channels: ['BANK']),
+          ExpenseCategoryOption(annexCode: 'PA2', code: '4102', label: 'Branch Manager Salary', channels: ['BANK']),
+          ExpenseCategoryOption(annexCode: 'PA3', code: '4103', label: 'Credit Officer Salary', channels: ['BANK']),
+          ExpenseCategoryOption(annexCode: 'PA4', code: '4104', label: 'Leave Bonus', channels: ['BANK']),
+          ExpenseCategoryOption(annexCode: 'PA5', code: '4105', label: 'Staff Pension', channels: ['BANK']),
+        ],
+      ),
+      ExpenseCategoryGroup(
+        groupCode: 'PB',
+        groupName: 'Office Expenses',
+        items: [
+          ExpenseCategoryOption(annexCode: 'PB1', code: '4201', label: 'Office Rent', channels: ['VAULT', 'BANK']),
+          ExpenseCategoryOption(annexCode: 'PB2', code: '4202', label: 'Electricity, Gas & Water', channels: ['VAULT', 'BANK']),
+          ExpenseCategoryOption(annexCode: 'PB3', code: '4203', label: 'Stationery & Office Management', channels: ['VAULT', 'BANK']),
+          ExpenseCategoryOption(annexCode: 'PB4', code: '4204', label: 'Entertainment & Refreshment', channels: ['VAULT', 'BANK']),
+          ExpenseCategoryOption(annexCode: 'PB5', code: '4205', label: 'Community Security', channels: ['VAULT', 'BANK']),
+          ExpenseCategoryOption(annexCode: 'PB6', code: '4206', label: 'Telephone & Postage', channels: ['VAULT', 'BANK']),
+          ExpenseCategoryOption(annexCode: 'PB7', code: '4207', label: 'Repair Costs (Office)', channels: ['VAULT', 'BANK']),
+          ExpenseCategoryOption(annexCode: 'PB8', code: '4208', label: 'Repair Costs (Goods)', channels: ['VAULT', 'BANK']),
+          ExpenseCategoryOption(annexCode: 'PB9', code: '4209', label: 'Furniture & Signboard', channels: ['VAULT', 'BANK']),
+          ExpenseCategoryOption(annexCode: 'PB10', code: '4210', label: 'Medical Expenses', channels: ['VAULT', 'BANK']),
+          ExpenseCategoryOption(annexCode: 'PB11', code: '4211', label: 'Service Staff', channels: ['VAULT', 'BANK']),
+        ],
+      ),
+      ExpenseCategoryGroup(
+        groupCode: 'PC',
+        groupName: 'Transport',
+        items: [
+          ExpenseCategoryOption(annexCode: 'PC1', code: '4301', label: 'Field Transport', channels: ['VAULT', 'BANK']),
+          ExpenseCategoryOption(annexCode: 'PC2', code: '4302', label: 'Travel Expenses', channels: ['VAULT', 'BANK']),
+        ],
+      ),
+      ExpenseCategoryGroup(
+        groupCode: 'PD',
+        groupName: 'Miscellaneous',
+        items: [
+          ExpenseCategoryOption(annexCode: 'PD1', code: '4401', label: 'Trainee Allowance', channels: ['VAULT', 'BANK']),
+          ExpenseCategoryOption(annexCode: 'PD2', code: '4402', label: 'Training Expenses', channels: ['VAULT', 'BANK']),
+          ExpenseCategoryOption(annexCode: 'PD3', code: '4403', label: 'Charity', channels: ['VAULT', 'BANK']),
+          ExpenseCategoryOption(annexCode: 'PD4', code: '4404', label: 'Contingency Remittance', channels: ['BANK']),
+        ],
+      ),
+    ],
     bankAccounts: [
       LabeledCodeOption(code: '1051', label: 'Primary Commercial Bank', shortLabel: 'Bank 1'),
       LabeledCodeOption(code: '1052', label: 'Secondary Commercial Bank', shortLabel: 'Bank 2'),

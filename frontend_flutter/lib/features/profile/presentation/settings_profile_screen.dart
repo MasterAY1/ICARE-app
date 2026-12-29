@@ -11,6 +11,7 @@ import '../../../core/offline/offline_sync_manager.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
 import '../../../core/theme/theme_controller.dart';
 import '../../../core/utils/image_picker_helper.dart';
+import '../../../core/widgets/icare_sheet_container.dart';
 import '../../../core/widgets/icare_skeleton_loader.dart';
 import '../data/models/profile_models.dart';
 import '../data/profile_api_service.dart';
@@ -228,22 +229,41 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
   }
 
   Future<void> _handleRemoveAvatar() async {
-    final confirm = await showIcareDialog<bool>(
+    final confirm = await showIcareAdaptiveSheet<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Remove Profile Photo'),
-        content: const Text('Revert your avatar to account initials?'),
-        actions: [
-          TextButton(
+      fitContent: true,
+      desktopConstraints: const BoxConstraints(maxWidth: 400),
+      builder: (ctx, isDialog) {
+        final tokens = IcareSurfaceTokens.of(ctx);
+        return IcareSheetContainer(
+          isDialog: isDialog,
+          title: 'Remove Photo',
+          icon: Icons.delete_outline_rounded,
+          iconColor: tokens.dangerDot,
+          iconBg: tokens.dangerBg,
+          body: Text(
+            'Revert your avatar to account initials?',
+            style: TextStyle(fontSize: 13, color: tokens.textSecondary),
+          ),
+          secondaryAction: OutlinedButton(
             onPressed: () => Navigator.of(ctx).pop(false),
+            style: IcareSheetContainer.secondaryButtonStyle(
+              tokens,
+              isDialog: isDialog,
+            ),
             child: const Text('Cancel'),
           ),
-          ElevatedButton(
+          primaryAction: ElevatedButton(
             onPressed: () => Navigator.of(ctx).pop(true),
+            style: IcareSheetContainer.primaryButtonStyle(
+              tokens,
+              backgroundColor: tokens.dangerDot,
+              isDialog: isDialog,
+            ),
             child: const Text('Remove Photo'),
           ),
-        ],
-      ),
+        );
+      },
     );
     if (confirm != true || !mounted) return;
 
@@ -498,24 +518,38 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
   }
 
   Future<void> _handleClearReadCache() async {
-    final confirm = await showIcareDialog<bool>(
+    final confirm = await showIcareAdaptiveSheet<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Clear Offline Read Cache'),
-        content: const Text(
-          'Remove cached dashboards and lists? Pending offline outbox items stay preserved.',
-        ),
-        actions: [
-          TextButton(
+      fitContent: true,
+      desktopConstraints: const BoxConstraints(maxWidth: 420),
+      builder: (ctx, isDialog) {
+        final tokens = IcareSurfaceTokens.of(ctx);
+        return IcareSheetContainer(
+          isDialog: isDialog,
+          title: 'Clear Read Cache',
+          icon: Icons.cleaning_services_outlined,
+          body: Text(
+            'Removes cached lists. Outbox items stay safe.',
+            style: TextStyle(fontSize: 13, color: tokens.textSecondary),
+          ),
+          secondaryAction: OutlinedButton(
             onPressed: () => Navigator.of(ctx).pop(false),
+            style: IcareSheetContainer.secondaryButtonStyle(
+              tokens,
+              isDialog: isDialog,
+            ),
             child: const Text('Cancel'),
           ),
-          ElevatedButton(
+          primaryAction: ElevatedButton(
             onPressed: () => Navigator.of(ctx).pop(true),
+            style: IcareSheetContainer.primaryButtonStyle(
+              tokens,
+              isDialog: isDialog,
+            ),
             child: const Text('Clear Read Cache'),
           ),
-        ],
-      ),
+        );
+      },
     );
     if (confirm != true || !mounted) return;
     try {
@@ -677,9 +711,8 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: tokens.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: tokens.borderSubtle),
+        color: tokens.surfaceHover,
+        borderRadius: BorderRadius.circular(14),
       ),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
@@ -687,7 +720,7 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
           children: _SettingsSection.values.map((section) {
             final selected = _activeSection == section;
             final activeBg =
-                tokens.isDark ? tokens.brandPrimaryDark : tokens.brandPrimary;
+                tokens.isDark ? tokens.brandPrimary : tokens.brandPrimaryDark;
             final showDot =
                 section == _SettingsSection.email && showEmailWarningDot;
             return Padding(
@@ -697,7 +730,7 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
                 selected: selected,
                 label: section.label,
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(10),
                   onTap: () {
                     if (haptics) HapticFeedback.selectionClick();
                     setState(() => _activeSection = section);
@@ -705,12 +738,21 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
                   child: AnimatedContainer(
                     duration: IcareMotion.resolve(context, IcareMotion.fast),
                     curve: IcareMotion.standardCurve,
-                    constraints: const BoxConstraints(minHeight: 38),
+                    constraints: const BoxConstraints(minHeight: 40),
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 7),
+                        horizontal: 13, vertical: 8),
                     decoration: BoxDecoration(
                       color: selected ? activeBg : Colors.transparent,
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(10),
+                      boxShadow: selected
+                          ? [
+                              BoxShadow(
+                                color: activeBg.withValues(alpha: 0.24),
+                                blurRadius: 8,
+                                offset: const Offset(0, 2),
+                              ),
+                            ]
+                          : null,
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -718,7 +760,11 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
                         Icon(
                           section.icon,
                           size: 15,
-                          color: selected ? Colors.white : tokens.textMuted,
+                          color: selected
+                              ? (tokens.isDark
+                                  ? const Color(0xFF042F2E)
+                                  : Colors.white)
+                              : tokens.textMuted,
                         ),
                         const SizedBox(width: 6),
                         Text(
@@ -727,8 +773,11 @@ class _SettingsProfileScreenState extends ConsumerState<SettingsProfileScreen> {
                             fontSize: 12,
                             fontWeight:
                                 selected ? FontWeight.w700 : FontWeight.w600,
-                            color:
-                                selected ? Colors.white : tokens.textSecondary,
+                            color: selected
+                                ? (tokens.isDark
+                                    ? const Color(0xFF042F2E)
+                                    : Colors.white)
+                                : tokens.textSecondary,
                           ),
                         ),
                         if (showDot && !selected) ...[

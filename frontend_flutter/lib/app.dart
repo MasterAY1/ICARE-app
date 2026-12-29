@@ -8,6 +8,12 @@ import 'core/theme/theme_controller.dart';
 import 'features/auth/presentation/splash_screen.dart';
 import 'features/onboarding/presentation/branch_onboarding_portal_screen.dart';
 import 'features/onboarding/presentation/credit_officer_portal_screen.dart';
+import 'features/co/presentation/portfolio_overview_screen.dart';
+import 'features/bm/presentation/master_cashbook_screen.dart';
+import 'features/reports/presentation/reports_export_screen.dart';
+import 'features/bm/presentation/providers/branch_stock_providers.dart';
+import 'features/bm/presentation/providers/user_management_providers.dart';
+import 'features/audit/presentation/providers/audit_providers.dart';
 
 class IcareApp extends ConsumerWidget {
   const IcareApp({super.key});
@@ -16,8 +22,19 @@ class IcareApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final appearance = ref.watch(themeControllerProvider);
 
-    // Sync saved backend appearance preferences upon sign-in or session restoration
+    // Sync saved backend appearance preferences and reset branch/client filters across account switches
     ref.listen<AuthState>(authControllerProvider, (previous, next) {
+      final prevId = previous is AuthStateAuthenticated ? previous.user.id : null;
+      final nextId = next is AuthStateAuthenticated ? next.user.id : null;
+      if (prevId != nextId || next is! AuthStateAuthenticated) {
+        ref.read(selectedClientCodeProvider.notifier).state = null;
+        ref.read(masterCashbookTargetBranchProvider.notifier).state = null;
+        ref.read(masterCashbookTargetDateProvider.notifier).state = null;
+        ref.read(reportsTargetBranchProvider.notifier).state = null;
+        ref.read(bsSelectedBranchProvider.notifier).state = null;
+        ref.read(umTargetBranchFilterProvider.notifier).state = null;
+        ref.read(auditTargetBranchNameProvider.notifier).state = null;
+      }
       if (next is AuthStateAuthenticated && previous is! AuthStateAuthenticated) {
         if (next.user.preferences.isNotEmpty) {
           ref.read(themeControllerProvider.notifier).applyRemotePreferences(next.user.preferences);

@@ -5,9 +5,11 @@ import 'package:intl/intl.dart';
 
 import '../../../../core/errors/app_error_formatter.dart';
 import '../../../../core/theme/icare_motion.dart';
+import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_metric_card.dart';
+import '../../../../core/widgets/icare_sheet_container.dart';
 import '../../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../../core/widgets/icare_status_badge.dart';
 import '../../../shared/presentation/co_app_scaffold.dart';
@@ -252,38 +254,50 @@ class _AdminReportsExportViewState
     if (alreadyClosed) {
       final String closedDate =
           (status['closing_date'] ?? '$fy-12-31').toString();
-      await showDialog<void>(
+      await showIcareAdaptiveSheet<void>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text('Fiscal Year $fy Already Closed'),
-          content: Text(
-            '$branch has already closed its $fy fiscal year (effective $closedDate). '
-            'Income and expense accounts have been rolled into Retained Earnings.',
+        fitContent: true,
+        desktopConstraints: const BoxConstraints(maxWidth: 440),
+        builder: (ctx, isDialog) => IcareSheetContainer(
+          isDialog: isDialog,
+          title: 'FY $fy Already Closed',
+          icon: Icons.lock_outline_rounded,
+          body: Text(
+            '$branch closed FY $fy on $closedDate.',
+            style: const TextStyle(fontSize: 13.5, height: 1.4),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Close'),
+          primaryAction: ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            style: IcareSheetContainer.primaryButtonStyle(
+              IcareSurfaceTokens.of(ctx),
+              isDialog: isDialog,
             ),
-          ],
+            child: const Text('Done'),
+          ),
         ),
       );
       return;
     }
 
     final TextEditingController notesCtrl = TextEditingController();
-    final bool? confirmed = await showDialog<bool>(
+    final bool? confirmed = await showIcareAdaptiveSheet<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Close Fiscal Year $fy'),
-        content: Column(
+      fitContent: true,
+      desktopConstraints: const BoxConstraints(maxWidth: 480),
+      builder: (ctx, isDialog) => IcareSheetContainer(
+        isDialog: isDialog,
+        title: 'Close Fiscal Year $fy',
+        icon: Icons.event_busy_outlined,
+        body: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'This will post the permanent year-end closing entry for $branch as of December 31, $fy, '
-              'clearing all income and expense accounts into Retained Earnings while carrying forward asset, '
-              'liability, and inter-entity fund balances into January 1, ${fy + 1}.',
+              IcareSpacing.isMobile(ctx)
+                  ? 'Posts permanent year-end close for $branch ($fy).'
+                  : 'This will post the permanent year-end closing entry for $branch as of December 31, $fy, '
+                    'clearing all income and expense accounts into Retained Earnings while carrying forward asset, '
+                    'liability, and inter-entity fund balances into January 1, ${fy + 1}.',
               style: const TextStyle(fontSize: 13, height: 1.4),
             ),
             const SizedBox(height: 12),
@@ -292,26 +306,28 @@ class _AdminReportsExportViewState
               maxLines: 2,
               decoration: const InputDecoration(
                 labelText: 'Closing Notes (Optional)',
-                hintText: 'e.g. Annual audit sign-off completed',
-                border: OutlineInputBorder(),
+                hintText: 'Annual audit sign-off',
               ),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
+        secondaryAction: OutlinedButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          style: IcareSheetContainer.secondaryButtonStyle(
+            IcareSurfaceTokens.of(ctx),
+            isDialog: isDialog,
           ),
-          ElevatedButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF991B1B),
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('Confirm Year-End Close'),
+          child: const Text('Cancel'),
+        ),
+        primaryAction: ElevatedButton(
+          onPressed: () => Navigator.of(ctx).pop(true),
+          style: IcareSheetContainer.primaryButtonStyle(
+            IcareSurfaceTokens.of(ctx),
+            backgroundColor: const Color(0xFF991B1B),
+            isDialog: isDialog,
           ),
-        ],
+          child: const Text('Confirm Close'),
+        ),
       ),
     );
     final String notesText = notesCtrl.text.trim();
@@ -585,20 +601,22 @@ class _AdminReportsExportViewState
                   letterSpacing: -0.3,
                 ),
               ),
-              const SizedBox(height: 4),
-              Text(
-                compactStatementMode
-                    ? 'Focused branch statement view. Switch sections from the left menu.'
-                    : (widget.isReadOnlyOversight
-                        ? 'Consolidated live general ledger statements, variance audits, and verified branch returns across the institution.'
-                        : 'Live operational statements and verified monthly returns across all branches without submission bottlenecks.'),
-                softWrap: true,
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  color: Color(0xFFA7F3D0),
-                  height: 1.4,
+              if (!IcareSpacing.isMobile(context)) ...[
+                const SizedBox(height: 4),
+                Text(
+                  compactStatementMode
+                      ? 'Focused branch statement view. Switch sections from the left menu.'
+                      : (widget.isReadOnlyOversight
+                          ? 'Consolidated live general ledger statements, variance audits, and verified branch returns across the institution.'
+                          : 'Live operational statements and verified monthly returns across all branches without submission bottlenecks.'),
+                  softWrap: true,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: Color(0xFFA7F3D0),
+                    height: 1.4,
+                  ),
                 ),
-              ),
+              ],
             ],
           );
 
@@ -965,8 +983,10 @@ class _AdminReportsExportViewState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        AdminSignedAnalyticsCharts(signedReports: signedReports),
-        const SizedBox(height: 16),
+        if (!IcareSpacing.isMobile(context)) ...[
+          AdminSignedAnalyticsCharts(signedReports: signedReports),
+          const SizedBox(height: 16),
+        ],
 
         // Queue Filter & Search Toolbar
         IcareCard(
@@ -1553,7 +1573,9 @@ class _AdminReportsExportViewState
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Single AM-Signed Branch Audit Extraction',
+                          IcareSpacing.isMobile(context)
+                              ? 'Branch Audit Pack'
+                              : 'Single AM-Signed Branch Audit Extraction',
                           softWrap: true,
                           style: TextStyle(
                             fontSize: 15.5,
@@ -1561,15 +1583,17 @@ class _AdminReportsExportViewState
                             color: tokens.textPrimary,
                           ),
                         ),
-                        const SizedBox(height: 3),
-                        Text(
-                          'Preview, print, share, or download statutory financial packs for a selected AM-endorsed branch.',
-                          softWrap: true,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: tokens.textMuted,
+                        if (!IcareSpacing.isMobile(context)) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            'Preview, print, share, or download statutory financial packs for a selected AM-endorsed branch.',
+                            softWrap: true,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: tokens.textMuted,
+                            ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
                   ),
@@ -1851,7 +1875,9 @@ class _AdminReportsExportViewState
           ),
           const SizedBox(height: 14),
           Text(
-            'No Area Manager-Signed Reports Ready for $period',
+            IcareSpacing.isMobile(context)
+                ? 'No Signed Reports'
+                : 'No Area Manager-Signed Reports Ready for $period',
             textAlign: TextAlign.center,
             softWrap: true,
             style: TextStyle(
@@ -1860,20 +1886,22 @@ class _AdminReportsExportViewState
               color: tokens.textPrimary,
             ),
           ),
-          const SizedBox(height: 6),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 520),
-            child: Text(
-              'To protect audit integrity, Executive Admin views and exports only branch reports that have been submitted by the Branch Manager and formally reviewed and signed by the Area Manager.',
-              textAlign: TextAlign.center,
-              softWrap: true,
-              style: TextStyle(
-                fontSize: 12.5,
-                color: tokens.textMuted,
-                height: 1.45,
+          if (!IcareSpacing.isMobile(context)) ...[
+            const SizedBox(height: 6),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Text(
+                'To protect audit integrity, Executive Admin views and exports only branch reports that have been submitted by the Branch Manager and formally reviewed and signed by the Area Manager.',
+                textAlign: TextAlign.center,
+                softWrap: true,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: tokens.textMuted,
+                  height: 1.45,
+                ),
               ),
             ),
-          ),
+          ],
           const SizedBox(height: 18),
           Wrap(
             spacing: 10,

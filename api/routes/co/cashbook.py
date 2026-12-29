@@ -5,7 +5,7 @@ Fully parity-matched with Streamlit app.py L10748-11186.
 """
 from typing import Optional, List
 from datetime import date
-from fastapi import APIRouter, Depends, Query, HTTPException, status
+from fastapi import APIRouter, Depends, Header, Query, HTTPException, status
 from database.repositories.unit_of_work import SupabaseUnitOfWork
 from api.dependencies import get_uow, get_current_user, require_role, check_branch_access
 from api.schemas.cashbook import (
@@ -520,15 +520,28 @@ def _resolve_co_treasury_context(
 @router.post("/bank-deposit")
 def post_co_bank_deposit(
     payload: CoBankDepositInput,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     branch: Optional[str] = Query(None, description="Branch override for supervisory roles"),
-    current_user: CurrentUser = Depends(require_role(["CO", "Credit Officer", "Officer", "BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin"])),
+    current_user: CurrentUser = Depends(require_role(["CO", "Credit Officer", "Officer", "Admin", "Super Admin"])),
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ):
     """Records an explicit append-only Vault-to-Bank cash deposit (DR 1050 / CR 1000) for a Credit Officer."""
-    try:
-        target_branch, branch_id, target_date, target_co, _ = _resolve_co_treasury_context(
-            current_user, uow, branch, payload.date, payload.officer, "record CO bank deposit"
-        )
+    from services.idempotency_service import IdempotencyService
+    target_branch, branch_id, target_date, target_co, _ = _resolve_co_treasury_context(
+        current_user, uow, branch, payload.date, payload.officer, "record CO bank deposit"
+    )
+    idem_key = IdempotencyService.resolve_key(payload.idempotency_key, x_idempotency_key)
+    req_payload = {
+        "branch_id": branch_id,
+        "date": target_date.isoformat(),
+        "officer": target_co,
+        "amount": payload.amount,
+        "reason": payload.reason,
+        "reference": payload.reference,
+        "bank_account_code": payload.bank_account_code,
+    }
+
+    def _run():
         tx_id = BranchTreasuryRequestService.post_direct_vault_bank_deposit(
             uow=uow,
             branch_name=target_branch,
@@ -541,59 +554,60 @@ def post_co_bank_deposit(
             actor_role=current_user.role,
             reference=payload.reference,
             bank_account_code=payload.bank_account_code,
+            idempotency_key=idem_key,
         )
         return {
             "success": True,
             "treasury_id": tx_id,
             "message": f"Bank deposit (₦{payload.amount:,.2f}) recorded and deducted from unbanked vault cash.",
         }
-    except ValueError as ve:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
-    except HTTPException:
-        raise
-    except Exception as ex:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Bank deposit failed: {ex}")
+
+    return IdempotencyService.execute_idempotent(
+        uow=uow,
+        key=idem_key,
+        scope="co_cashbook_bank_deposit",
+        payload=req_payload,
+        user_id=current_user.id,
+        branch_id=branch_id,
+        handler_fn=_run,
+    )
 
 
 @router.post("/cash-expense-request")
 def submit_co_cash_expense_request(
     payload: CoCashExpenseRequestInput,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     branch: Optional[str] = Query(None, description="Branch override for supervisory roles"),
-    current_user: CurrentUser = Depends(require_role(["CO", "Credit Officer", "Officer", "BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin", "Accountant"])),
+    current_user: CurrentUser = Depends(require_role(["CO", "Credit Officer", "Officer", "Admin", "Super Admin"])),
     uow: SupabaseUnitOfWork = Depends(get_uow),
 ):
     """
-    Submits a local physical field cash expense request for Branch Manager approval (CO role),
-    or posts immediately with BM authority when invoked by a Branch Manager/Admin/Accountant.
+    Submits a local physical field cash expense request for Branch Manager approval.
+    Physical field cash expenses must originate from Credit Officer custody and require BM sign-off.
     """
-    try:
-        target_branch, branch_id, target_date, target_co, officer_uuid = _resolve_co_treasury_context(
-            current_user, uow, branch, payload.date, payload.officer, "submit CO local cash expense"
-        )
-        bm_authority_roles = {"BM", "Branch Manager", "Admin", "Super Admin", "Accountant"}
-        if current_user.role in bm_authority_roles:
-            tx_id = BranchTreasuryRequestService.post_direct_local_cash_expense(
-                uow=uow,
-                branch_name=target_branch,
-                branch_id=branch_id,
-                posting_date=target_date,
-                officer_username=target_co,
-                amount=payload.amount,
-                reason=payload.reason,
-                bm_username=current_user.username,
-                actor_role=current_user.role,
-                reference=payload.reference,
-                sub_account_code=payload.sub_account_code,
-            )
-            return {
-                "success": True,
-                "status": "APPROVED",
-                "treasury_id": tx_id,
-                "message": f"Local cash expense (₦{payload.amount:,.2f}) approved and posted for {target_co}.",
-            }
-
-        req_by_id = str(current_user.id or officer_uuid)
-        return BranchTreasuryRequestService.submit_co_cash_expense(
+    from services.idempotency_service import IdempotencyService
+    _, branch_id, target_date, target_co, officer_uuid = _resolve_co_treasury_context(
+        current_user, uow, branch, payload.date, payload.officer, "submit CO local cash expense"
+    )
+    idem_key = IdempotencyService.resolve_key(payload.idempotency_key, x_idempotency_key)
+    req_by_id = str(current_user.id or officer_uuid)
+    req_payload = {
+        "branch_id": branch_id,
+        "date": target_date.isoformat(),
+        "officer": target_co,
+        "amount": payload.amount,
+        "reason": payload.reason,
+        "reference": payload.reference,
+        "sub_account_code": payload.sub_account_code,
+    }
+    return IdempotencyService.execute_idempotent(
+        uow=uow,
+        key=idem_key,
+        scope="co_cashbook_expense_request",
+        payload=req_payload,
+        user_id=current_user.id,
+        branch_id=branch_id,
+        handler_fn=lambda: BranchTreasuryRequestService.submit_co_cash_expense(
             uow=uow,
             branch_id=branch_id,
             posting_date=target_date,
@@ -603,18 +617,15 @@ def submit_co_cash_expense_request(
             requested_by_id=req_by_id,
             reference=payload.reference,
             sub_account_code=payload.sub_account_code,
-        )
-    except ValueError as ve:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
-    except HTTPException:
-        raise
-    except Exception as ex:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Cash expense submission failed: {ex}")
+            idempotency_key=idem_key,
+        ),
+    )
 
 
 @router.post("/reversal-request", response_model=ReversalRequestResponse)
 def request_cashbook_reversal(
     payload: ReversalRequestInput,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     current_user: CurrentUser = Depends(require_role(["CO", "Credit Officer", "Officer", "BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
@@ -622,27 +633,49 @@ def request_cashbook_reversal(
     Submits a cashbook fee / expense reversal request for BM approval under Four-Eyes rule BR-ERR-001 (app.py L11135-11150).
     """
     from services.correction_service import CorrectionService
+    from services.idempotency_service import IdempotencyService
 
-    req_id = CorrectionService.request_correction(
+    idem_key = IdempotencyService.resolve_key(payload.idempotency_key, x_idempotency_key)
+    req_payload = {
+        "record_id": payload.record_id,
+        "record_type": payload.record_type or "Cashbook",
+        "reason": payload.reason,
+        "branch_id": current_user.branch_id,
+    }
+
+    def _run():
+        req_id = CorrectionService.request_correction(
+            uow=uow,
+            record_id=payload.record_id,
+            record_type=payload.record_type or "Cashbook",
+            reason=payload.reason,
+            requested_by=current_user.id or current_user.username,
+            branch_id=current_user.branch_id,
+            idempotency_key=idem_key,
+        )
+        return ReversalRequestResponse(
+            success=True,
+            request_id=req_id,
+            status="Pending",
+            message=f"Cashbook transaction reversal request submitted to Branch Manager! (Ref: #{req_id[:8]})"
+        )
+
+    return IdempotencyService.execute_idempotent(
         uow=uow,
-        record_id=payload.record_id,
-        record_type=payload.record_type or "Cashbook",
-        reason=payload.reason,
-        requested_by=current_user.id or current_user.username,
-        branch_id=current_user.branch_id
-    )
-
-    return ReversalRequestResponse(
-        success=True,
-        request_id=req_id,
-        status="Pending",
-        message=f"Cashbook transaction reversal request submitted to Branch Manager! (Ref: #{req_id[:8]})"
+        key=idem_key,
+        scope="co_cashbook_reversal_request",
+        payload=req_payload,
+        user_id=current_user.id,
+        branch_id=current_user.branch_id,
+        response_model=ReversalRequestResponse,
+        handler_fn=_run,
     )
 
 
 @router.post("/eod-adjustments", response_model=EodAdjustmentsResponse)
 def submit_eod_adjustments(
     payload: EodAdjustmentsInput,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     current_user: CurrentUser = Depends(require_role(["CO", "Credit Officer", "Officer", "BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
@@ -651,6 +684,7 @@ def submit_eod_adjustments(
     """
     import uuid
     from domain.entities.event_store import DomainEvent
+    from services.idempotency_service import IdempotencyService
     from services.posting_engine import FinancialPostingEngine
 
     from config.roles import is_non_branch_label
@@ -676,6 +710,47 @@ def submit_eod_adjustments(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Cannot update End of Day inputs today ({open_reason})."
         )
+
+    idem_key = IdempotencyService.resolve_key(payload.idempotency_key, x_idempotency_key)
+    req_payload = {
+        "branch_id": b_uuid,
+        "date": target_date.isoformat(),
+        "officer": payload.officer,
+        "opening_balance": payload.opening_balance,
+        "office_expenses": payload.office_expenses,
+        "bank_deposit": payload.bank_deposit,
+        "app_fee": payload.app_fee,
+        "passbook": payload.passbook,
+        "misc_fee": payload.misc_fee,
+        "credit_form_damage": payload.credit_form_damage,
+        "bonus": payload.bonus,
+    }
+
+    def _run():
+        return _execute_eod_adjustments(uow, payload, current_user, b_uuid, target_date, idem_key)
+
+    return IdempotencyService.execute_idempotent(
+        uow=uow,
+        key=idem_key,
+        scope="co_cashbook_eod_adjustments",
+        payload=req_payload,
+        user_id=current_user.id,
+        branch_id=b_uuid,
+        response_model=EodAdjustmentsResponse,
+        handler_fn=_run,
+    )
+
+
+def _execute_eod_adjustments(
+    uow: SupabaseUnitOfWork,
+    payload: EodAdjustmentsInput,
+    current_user: CurrentUser,
+    b_uuid: Optional[str],
+    target_date: date,
+    idem_key: str,
+) -> EodAdjustmentsResponse:
+    import uuid
+    del idem_key
 
     date_str = target_date.isoformat()
 
@@ -878,6 +953,7 @@ class RecordClientFeeInput(BaseModel):
     date: Optional[str] = None
     officer: Optional[str] = None
     remarks: Optional[str] = None
+    idempotency_key: Optional[str] = None
 
 class RecordClientFeeResponse(BaseModel):
     success: bool
@@ -904,6 +980,7 @@ class ClientFeeItem(BaseModel):
 @router.post("/client-fee", response_model=RecordClientFeeResponse)
 def record_client_fee(
     payload: RecordClientFeeInput,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     current_user: CurrentUser = Depends(require_role(["CO", "Credit Officer", "Officer", "BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin"])),
     uow: SupabaseUnitOfWork = Depends(get_uow)
 ):
@@ -913,6 +990,7 @@ def record_client_fee(
     """
     import uuid
     from domain.entities.event_store import DomainEvent
+    from services.idempotency_service import IdempotencyService
     from services.posting_engine import FinancialPostingEngine
 
     b_uuid = uow.cashbook._resolve_branch_id(current_user.branch) or current_user.branch_id
@@ -965,156 +1043,180 @@ def record_client_fee(
         except Exception:
             pass
 
-    # Scoping target officer
-    mgr_roles = {"BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive"}
-    target_co = current_user.username
-    if current_user.role in mgr_roles and payload.officer:
-        target_co = payload.officer
-
-    officer_uuid = uow.loans._resolve_officer_id(target_co)
-    if not officer_uuid:
-        res_u = uow.client.table("app_users").select("id").eq("username", target_co).execute()
-        officer_uuid = res_u.data[0]["id"] if res_u.data else current_user.id
-
-    if eff_branch_id and officer_uuid:
-        try:
-            cb_chk = uow.client.table("co_cashbooks").select("status").eq("branch_id", eff_branch_id).eq("officer_id", officer_uuid).eq("date", date_str).limit(1).execute()
-            cb_chk_rows = getattr(cb_chk, "data", None)
-            if isinstance(cb_chk_rows, list) and cb_chk_rows and isinstance(cb_chk_rows[0], dict):
-                if str(cb_chk_rows[0].get("status") or "").strip().lower() in {"closed", "verified"}:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Cannot record client fee: officer cashbook is already Closed or Verified."
-                    )
-        except HTTPException:
-            raise
-        except Exception:
-            pass
-
-    # Normalize fee classification & display name
-    ft_low = payload.fee_type.lower()
-    if "pass" in ft_low:
-        fee_cls = "PASSBOOK"
-        fee_name = "Passbook Fee"
-    elif "bonus" in ft_low:
-        fee_cls = "BONUS"
-        fee_name = "Bonus"
-    elif "damage" in ft_low or "dmg" in ft_low or "cfd" in ft_low:
-        fee_cls = "CREDIT_FORM_DAMAGE"
-        fee_name = "Credit Form Damage Fee"
-    elif "misc" in ft_low:
-        fee_cls = "MISC_FEE"
-        fee_name = "Misc Fee"
-    else:
-        fee_cls = "PROCESSING_FEE"
-        fee_name = "Credit Form / App Fee"
-
-    fee_id = str(uuid.uuid4())
-    ev_ref = f"FEE-{date_str}-{uuid.uuid4().hex[:6].upper()}"
-    narr = payload.remarks or f"{fee_name} from {client_code} ({client_name}) recorded at EOD"
-    fee_record = {
-        "id": fee_id,
-        "posting_date": date_str,
+    idem_key = IdempotencyService.resolve_key(payload.idempotency_key, x_idempotency_key)
+    req_payload = {
         "client_id": payload.client_id,
         "branch_id": eff_branch_id,
-        "officer_id": officer_uuid,
-        "fee_type": fee_cls,
+        "fee_type": payload.fee_type,
         "amount": payload.amount,
-        "reference": ev_ref,
-        "remarks": narr,
-    }
-    audit_op = {
-        "type": "insert",
-        "table": "audit_logs",
-        "record": {
-            "id": str(uuid.uuid4()),
-            "user_id": current_user.id or officer_uuid,
-            "action": "RECORD_CLIENT_FEE",
-            "description": f"Recorded {fee_name} of ₦{payload.amount:,.2f} for {client_name} ({client_code})",
-            "table_name": "fees",
-            "record_id": fee_id,
-        },
+        "date": date_str,
+        "officer": payload.officer,
+        "remarks": payload.remarks,
     }
 
-    # Route according to authoritative banking rules (BR-ACCT-001, BR-SAV-001, BR-SAV-002, BR-SAV-005)
-    if fee_cls == "MISC_FEE":
-        # 1. Misc Fee is Misc Savings (Internal Savings pool) -> Debit 1000 (Vault Cash), Credit 2020 (Internal Savings)
-        from services.savings_service import SavingsService
-        SavingsService.post_misc_savings(
-            uow, payload.client_id, client_name, eff_branch_name, target_co,
-            payload.amount, reference=ev_ref, remarks=narr, posting_date=target_date
-        )
-        # 2. Persist operational fee register + audit log atomically
-        uow.client.rpc("atomic_execute_operations", {
-            "p_operations": [
-                {"type": "insert", "table": "fees", "record": fee_record},
-                audit_op,
+    def _run() -> RecordClientFeeResponse:
+        # Scoping target officer
+        mgr_roles = {"BM", "Branch Manager", "AM", "Area Manager", "Admin", "Super Admin", "Director", "Executive"}
+        target_co = current_user.username
+        if current_user.role in mgr_roles and payload.officer:
+            target_co = payload.officer
+
+        officer_uuid = uow.loans._resolve_officer_id(target_co)
+        if not officer_uuid:
+            res_u = uow.client.table("app_users").select("id").eq("username", target_co).execute()
+            officer_uuid = res_u.data[0]["id"] if res_u.data else current_user.id
+
+        if eff_branch_id and officer_uuid:
+            try:
+                cb_chk = uow.client.table("co_cashbooks").select("status").eq("branch_id", eff_branch_id).eq("officer_id", officer_uuid).eq("date", date_str).limit(1).execute()
+                cb_chk_rows = getattr(cb_chk, "data", None)
+                if isinstance(cb_chk_rows, list) and cb_chk_rows and isinstance(cb_chk_rows[0], dict):
+                    if str(cb_chk_rows[0].get("status") or "").strip().lower() in {"closed", "verified"}:
+                        raise HTTPException(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Cannot record client fee: officer cashbook is already Closed or Verified."
+                        )
+            except HTTPException:
+                raise
+            except Exception:
+                pass
+
+        # Normalize fee classification & display name
+        ft_low = payload.fee_type.lower()
+        if "pass" in ft_low:
+            fee_cls = "PASSBOOK"
+            fee_name = "Passbook Fee"
+        elif "bonus" in ft_low:
+            fee_cls = "BONUS"
+            fee_name = "Bonus"
+        elif "damage" in ft_low or "dmg" in ft_low or "cfd" in ft_low:
+            fee_cls = "CREDIT_FORM_DAMAGE"
+            fee_name = "Credit Form Damage Fee"
+        elif "misc" in ft_low:
+            fee_cls = "MISC_FEE"
+            fee_name = "Misc Fee"
+        else:
+            fee_cls = "PROCESSING_FEE"
+            fee_name = "Credit Form / App Fee"
+
+        fee_id = str(uuid.uuid4())
+        ev_ref = f"FEE-{date_str}-{uuid.uuid4().hex[:6].upper()}"
+        narr = payload.remarks or f"{fee_name} from {client_code} ({client_name}) recorded at EOD"
+        fee_record = {
+            "id": fee_id,
+            "posting_date": date_str,
+            "client_id": payload.client_id,
+            "branch_id": eff_branch_id,
+            "officer_id": officer_uuid,
+            "fee_type": fee_cls,
+            "amount": payload.amount,
+            "reference": ev_ref,
+            "remarks": narr,
+            "idempotency_key": idem_key,
+        }
+        audit_op = {
+            "type": "insert",
+            "table": "audit_logs",
+            "record": {
+                "id": str(uuid.uuid4()),
+                "user_id": current_user.id or officer_uuid,
+                "action": "RECORD_CLIENT_FEE",
+                "description": f"Recorded {fee_name} of ₦{payload.amount:,.2f} for {client_name} ({client_code})",
+                "table_name": "fees",
+                "record_id": fee_id,
+            },
+        }
+
+        # Route according to authoritative banking rules (BR-ACCT-001, BR-SAV-001, BR-SAV-002, BR-SAV-005)
+        if fee_cls == "MISC_FEE":
+            # 1. Misc Fee is Misc Savings (Internal Savings pool) -> Debit 1000 (Vault Cash), Credit 2020 (Internal Savings)
+            from services.savings_service import SavingsService
+            SavingsService.post_misc_savings(
+                uow, payload.client_id, client_name, eff_branch_name, target_co,
+                payload.amount, reference=ev_ref, remarks=narr, posting_date=target_date
+            )
+            # 2. Persist operational fee register + audit log atomically
+            uow.client.rpc("atomic_execute_operations", {
+                "p_operations": [
+                    {"type": "insert", "table": "fees", "record": fee_record},
+                    audit_op,
+                ]
+            }).execute()
+        else:
+            # True Fee Revenue (Account 3000: Fee Income) -> Debit 1000 (Vault Cash), Credit 3000 (Fee Income)
+            from services.coa_catalog import resolve_fee_sub_account
+            fee_sub_acc = resolve_fee_sub_account(fee_cls)
+            ev = DomainEvent(
+                event_id=fee_id,
+                aggregate_id=payload.client_id,
+                aggregate_type="Fee",
+                event_type="FeeCharged",
+                payload={
+                    "branch": eff_branch_name,
+                    "branch_id": eff_branch_id,
+                    "officer": target_co,
+                    "officer_id": officer_uuid,
+                    "client_id": payload.client_id,
+                    "client_name": client_name,
+                    "client": client_name,
+                    "amount": payload.amount,
+                    "date": date_str,
+                    "classification": fee_cls,
+                    "sub_account_code": fee_sub_acc,
+                    "reference": ev_ref,
+                    "narration": narr
+                }
+            )
+            operations = [
+                {
+                    "type": "insert",
+                    "table": "event_store",
+                    "record": {
+                        "event_id": ev.event_id,
+                        "aggregate_id": ev.aggregate_id,
+                        "aggregate_type": ev.aggregate_type,
+                        "event_type": ev.event_type,
+                        "version": ev.version,
+                        "payload": ev.payload,
+                        "status": "Completed",
+                    },
+                }
             ]
-        }).execute()
-    else:
-        # True Fee Revenue (Account 3000: Fee Income) -> Debit 1000 (Vault Cash), Credit 3000 (Fee Income)
-        from services.coa_catalog import resolve_fee_sub_account
-        fee_sub_acc = resolve_fee_sub_account(fee_cls)
-        ev = DomainEvent(
-            event_id=fee_id,
-            aggregate_id=payload.client_id,
-            aggregate_type="Fee",
-            event_type="FeeCharged",
-            payload={
-                "branch": eff_branch_name,
-                "branch_id": eff_branch_id,
-                "officer": target_co,
-                "officer_id": officer_uuid,
-                "client_id": payload.client_id,
-                "client_name": client_name,
-                "client": client_name,
-                "amount": payload.amount,
-                "date": date_str,
-                "classification": fee_cls,
-                "sub_account_code": fee_sub_acc,
-                "reference": ev_ref,
-                "narration": narr
-            }
+            post_res = FinancialPostingEngine.post_event(uow, ev, defer_commit=True)
+            if isinstance(post_res, tuple) and len(post_res) == 2 and isinstance(post_res[1], dict):
+                operations.append(post_res[1])
+            operations.append({"type": "insert", "table": "fees", "record": fee_record})
+            operations.append(audit_op)
+            uow.client.rpc("atomic_execute_operations", {"p_operations": operations}).execute()
+
+        # Rebuild CO & Master cashbook projections
+        if officer_uuid and eff_branch_id:
+            uow.cashbook.rebuild_projection(eff_branch_id, target_date, officer_id=officer_uuid)
+            try:
+                from services.master_cashbook_projection_builder import MasterCashbookProjectionBuilder
+                MasterCashbookProjectionBuilder.rebuild_master_projection(uow, eff_branch_id, target_date)
+            except Exception:
+                pass
+
+        return RecordClientFeeResponse(
+            success=True,
+            message=f"Recorded {fee_name} of ₦{payload.amount:,.2f} for {client_name}.",
+            fee_id=fee_id,
+            date=date_str,
+            client_name=client_name,
+            fee_type=fee_cls,
+            amount=payload.amount
         )
-        operations = [
-            {
-                "type": "insert",
-                "table": "event_store",
-                "record": {
-                    "event_id": ev.event_id,
-                    "aggregate_id": ev.aggregate_id,
-                    "aggregate_type": ev.aggregate_type,
-                    "event_type": ev.event_type,
-                    "version": ev.version,
-                    "payload": ev.payload,
-                    "status": "Completed",
-                },
-            }
-        ]
-        post_res = FinancialPostingEngine.post_event(uow, ev, defer_commit=True)
-        if isinstance(post_res, tuple) and len(post_res) == 2 and isinstance(post_res[1], dict):
-            operations.append(post_res[1])
-        operations.append({"type": "insert", "table": "fees", "record": fee_record})
-        operations.append(audit_op)
-        uow.client.rpc("atomic_execute_operations", {"p_operations": operations}).execute()
 
-    # Rebuild CO & Master cashbook projections
-    if officer_uuid and eff_branch_id:
-        uow.cashbook.rebuild_projection(eff_branch_id, target_date, officer_id=officer_uuid)
-        try:
-            from services.master_cashbook_projection_builder import MasterCashbookProjectionBuilder
-            MasterCashbookProjectionBuilder.rebuild_master_projection(uow, eff_branch_id, target_date)
-        except Exception:
-            pass
-
-    return RecordClientFeeResponse(
-        success=True,
-        message=f"Recorded {fee_name} of ₦{payload.amount:,.2f} for {client_name}.",
-        fee_id=fee_id,
-        date=date_str,
-        client_name=client_name,
-        fee_type=fee_cls,
-        amount=payload.amount
+    return IdempotencyService.execute_idempotent(
+        uow=uow,
+        key=idem_key,
+        scope="co_cashbook_client_fee",
+        payload=req_payload,
+        user_id=current_user.id,
+        branch_id=eff_branch_id,
+        response_model=RecordClientFeeResponse,
+        handler_fn=_run,
     )
 
 

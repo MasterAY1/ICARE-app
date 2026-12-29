@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 
 import '../../../../core/errors/app_error_formatter.dart';
 import '../../../../core/theme/icare_motion.dart';
+import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/utils/par_health_utils.dart';
 import '../../../../core/widgets/icare_card.dart';
@@ -449,18 +450,20 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
                   letterSpacing: -0.3,
                 ),
               ),
-              const SizedBox(height: 4),
-              Text(
-                compactStatementMode
-                    ? 'Focused branch statement inspection and supervisory endorsement.'
-                    : 'Review Branch Manager-submitted monthly returns, compare district performance, and certify regional packages.',
-                softWrap: true,
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  color: Color(0xFFA7F3D0),
-                  height: 1.4,
+              if (!IcareSpacing.isMobile(context)) ...[
+                const SizedBox(height: 4),
+                Text(
+                  compactStatementMode
+                      ? 'Focused branch statement inspection and supervisory endorsement.'
+                      : 'Review Branch Manager-submitted monthly returns, compare district performance, and certify regional packages.',
+                  softWrap: true,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: Color(0xFFA7F3D0),
+                    height: 1.4,
+                  ),
                 ),
-              ),
+              ],
             ],
           );
 
@@ -825,11 +828,13 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _buildRegionalSummaryStrip(tokens, areaData),
-                    const SizedBox(height: 16),
-                    AmRegionalAnalyticsCharts(
-                      branchRows: areaData.rows,
-                      submissions: allSubmissions,
-                    ),
+                    if (!IcareSpacing.isMobile(context)) ...[
+                      const SizedBox(height: 16),
+                      AmRegionalAnalyticsCharts(
+                        branchRows: areaData.rows,
+                        submissions: allSubmissions,
+                      ),
+                    ],
                     const SizedBox(height: 16),
 
                     // Tier-2 Governance: BM-Submitted Reports & Sign-Off Queue
@@ -1248,10 +1253,15 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  submittedCount == 0 &&
-                          _queueFilter == AmSubmissionQueueFilter.submittedOnly
-                      ? 'No Branch Manager-Submitted Reports Ready for $monthLabel'
-                      : 'No branch submissions match the current filter.',
+                  IcareSpacing.isMobile(context)
+                      ? (submittedCount == 0 &&
+                              _queueFilter == AmSubmissionQueueFilter.submittedOnly
+                          ? 'No submitted reports'
+                          : 'No matching branches')
+                      : (submittedCount == 0 &&
+                              _queueFilter == AmSubmissionQueueFilter.submittedOnly
+                          ? 'No Branch Manager-Submitted Reports Ready for $monthLabel'
+                          : 'No branch submissions match the current filter.'),
                   textAlign: TextAlign.center,
                   softWrap: true,
                   style: TextStyle(
@@ -1260,16 +1270,18 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
                     color: tokens.textPrimary,
                   ),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  submittedCount == 0 &&
-                          _queueFilter == AmSubmissionQueueFilter.submittedOnly
-                      ? 'Branch monthly returns appear here for supervisory endorsement once a Branch Manager certifies and submits them.'
-                      : 'Adjust your filter selection or search query to inspect other supervised branches.',
-                  textAlign: TextAlign.center,
-                  softWrap: true,
-                  style: TextStyle(fontSize: 12, color: tokens.textMuted),
-                ),
+                if (!IcareSpacing.isMobile(context)) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    submittedCount == 0 &&
+                            _queueFilter == AmSubmissionQueueFilter.submittedOnly
+                        ? 'Branch monthly returns appear here for supervisory endorsement once a Branch Manager certifies and submits them.'
+                        : 'Adjust your filter selection or search query to inspect other supervised branches.',
+                    textAlign: TextAlign.center,
+                    softWrap: true,
+                    style: TextStyle(fontSize: 12, color: tokens.textMuted),
+                  ),
+                ],
                 if (draftCount > 0 &&
                     _queueFilter == AmSubmissionQueueFilter.submittedOnly) ...[
                   const SizedBox(height: 12),
@@ -2226,16 +2238,18 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    description,
-                    softWrap: true,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: tokens.textSecondary,
-                      height: 1.35,
+                  if (!IcareSpacing.isMobile(context)) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      description,
+                      softWrap: true,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: tokens.textSecondary,
+                        height: 1.35,
+                      ),
                     ),
-                  ),
+                  ],
                   if (st.amQueryNotes != null &&
                       st.amQueryNotes!.trim().isNotEmpty &&
                       status == 'RETURNED_FOR_CORRECTION') ...[
@@ -2471,7 +2485,9 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Regional Consolidated Supervisory Package',
+                              IcareSpacing.isMobile(context)
+                                  ? 'Regional Package'
+                                  : 'Regional Consolidated Supervisory Package',
                               softWrap: true,
                               style: TextStyle(
                                 fontSize: 15.5,
@@ -2479,16 +2495,18 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
                                 color: tokens.textPrimary,
                               ),
                             ),
-                            const SizedBox(height: 3),
-                            Text(
-                              'Multi-branch consolidated workbooks, regional comparison matrices, and operational registers across your supervised district.',
-                              softWrap: true,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: tokens.textMuted,
-                                height: 1.4,
+                            if (!IcareSpacing.isMobile(context)) ...[
+                              const SizedBox(height: 3),
+                              Text(
+                                'Multi-branch consolidated workbooks, regional comparison matrices, and operational registers across your supervised district.',
+                                softWrap: true,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: tokens.textMuted,
+                                  height: 1.4,
+                                ),
                               ),
-                            ),
+                            ],
                           ],
                         ),
                       ),
@@ -2657,7 +2675,9 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Single-Branch Statutory Extraction & Print Vault',
+                              IcareSpacing.isMobile(context)
+                                  ? 'Branch Exports'
+                                  : 'Single-Branch Statutory Extraction & Print Vault',
                               softWrap: true,
                               style: TextStyle(
                                 fontSize: 15.5,
@@ -2665,15 +2685,17 @@ class _AmReportsExportViewState extends ConsumerState<AmReportsExportView> {
                                 color: tokens.textPrimary,
                               ),
                             ),
-                            const SizedBox(height: 3),
-                            Text(
-                              'Preview, print, share, or download statutory monthly statements and registers for an individual supervised branch.',
-                              softWrap: true,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: tokens.textMuted,
+                            if (!IcareSpacing.isMobile(context)) ...[
+                              const SizedBox(height: 3),
+                              Text(
+                                'Preview, print, share, or download statutory monthly statements and registers for an individual supervised branch.',
+                                softWrap: true,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: tokens.textMuted,
+                                ),
                               ),
-                            ),
+                            ],
                           ],
                         ),
                       ),

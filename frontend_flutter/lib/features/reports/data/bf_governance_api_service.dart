@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/auth/auth_controller.dart';
 import '../../../core/network/api_client.dart';
 
 final bfGovernanceApiServiceProvider = Provider<BfGovernanceApiService>((ref) {
@@ -8,11 +9,13 @@ final bfGovernanceApiServiceProvider = Provider<BfGovernanceApiService>((ref) {
 
 final bfGovernanceOverviewProvider =
     FutureProvider<Map<String, dynamic>>((ref) async {
+  ref.watch(authSessionScopeProvider);
   return ref.watch(bfGovernanceApiServiceProvider).getOverview();
 });
 
 final bfBranchWorkspaceProvider =
     FutureProvider.family<Map<String, dynamic>, String>((ref, branchId) async {
+  ref.watch(authSessionScopeProvider);
   return ref.watch(bfGovernanceApiServiceProvider).getBranchWorkspace(branchId);
 });
 

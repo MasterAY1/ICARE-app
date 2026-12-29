@@ -15,6 +15,20 @@ final authControllerProvider = StateNotifierProvider<AuthController, AuthState>(
   return AuthController(apiClient, offlineDb);
 });
 
+/// Unique key identifying the currently authenticated user, role, and branch scope.
+/// User- or branch-scoped providers should watch this so stale data never leaks across sessions.
+final authSessionScopeProvider = Provider<String>((ref) {
+  final auth = ref.watch(authControllerProvider);
+  if (auth is AuthStateAuthenticated) {
+    final user = auth.user;
+    final branchScope = (user.branchId != null && user.branchId!.isNotEmpty)
+        ? user.branchId!
+        : user.branch;
+    return '${user.id}::${user.role}::$branchScope';
+  }
+  return 'anon';
+});
+
 class AuthController extends StateNotifier<AuthState> {
   final ApiClient _apiClient;
   final OfflineDatabaseService? _offlineDb;

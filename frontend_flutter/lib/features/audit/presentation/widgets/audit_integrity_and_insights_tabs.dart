@@ -4,8 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/errors/app_error_formatter.dart';
 import '../../../../core/theme/icare_motion.dart';
+import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
+import '../../../../core/theme/icare_typography.dart';
 import '../../../../core/widgets/icare_card.dart';
+import '../../../../core/widgets/icare_fintech_mobile_widgets.dart';
+import '../../../../core/widgets/icare_grouped_list_card.dart';
 import '../../../../core/widgets/icare_section_header.dart';
 import '../../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../../core/widgets/icare_status_badge.dart';
@@ -72,16 +76,20 @@ class _AuditIntegrityTabState extends ConsumerState<AuditIntegrityTab> {
     );
     final async6Way = ref.watch(integrity6WayProvider(query));
 
+    final isMobile = IcareSpacing.isMobile(context);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const IcareSectionHeader(
+        IcareSectionHeader(
           title: '6-Way Financial Integrity Verification',
-          subtitle: 'Mathematical cross-verification across Primary Vault Ledger, Audit Views, CO Cashbooks, Master Cashbook, Dashboard, and Reports.',
+          subtitle: isMobile
+              ? null
+              : 'Mathematical cross-verification across Primary Vault Ledger, Audit Views, CO Cashbooks, Master Cashbook, Dashboard, and Reports.',
         ),
         const SizedBox(height: 12),
         IcareCard(
-          padding: const EdgeInsets.all(14),
+          padding: EdgeInsets.all(isMobile ? 12 : 14),
           child: Wrap(
             spacing: 12,
             runSpacing: 10,
@@ -89,7 +97,7 @@ class _AuditIntegrityTabState extends ConsumerState<AuditIntegrityTab> {
             children: [
               if (widget.canSwitchBranch && widget.branchOptions.isNotEmpty)
                 SizedBox(
-                  width: 220,
+                  width: isMobile ? double.infinity : 220,
                   child: buildAuditDropdown(
                     context,
                     label: 'Target Branch',
@@ -99,7 +107,7 @@ class _AuditIntegrityTabState extends ConsumerState<AuditIntegrityTab> {
                   ),
                 ),
               SizedBox(
-                width: 190,
+                width: isMobile ? double.infinity : 190,
                 child: buildAuditDatePicker(
                   context,
                   label: 'Operations Date',
@@ -137,60 +145,138 @@ class _AuditIntegrityTabState extends ConsumerState<AuditIntegrityTab> {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                IcareCard(
-                  topAccentColor: isBal ? tokens.successDot : tokens.dangerDot,
-                  backgroundColor: isBal ? tokens.successBg : tokens.dangerBg,
-                  border: Border.all(
-                    color: isBal ? tokens.successBorder : tokens.dangerBorder,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        isBal ? Icons.verified_outlined : Icons.error_outline,
-                        color: isBal ? tokens.successDot : tokens.dangerDot,
-                        size: 24,
+                if (isMobile)
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: isBal ? tokens.successBg : tokens.dangerBg,
+                      borderRadius: IcareSpacing.roundedCardMobile,
+                      border: Border.all(
+                        color: (isBal
+                                ? tokens.successBorder
+                                : tokens.dangerBorder)
+                            .withValues(alpha: 0.7),
+                        width: 0.75,
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              isBal
-                                  ? 'FINANCIAL INTEGRITY VERIFIED'
-                                  : 'VARIANCE DETECTED ACROSS PROJECTIONS',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 0.6,
-                                color: isBal
-                                    ? tokens.successText
-                                    : tokens.dangerText,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              data.statusText,
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
-                                color: isBal
-                                    ? tokens.successText
-                                    : tokens.dangerText,
-                              ),
-                            ),
-                          ],
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 36,
+                          height: 36,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: (isBal ? tokens.successDot : tokens.dangerDot)
+                                .withValues(alpha: 0.14),
+                          ),
+                          child: Icon(
+                            isBal
+                                ? Icons.verified_outlined
+                                : Icons.error_outline,
+                            color:
+                                isBal ? tokens.successDot : tokens.dangerDot,
+                            size: 20,
+                          ),
                         ),
-                      ),
-                      IcareStatusBadge(
-                        label: data.statusBadge,
-                        variant: isBal
-                            ? IcareBadgeVariant.success
-                            : IcareBadgeVariant.danger,
-                      ),
-                    ],
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                isBal
+                                    ? 'FINANCIAL INTEGRITY VERIFIED'
+                                    : 'VARIANCE DETECTED ACROSS PROJECTIONS',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.5,
+                                  color: isBal
+                                      ? tokens.successText
+                                      : tokens.dangerText,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                data.statusText,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: isBal
+                                      ? tokens.successText
+                                      : tokens.dangerText,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              IcareStatusBadge(
+                                label: data.statusBadge,
+                                variant: isBal
+                                    ? IcareBadgeVariant.success
+                                    : IcareBadgeVariant.danger,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  IcareCard(
+                    topAccentColor: isBal ? tokens.successDot : tokens.dangerDot,
+                    backgroundColor: isBal ? tokens.successBg : tokens.dangerBg,
+                    border: Border.all(
+                      color: isBal ? tokens.successBorder : tokens.dangerBorder,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          isBal ? Icons.verified_outlined : Icons.error_outline,
+                          color: isBal ? tokens.successDot : tokens.dangerDot,
+                          size: 24,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                isBal
+                                    ? 'FINANCIAL INTEGRITY VERIFIED'
+                                    : 'VARIANCE DETECTED ACROSS PROJECTIONS',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.6,
+                                  color: isBal
+                                      ? tokens.successText
+                                      : tokens.dangerText,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                data.statusText,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: isBal
+                                      ? tokens.successText
+                                      : tokens.dangerText,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IcareStatusBadge(
+                          label: data.statusBadge,
+                          variant: isBal
+                              ? IcareBadgeVariant.success
+                              : IcareBadgeVariant.danger,
+                        ),
+                      ],
+                    ),
                   ),
-                ),
                 const SizedBox(height: 14),
                 buildAuditKpiGrid([
                   AuditKpiItem(
@@ -222,142 +308,206 @@ class _AuditIntegrityTabState extends ConsumerState<AuditIntegrityTab> {
                   ),
                 ]),
                 const SizedBox(height: 14),
-                IcareCard(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '6-Source Total Comparison (₦)',
+                if (isMobile)
+                  IcareGroupedListCard(
+                    header: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+                      child: Text(
+                        '6-Source Cross-Check',
                         style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
                           color: tokens.textPrimary,
                         ),
                       ),
-                      const SizedBox(height: 14),
-                      SizedBox(
-                        height: 205,
-                        child: maxVal <= 0
-                            ? Center(
-                                child: Text(
-                                  'Zero movement recorded across all 6 sources for ${data.postingDate}.',
-                                  style: TextStyle(color: tokens.textMuted),
-                                ),
-                              )
-                            : BarChart(
-                                BarChartData(
-                                  maxY: maxVal * 1.22,
-                                  gridData: FlGridData(
-                                    show: true,
-                                    drawVerticalLine: false,
-                                    getDrawingHorizontalLine: (_) => FlLine(
-                                      color: tokens.borderSubtle,
-                                      strokeWidth: 1,
-                                      dashArray: const [4, 4],
-                                    ),
+                    ),
+                    children: [
+                      for (final src in sources)
+                        Builder(
+                          builder: (context) {
+                            final label = src.$1 == 'Ledger'
+                                ? 'Primary Ledger'
+                                : src.$1;
+                            final matched =
+                                (src.$2 - data.ledgerTotal).abs() < 0.01;
+                            return IcareGroupedListTile(
+                              leadingIcon: src.$1 == 'Ledger'
+                                  ? Icons.account_balance_outlined
+                                  : (matched
+                                      ? Icons.check_circle_outline
+                                      : Icons.error_outline),
+                              leadingColor: src.$1 == 'Ledger'
+                                  ? tokens.brandPrimary
+                                  : (matched
+                                      ? tokens.successDot
+                                      : tokens.dangerDot),
+                              leadingBg: src.$1 == 'Ledger'
+                                  ? tokens.brandSoftBg
+                                  : (matched
+                                      ? tokens.successBg
+                                      : tokens.dangerBg),
+                              title: label,
+                              subtitle: data.postingDate,
+                              trailingAmount: formatAuditNaira(src.$2),
+                              trailingAmountColor: matched
+                                  ? tokens.textPrimary
+                                  : tokens.dangerText,
+                              trailingBadge: IcareStatusBadge(
+                                label: src.$1 == 'Ledger'
+                                    ? 'Source'
+                                    : (matched ? 'Balanced' : 'Mismatch'),
+                                variant: src.$1 == 'Ledger'
+                                    ? IcareBadgeVariant.info
+                                    : (matched
+                                        ? IcareBadgeVariant.success
+                                        : IcareBadgeVariant.danger),
+                              ),
+                            );
+                          },
+                        ),
+                    ],
+                  )
+                else
+                  IcareCard(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '6-Source Total Comparison (₦)',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: tokens.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        SizedBox(
+                          height: 205,
+                          child: maxVal <= 0
+                              ? Center(
+                                  child: Text(
+                                    'Zero movement recorded across all 6 sources for ${data.postingDate}.',
+                                    style: TextStyle(color: tokens.textMuted),
                                   ),
-                                  borderData: FlBorderData(show: false),
-                                  barTouchData: BarTouchData(
-                                    touchTooltipData: BarTouchTooltipData(
-                                      getTooltipColor: (_) =>
-                                          tokens.surfaceElevated,
-                                      getTooltipItem:
-                                          (group, _, rod, __) {
-                                        final item = sources[group.x];
-                                        return BarTooltipItem(
-                                          '${item.$1}\n${formatAuditNaira(item.$2)}',
-                                          TextStyle(
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: tokens.textPrimary,
-                                          ),
-                                        );
-                                      },
-                                    ),
-                                  ),
-                                  titlesData: FlTitlesData(
-                                    topTitles: const AxisTitles(
-                                      sideTitles: SideTitles(showTitles: false),
-                                    ),
-                                    rightTitles: const AxisTitles(
-                                      sideTitles: SideTitles(showTitles: false),
-                                    ),
-                                    leftTitles: AxisTitles(
-                                      sideTitles: SideTitles(
-                                        showTitles: true,
-                                        reservedSize: 52,
-                                        getTitlesWidget: (v, _) => Text(
-                                          v >= 1000
-                                              ? '₦${(v / 1000).toStringAsFixed(0)}k'
-                                              : '₦${v.toStringAsFixed(0)}',
-                                          style: TextStyle(
-                                            fontSize: 10,
-                                            color: tokens.textMuted,
-                                          ),
-                                        ),
+                                )
+                              : BarChart(
+                                  BarChartData(
+                                    maxY: maxVal * 1.22,
+                                    gridData: FlGridData(
+                                      show: true,
+                                      drawVerticalLine: false,
+                                      getDrawingHorizontalLine: (_) => FlLine(
+                                        color: tokens.borderSubtle,
+                                        strokeWidth: 1,
+                                        dashArray: const [4, 4],
                                       ),
                                     ),
-                                    bottomTitles: AxisTitles(
-                                      sideTitles: SideTitles(
-                                        showTitles: true,
-                                        reservedSize: 32,
-                                        getTitlesWidget: (v, _) {
-                                          final idx = v.toInt();
-                                          if (idx < 0 ||
-                                              idx >= sources.length) {
-                                            return const SizedBox.shrink();
-                                          }
-                                          return Padding(
-                                            padding:
-                                                const EdgeInsets.only(top: 6),
-                                            child: Text(
-                                              sources[idx].$1,
-                                              style: TextStyle(
-                                                fontSize: 10.5,
-                                                fontWeight: FontWeight.w600,
-                                                color: tokens.textSecondary,
-                                              ),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
+                                    borderData: FlBorderData(show: false),
+                                    barTouchData: BarTouchData(
+                                      touchTooltipData: BarTouchTooltipData(
+                                        getTooltipColor: (_) =>
+                                            tokens.surfaceElevated,
+                                        getTooltipItem:
+                                            (group, _, rod, __) {
+                                          final item = sources[group.x];
+                                          return BarTooltipItem(
+                                            '${item.$1}\n${formatAuditNaira(item.$2)}',
+                                            TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: tokens.textPrimary,
                                             ),
                                           );
                                         },
                                       ),
                                     ),
-                                  ),
-                                  barGroups: List.generate(
-                                    sources.length,
-                                    (i) => BarChartGroupData(
-                                      x: i,
-                                      barRods: [
-                                        BarChartRodData(
-                                          toY: sources[i].$2.abs(),
-                                          width: 24,
-                                          borderRadius:
-                                              const BorderRadius.vertical(
-                                            top: Radius.circular(6),
+                                    titlesData: FlTitlesData(
+                                      topTitles: const AxisTitles(
+                                        sideTitles:
+                                            SideTitles(showTitles: false),
+                                      ),
+                                      rightTitles: const AxisTitles(
+                                        sideTitles:
+                                            SideTitles(showTitles: false),
+                                      ),
+                                      leftTitles: AxisTitles(
+                                        sideTitles: SideTitles(
+                                          showTitles: true,
+                                          reservedSize: 52,
+                                          getTitlesWidget: (v, _) => Text(
+                                            v >= 1000
+                                                ? '₦${(v / 1000).toStringAsFixed(0)}k'
+                                                : '₦${v.toStringAsFixed(0)}',
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              color: tokens.textMuted,
+                                            ),
                                           ),
-                                          color: i == 0
-                                              ? tokens.brandPrimary
-                                              : (isBal
-                                                  ? tokens.successDot
-                                                  : tokens.infoDot),
                                         ),
-                                      ],
+                                      ),
+                                      bottomTitles: AxisTitles(
+                                        sideTitles: SideTitles(
+                                          showTitles: true,
+                                          reservedSize: 32,
+                                          getTitlesWidget: (v, _) {
+                                            final idx = v.toInt();
+                                            if (idx < 0 ||
+                                                idx >= sources.length) {
+                                              return const SizedBox.shrink();
+                                            }
+                                            return Padding(
+                                              padding:
+                                                  const EdgeInsets.only(top: 6),
+                                              child: Text(
+                                                sources[idx].$1,
+                                                style: TextStyle(
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: tokens.textSecondary,
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            );
+                                          },
+                                        ),
+                                      ),
+                                    ),
+                                    barGroups: List.generate(
+                                      sources.length,
+                                      (i) => BarChartGroupData(
+                                        x: i,
+                                        barRods: [
+                                          BarChartRodData(
+                                            toY: sources[i].$2.abs(),
+                                            width: 24,
+                                            borderRadius:
+                                                const BorderRadius.vertical(
+                                              top: Radius.circular(6),
+                                            ),
+                                            color: i == 0
+                                                ? tokens.brandPrimary
+                                                : (isBal
+                                                    ? tokens.successDot
+                                                    : tokens.infoDot),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                      ),
-                    ],
+                        ),
+                      ],
+                    ),
                   ),
-                ),
                 if (data.variances.isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  const IcareSectionHeader(
+                  IcareSectionHeader(
                     title: 'Itemized Projection Variances',
-                    subtitle: 'Detailed mismatch breakdown requiring review.',
+                    subtitle: isMobile
+                        ? null
+                        : 'Detailed mismatch breakdown requiring review.',
                   ),
                   const SizedBox(height: 10),
                   buildAuditDataDisplay(
@@ -400,6 +550,7 @@ class AuditExceptionsTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = IcareSurfaceTokens.of(context);
+    final isMobile = IcareSpacing.isMobile(context);
     final asyncExc = ref.watch(exceptionReportsProvider(branchId));
 
     return asyncExc.when(
@@ -421,13 +572,17 @@ class AuditExceptionsTab extends ConsumerWidget {
           0,
           (m, e) => math.max(m, e.value.length),
         );
+        final orderedEntries = details.entries.toList()
+          ..sort((a, b) => b.value.length.compareTo(a.value.length));
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const IcareSectionHeader(
+            IcareSectionHeader(
               title: 'Automated Audit Exception Controls',
-              subtitle: 'Scans core ledgers and operational schedules for integrity breaches or unposted items.',
+              subtitle: isMobile
+                  ? null
+                  : 'Scans core ledgers and operational schedules for integrity breaches or unposted items.',
             ),
             const SizedBox(height: 14),
             buildAuditKpiGrid([
@@ -456,7 +611,7 @@ class AuditExceptionsTab extends ConsumerWidget {
                 icon: Icons.check_circle_outline,
               ),
             ]),
-            if (breachedEntries.isNotEmpty) ...[
+            if (!isMobile && breachedEntries.isNotEmpty) ...[
               const SizedBox(height: 14),
               IcareCard(
                 padding: const EdgeInsets.all(16),
@@ -566,79 +721,180 @@ class AuditExceptionsTab extends ConsumerWidget {
               ),
             ],
             const SizedBox(height: 16),
-            ...details.entries.map((entry) {
-              final ruleTitle = entry.key
-                  .replaceAll('_', ' ')
-                  .split(' ')
-                  .map((w) => w.isNotEmpty
-                      ? '${w[0].toUpperCase()}${w.substring(1)}'
-                      : '')
-                  .join(' ');
-              final issues = entry.value;
-              final count = issues.length;
+            if (isMobile)
+              IcareGroupedListCard(
+                emptyState: const IcareCompactEmptyState(
+                  icon: Icons.verified_outlined,
+                  title: 'No control rules evaluated',
+                ),
+                children: orderedEntries.map((entry) {
+                  final ruleTitle = entry.key
+                      .replaceAll('_', ' ')
+                      .split(' ')
+                      .map((w) => w.isNotEmpty
+                          ? '${w[0].toUpperCase()}${w.substring(1)}'
+                          : '')
+                      .join(' ');
+                  final issues = entry.value;
+                  final count = issues.length;
 
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: IcareCard(
-                  padding: EdgeInsets.zero,
-                  border: Border.all(
-                    color: count > 0
-                        ? tokens.dangerBorder
-                        : tokens.borderSubtle,
-                  ),
-                  child: ExpansionTile(
-                    leading: Icon(
-                      count > 0
-                          ? Icons.warning_amber_rounded
-                          : Icons.check_circle_outline,
-                      color:
-                          count > 0 ? tokens.dangerDot : tokens.successDot,
-                    ),
-                    title: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            ruleTitle,
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: count > 0
-                                  ? tokens.dangerText
-                                  : tokens.textPrimary,
-                            ),
+                  return Theme(
+                    data: Theme.of(context)
+                        .copyWith(dividerColor: Colors.transparent),
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: ExpansionTile(
+                        leading: Container(
+                          width: 34,
+                          height: 34,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: count > 0
+                                ? tokens.dangerBg
+                                : tokens.successBg,
+                          ),
+                          child: Icon(
+                            count > 0
+                                ? Icons.warning_amber_rounded
+                                : Icons.check_circle_outline,
+                            size: 18,
+                            color: count > 0
+                                ? tokens.dangerDot
+                                : tokens.successDot,
                           ),
                         ),
-                        IcareStatusBadge(
-                          label: count == 0 ? 'Clear' : '$count issues',
-                          variant: count == 0
-                              ? IcareBadgeVariant.success
-                              : IcareBadgeVariant.danger,
-                        ),
-                      ],
-                    ),
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-                        child: count == 0
-                            ? Text(
-                                'Zero exceptions detected for this rule.',
+                        title: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                ruleTitle,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  color: tokens.successText,
-                                  fontWeight: FontWeight.w600,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: count > 0
+                                      ? tokens.dangerText
+                                      : tokens.textPrimary,
                                 ),
-                              )
-                            : buildAuditDataDisplay(
-                                context,
-                                forceCardView: false,
-                                records: issues,
-                                columns: issues.first.keys.take(7).toList(),
                               ),
+                            ),
+                            const SizedBox(width: 8),
+                            IcareStatusBadge(
+                              label: count == 0 ? 'Clear' : '$count issues',
+                              variant: count == 0
+                                  ? IcareBadgeVariant.success
+                                  : IcareBadgeVariant.danger,
+                            ),
+                          ],
+                        ),
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                            child: count == 0
+                                ? const IcareCompactEmptyState(
+                                    icon: Icons.check_circle_outline,
+                                    title: 'Zero exceptions for this rule',
+                                    padding: EdgeInsets.symmetric(vertical: 12),
+                                  )
+                                : buildAuditDataDisplay(
+                                    context,
+                                    forceCardView: false,
+                                    records: issues,
+                                    columns:
+                                        issues.first.keys.take(7).toList(),
+                                  ),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
+                  );
+                }).toList(),
+              )
+            else
+              ...details.entries.map((entry) {
+                final ruleTitle = entry.key
+                    .replaceAll('_', ' ')
+                    .split(' ')
+                    .map((w) => w.isNotEmpty
+                        ? '${w[0].toUpperCase()}${w.substring(1)}'
+                        : '')
+                    .join(' ');
+                final issues = entry.value;
+                final count = issues.length;
+
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: IcareCard(
+                    padding: EdgeInsets.zero,
+                    border: Border.all(
+                      color: count > 0
+                          ? tokens.dangerBorder
+                          : tokens.borderSubtle,
+                    ),
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: Theme(
+                        data: Theme.of(context)
+                            .copyWith(dividerColor: Colors.transparent),
+                        child: ExpansionTile(
+                          leading: Icon(
+                            count > 0
+                                ? Icons.warning_amber_rounded
+                                : Icons.check_circle_outline,
+                            color: count > 0
+                                ? tokens.dangerDot
+                                : tokens.successDot,
+                          ),
+                          title: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  ruleTitle,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: count > 0
+                                        ? tokens.dangerText
+                                        : tokens.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              IcareStatusBadge(
+                                label: count == 0 ? 'Clear' : '$count issues',
+                                variant: count == 0
+                                    ? IcareBadgeVariant.success
+                                    : IcareBadgeVariant.danger,
+                              ),
+                            ],
+                          ),
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                              child: count == 0
+                                  ? Text(
+                                      'Zero exceptions detected for this rule.',
+                                      style: TextStyle(
+                                        color: tokens.successText,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    )
+                                  : buildAuditDataDisplay(
+                                      context,
+                                      forceCardView: false,
+                                      records: issues,
+                                      columns:
+                                          issues.first.keys.take(7).toList(),
+                                    ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-              );
-            }),
+                );
+              }),
           ],
         );
       },
@@ -654,6 +910,7 @@ class AuditInsightsTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = IcareSurfaceTokens.of(context);
+    final isMobile = IcareSpacing.isMobile(context);
     final asyncRisk = ref.watch(performanceInsightsProvider(branchId));
 
     return asyncRisk.when(
@@ -679,9 +936,11 @@ class AuditInsightsTab extends ConsumerWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const IcareSectionHeader(
+            IcareSectionHeader(
               title: 'Portfolio Risk Rating & Performance Insights',
-              subtitle: 'Live 5-tier borrower quality distribution calculated from repayment punctuality and overdue exposure.',
+              subtitle: isMobile
+                  ? null
+                  : 'Live 5-tier borrower quality distribution calculated from repayment punctuality and overdue exposure.',
             ),
             const SizedBox(height: 14),
             buildAuditKpiGrid([
@@ -720,124 +979,194 @@ class AuditInsightsTab extends ConsumerWidget {
               ),
             ]),
             const SizedBox(height: 16),
-            IcareCard(
-              padding: const EdgeInsets.all(18),
-              child: totalTierSum <= 0
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 30),
-                        child: Text(
-                          'No scored client loans exist for this scope yet.',
-                          style: TextStyle(color: tokens.textMuted),
-                        ),
-                      ),
-                    )
-                  : LayoutBuilder(
-                      builder: (context, constraints) {
-                        final isMobile = constraints.maxWidth < 680;
-                        final pieWidget = SizedBox(
-                          height: 210,
-                          child: PieChart(
-                            PieChartData(
-                              sectionsSpace: 2,
-                              centerSpaceRadius: 48,
-                              sections: tiers
-                                  .where((t) => t.$2 > 0)
-                                  .map(
-                                    (t) => PieChartSectionData(
-                                      value: t.$2.toDouble(),
+            if (isMobile)
+              IcareGroupedListCard(
+                header: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+                  child: Text(
+                    '5-Tier Risk Distribution',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                      color: tokens.textPrimary,
+                    ),
+                  ),
+                ),
+                emptyState: const IcareCompactEmptyState(
+                  icon: Icons.insights_outlined,
+                  title: 'No scored client loans yet',
+                ),
+                children: totalTierSum <= 0
+                    ? const []
+                    : tiers.map((t) {
+                        final pct = totalTierSum > 0
+                            ? (t.$2 / totalTierSum)
+                            : 0.0;
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Container(
+                                    width: 9,
+                                    height: 9,
+                                    decoration: BoxDecoration(
                                       color: t.$3,
-                                      radius: 44,
-                                      title:
-                                          '${((t.$2 / totalTierSum) * 100).toStringAsFixed(0)}%',
-                                      titleStyle: const TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w800,
-                                        color: Colors.white,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      t.$1,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: tokens.textPrimary,
                                       ),
                                     ),
-                                  )
-                                  .toList(),
-                            ),
-                          ),
-                        );
-
-                        final legendWidget = Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: tiers.map((t) {
-                            final pct = totalTierSum > 0
-                                ? (t.$2 / totalTierSum)
-                                : 0.0;
-                            return Padding(
-                              padding: const EdgeInsets.only(bottom: 10),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Container(
-                                        width: 10,
-                                        height: 10,
-                                        decoration: BoxDecoration(
-                                          color: t.$3,
-                                          shape: BoxShape.circle,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          t.$1,
-                                          style: TextStyle(
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: tokens.textPrimary,
-                                          ),
-                                        ),
-                                      ),
-                                      Text(
-                                        '${t.$2} (${(pct * 100).toStringAsFixed(1)}%)',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600,
-                                          color: tokens.textSecondary,
-                                        ),
-                                      ),
-                                    ],
                                   ),
-                                  const SizedBox(height: 4),
-                                  LinearProgressIndicator(
-                                    value: pct,
-                                    minHeight: 6,
-                                    borderRadius: BorderRadius.circular(999),
-                                    backgroundColor: tokens.surfaceSubtle,
-                                    valueColor:
-                                        AlwaysStoppedAnimation<Color>(t.$3),
+                                  Text(
+                                    '${t.$2} (${(pct * 100).toStringAsFixed(1)}%)',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: tokens.textSecondary,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
                                   ),
                                 ],
                               ),
-                            );
-                          }).toList(),
-                        );
-
-                        if (isMobile) {
-                          return Column(
-                            children: [
-                              pieWidget,
-                              const SizedBox(height: 16),
-                              legendWidget,
+                              const SizedBox(height: 6),
+                              LinearProgressIndicator(
+                                value: pct,
+                                minHeight: 7,
+                                borderRadius: BorderRadius.circular(999),
+                                backgroundColor: tokens.surfaceSubtle,
+                                valueColor:
+                                    AlwaysStoppedAnimation<Color>(t.$3),
+                              ),
                             ],
-                          );
-                        }
-                        return Row(
-                          children: [
-                            Expanded(flex: 5, child: pieWidget),
-                            const SizedBox(width: 24),
-                            Expanded(flex: 7, child: legendWidget),
-                          ],
+                          ),
                         );
-                      },
-                    ),
-            ),
+                      }).toList(),
+              )
+            else
+              IcareCard(
+                padding: const EdgeInsets.all(18),
+                child: totalTierSum <= 0
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 30),
+                          child: Text(
+                            'No scored client loans exist for this scope yet.',
+                            style: TextStyle(color: tokens.textMuted),
+                          ),
+                        ),
+                      )
+                    : Row(
+                        children: [
+                          Expanded(
+                            flex: 5,
+                            child: SizedBox(
+                              height: 210,
+                              child: PieChart(
+                                PieChartData(
+                                  sectionsSpace: 2,
+                                  centerSpaceRadius: 48,
+                                  sections: tiers
+                                      .where((t) => t.$2 > 0)
+                                      .map(
+                                        (t) => PieChartSectionData(
+                                          value: t.$2.toDouble(),
+                                          color: t.$3,
+                                          radius: 44,
+                                          title:
+                                              '${((t.$2 / totalTierSum) * 100).toStringAsFixed(0)}%',
+                                          titleStyle: const TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w800,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      )
+                                      .toList(),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 24),
+                          Expanded(
+                            flex: 7,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: tiers.map((t) {
+                                final pct = totalTierSum > 0
+                                    ? (t.$2 / totalTierSum)
+                                    : 0.0;
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Container(
+                                            width: 10,
+                                            height: 10,
+                                            decoration: BoxDecoration(
+                                              color: t.$3,
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              t.$1,
+                                              style: TextStyle(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: tokens.textPrimary,
+                                              ),
+                                            ),
+                                          ),
+                                          Text(
+                                            '${t.$2} (${(pct * 100).toStringAsFixed(1)}%)',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                              color: tokens.textSecondary,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 4),
+                                      LinearProgressIndicator(
+                                        value: pct,
+                                        minHeight: 6,
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                        backgroundColor: tokens.surfaceSubtle,
+                                        valueColor:
+                                            AlwaysStoppedAnimation<Color>(t.$3),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
           ],
         );
       },
@@ -876,6 +1205,7 @@ class _AuditWizardTabState extends ConsumerState<AuditWizardTab> {
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
+    final isMobile = IcareSpacing.isMobile(context);
     if (!widget.isAdmin || widget.isDirector) {
       return IcareCard(
         topAccentColor: tokens.dangerDot,
@@ -885,7 +1215,9 @@ class _AuditWizardTabState extends ConsumerState<AuditWizardTab> {
             const SizedBox(width: 12),
             Expanded(
               child: Text(
-                'Projection repair is restricted strictly to Administrators. Executive Directors have read-only audit oversight.',
+                isMobile
+                    ? 'Restricted to Administrators'
+                    : 'Projection repair is restricted strictly to Administrators. Executive Directors have read-only audit oversight.',
                 style: TextStyle(
                   fontSize: 13.5,
                   fontWeight: FontWeight.w600,
@@ -911,16 +1243,27 @@ class _AuditWizardTabState extends ConsumerState<AuditWizardTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const IcareSectionHeader(
+        IcareSectionHeader(
           title: 'Guided Projection Reconciliation Wizard',
-          subtitle: 'Rebuilds derived Officer and Master Cashbook projections deterministically from Primary Vault Ledger events.',
+          subtitle: isMobile
+              ? null
+              : 'Rebuilds derived Officer and Master Cashbook projections deterministically from Primary Vault Ledger events.',
         ),
         const SizedBox(height: 14),
         if (_bannerMsg != null) ...[
-          IcareCard(
-            topAccentColor:
-                _bannerIsErr ? tokens.dangerDot : tokens.successDot,
-            backgroundColor: _bannerIsErr ? tokens.dangerBg : tokens.successBg,
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: _bannerIsErr ? tokens.dangerBg : tokens.successBg,
+              borderRadius: isMobile
+                  ? IcareSpacing.roundedInputMobile
+                  : IcareSpacing.roundedMd,
+              border: Border.all(
+                color: (_bannerIsErr ? tokens.dangerDot : tokens.successDot)
+                    .withValues(alpha: 0.35),
+                width: 0.8,
+              ),
+            ),
             child: Row(
               children: [
                 Icon(
@@ -928,12 +1271,14 @@ class _AuditWizardTabState extends ConsumerState<AuditWizardTab> {
                       ? Icons.error_outline
                       : Icons.check_circle_outline,
                   color: _bannerIsErr ? tokens.dangerDot : tokens.successDot,
+                  size: 18,
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     _bannerMsg!,
                     style: TextStyle(
+                      fontSize: 12.5,
                       fontWeight: FontWeight.w600,
                       color:
                           _bannerIsErr ? tokens.dangerText : tokens.successText,
@@ -946,7 +1291,7 @@ class _AuditWizardTabState extends ConsumerState<AuditWizardTab> {
           const SizedBox(height: 14),
         ],
         IcareCard(
-          padding: const EdgeInsets.all(18),
+          padding: EdgeInsets.all(isMobile ? 14 : 18),
           child: Wrap(
             spacing: 12,
             runSpacing: 12,
@@ -954,7 +1299,7 @@ class _AuditWizardTabState extends ConsumerState<AuditWizardTab> {
             children: [
               if (widget.branchOptions.isNotEmpty)
                 SizedBox(
-                  width: 220,
+                  width: isMobile ? double.infinity : 220,
                   child: buildAuditDropdown(
                     context,
                     label: 'Target Branch',
@@ -964,7 +1309,7 @@ class _AuditWizardTabState extends ConsumerState<AuditWizardTab> {
                   ),
                 ),
               SizedBox(
-                width: 190,
+                width: isMobile ? double.infinity : 190,
                 child: buildAuditDatePicker(
                   context,
                   label: 'Reconciliation Date',
@@ -972,33 +1317,37 @@ class _AuditWizardTabState extends ConsumerState<AuditWizardTab> {
                   onChanged: (d) => setState(() => _rwDate = d),
                 ),
               ),
-              ElevatedButton.icon(
-                onPressed: (_repairing || targetBranchId.isEmpty)
-                    ? null
-                    : () => _confirmAndRepair(targetBranchId),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFDC2626),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 18,
-                    vertical: 14,
+              SizedBox(
+                width: isMobile ? double.infinity : null,
+                child: ElevatedButton.icon(
+                  onPressed: (_repairing || targetBranchId.isEmpty)
+                      ? null
+                      : () => _confirmAndRepair(targetBranchId),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFDC2626),
+                    foregroundColor: Colors.white,
+                    minimumSize: isMobile ? const Size.fromHeight(46) : null,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 14,
+                    ),
                   ),
-                ),
-                icon: _repairing
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          color: Colors.white,
-                          strokeWidth: 2,
-                        ),
-                      )
-                    : const Icon(Icons.auto_fix_high, size: 18),
-                label: Text(
-                  _repairing
-                      ? 'Rebuilding Projections...'
-                      : 'Run Guided Projection Repair',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+                  icon: _repairing
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            color: Colors.white,
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : const Icon(Icons.auto_fix_high, size: 18),
+                  label: Text(
+                    _repairing
+                        ? 'Rebuilding Projections...'
+                        : 'Run Guided Projection Repair',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
                 ),
               ),
             ],
@@ -1006,9 +1355,11 @@ class _AuditWizardTabState extends ConsumerState<AuditWizardTab> {
         ),
         if (_repairResult != null) ...[
           const SizedBox(height: 16),
-          const IcareSectionHeader(
+          IcareSectionHeader(
             title: 'Post-Repair 6-Way Verification',
-            subtitle: 'Live cross-check executed immediately after rebuild.',
+            subtitle: isMobile
+                ? null
+                : 'Live cross-check executed immediately after rebuild.',
           ),
           const SizedBox(height: 10),
           buildAuditKpiGrid([
@@ -1047,69 +1398,115 @@ class _AuditWizardTabState extends ConsumerState<AuditWizardTab> {
 
   Future<void> _confirmAndRepair(String targetBranchId) async {
     bool ack = false;
-    final confirmed = await showIcareDialog<bool>(
+    final confirmed = await showIcareAdaptiveSheet<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
+      mobileBreakpoint: IcareSpacing.breakpointMobile,
+      fitContent: true,
+      builder: (ctx, isDialog) => StatefulBuilder(
         builder: (ctx, setModalState) {
           final tokens = IcareSurfaceTokens.of(ctx);
-          return AlertDialog(
-            backgroundColor: tokens.surfaceElevated,
-            title: Row(
-              children: [
-                Icon(Icons.auto_fix_high, color: tokens.dangerDot),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Confirm Projection Repair',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      color: tokens.textPrimary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            content: SingleChildScrollView(
+          final bottomInset = MediaQuery.of(ctx).viewInsets.bottom;
+          return Material(
+            color: tokens.surfaceElevated,
+            borderRadius: isDialog
+                ? IcareSpacing.roundedCardMobile
+                : const BorderRadius.vertical(top: Radius.circular(20)),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(18, isDialog ? 18 : 10, 18, 18 + bottomInset),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    'This rebuilds CO Cashbooks and Master Cashbook projections for ${_selectedBranchName ?? 'selected branch'} on ${formatAuditDate(_rwDate)} from immutable ledger transactions.',
-                    style: TextStyle(fontSize: 13, color: tokens.textSecondary),
-                  ),
-                  const SizedBox(height: 12),
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    controlAffinity: ListTileControlAffinity.leading,
-                    value: ack,
-                    onChanged: (v) => setModalState(() => ack = v ?? false),
-                    title: Text(
-                      'I confirm I want to regenerate cashbook projections for this date.',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: tokens.textPrimary,
+                  if (!isDialog)
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 12),
+                        decoration: BoxDecoration(
+                          color: tokens.borderStrong,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
                       ),
                     ),
+                  Row(
+                    children: [
+                      Icon(Icons.auto_fix_high, color: tokens.dangerDot),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Confirm Projection Repair',
+                          style: IcareTypography.sheetTitleMobile.copyWith(
+                            color: tokens.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Rebuilds cashbook projections for ${_selectedBranchName ?? 'selected branch'} on ${formatAuditDate(_rwDate)}.',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: tokens.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            value: ack,
+                            onChanged: (v) =>
+                                setModalState(() => ack = v ?? false),
+                            title: Text(
+                              'I confirm I want to regenerate cashbook projections for this date.',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: tokens.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.of(ctx).pop(false),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(46),
+                          ),
+                          child: const Text('Cancel'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ElevatedButton(
+                          onPressed:
+                              ack ? () => Navigator.of(ctx).pop(true) : null,
+                          style: ElevatedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(46),
+                            backgroundColor: const Color(0xFFDC2626),
+                            foregroundColor: Colors.white,
+                          ),
+                          child: const Text('Confirm Repair'),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
             ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(false),
-                child: const Text('Cancel'),
-              ),
-              ElevatedButton(
-                onPressed: ack ? () => Navigator.of(ctx).pop(true) : null,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFDC2626),
-                  foregroundColor: Colors.white,
-                ),
-                child: const Text('Confirm Repair'),
-              ),
-            ],
           );
         },
       ),

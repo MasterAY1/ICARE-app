@@ -17,6 +17,7 @@ import '../../../../core/auth/auth_state.dart';
 import '../../../../core/utils/app_url_helper.dart';
 import '../data/onboarding_api_service.dart';
 import 'credit_officer_portal_screen.dart';
+import 'widgets/icare_onboarding_token_gate.dart';
 import 'widgets/onboarding_analytics_charts.dart';
 import 'package:frontend_flutter/core/theme/icare_motion.dart';
 
@@ -2504,126 +2505,35 @@ class _BranchOnboardingPortalScreenState
     }
 
     if (_errorMessage != null) {
-      return Scaffold(
-        backgroundColor: tokens.canvas,
-        body: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Container(
-              constraints: const BoxConstraints(maxWidth: 480),
-              padding: const EdgeInsets.all(28),
-              decoration: BoxDecoration(
-                color: tokens.surfaceElevated,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: tokens.borderSubtle),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x0A000000),
-                    blurRadius: 16,
-                    offset: Offset(0, 4),
-                  )
-                ],
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 52,
-                    height: 52,
-                    decoration: BoxDecoration(
-                      color: tokens.dangerBg,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: tokens.dangerBorder),
-                    ),
-                    child: Icon(
-                      Icons.lock_outline,
-                      size: 26,
-                      color: tokens.dangerDot,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Branch Onboarding Access',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                      color: tokens.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    _errorMessage!,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: tokens.textSecondary,
-                      height: 1.4,
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  TextField(
-                    controller: _tokenCtrl,
-                    style: TextStyle(color: tokens.textPrimary),
-                    decoration: InputDecoration(
-                      labelText: 'Branch Manager or Officer Token',
-                      hintText: 'e.g. onb_branch_... or onb_co_...',
-                      prefixIcon: const Icon(Icons.key, size: 16),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 42,
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: tokens.brandPrimaryDark,
-                        foregroundColor: Colors.white,
-                      ),
-                      onPressed: () {
-                        final inputToken = _tokenCtrl.text.trim();
-                        if (inputToken.startsWith('onb_co_')) {
-                          Navigator.of(context).pushReplacement(
-                            MaterialPageRoute(builder: (_) => CreditOfficerPortalScreen(coToken: inputToken)),
-                          );
-                          return;
-                        }
-                        setState(() {
-                          _currentToken = inputToken;
-                        });
-                        _loadSessionData();
-                      },
-                      icon: const Icon(Icons.login, size: 16),
-                      label: const Text(
-                        'Access Onboarding Session',
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextButton.icon(
-                    onPressed: () {
-                      Navigator.of(context).pushReplacement(
-                        MaterialPageRoute(builder: (_) => const LoginScreen()),
-                      );
-                    },
-                    icon: Icon(Icons.arrow_back, size: 14, color: tokens.textMuted),
-                    label: Text(
-                      'Return to Staff Login',
-                      style: TextStyle(fontSize: 12, color: tokens.textMuted),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+      return IcareOnboardingTokenGate(
+        title: 'Branch Onboarding',
+        subtitle: 'Enter your branch or officer invitation token.',
+        badgeLabel: 'Branch Portal',
+        portalIcon: Icons.apartment_rounded,
+        fieldLabel: 'Branch or Officer Token',
+        fieldHint: 'onb_branch_... or onb_co_...',
+        submitLabel: 'Access Session',
+        tokenController: _tokenCtrl,
+        errorMessage: _errorMessage,
+        isLoading: _isLoading,
+        onSubmit: () {
+          final inputToken = _tokenCtrl.text.trim();
+          if (inputToken.startsWith('onb_co_')) {
+            Navigator.of(context).pushReplacement(
+              MaterialPageRoute(builder: (_) => CreditOfficerPortalScreen(coToken: inputToken)),
+            );
+            return;
+          }
+          setState(() {
+            _currentToken = inputToken;
+          });
+          _loadSessionData();
+        },
+        onBackToLogin: () {
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(builder: (_) => const LoginScreen()),
+          );
+        },
       );
     }
 

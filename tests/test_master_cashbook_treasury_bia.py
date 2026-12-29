@@ -410,7 +410,7 @@ def test_manual_branch_bank_withdrawal_am_approval_and_rejection():
         def mc_tables(tname):
             if tname == "financial_ledger_entries":
                 def on_exec(op, filters, payload):
-                    if filters.get("account_code__in") == ["1050", "1300"]:
+                    if "1050" in (filters.get("account_code__in") or []):
                         return [{
                             "account_code": "1050",
                             "side": "Credit",
@@ -617,7 +617,7 @@ def test_treasury_reversal_symmetry_no_double_deduction_and_idempotency():
             return _ChainMock([{"opening_balance": 0.0, "total_inflows": 10000.0, "total_outflows": 0.0}])
         if tname == "financial_transactions":
             return _ChainMock([
-                {"transaction_id": "t1", "reference": "r1", "financial_ledger_entries": [{"account_code": "1000", "side": "Debit", "amount": 10000.0}]}
+                {"transaction_id": "t1", "reference": "r1", "financial_ledger_entries": [{"account_code": "1000", "side": "Debit", "amount": 10000.0}, {"account_code": "1100", "side": "Credit", "amount": 10000.0}]}
             ])
         return _ChainMock([])
 
@@ -777,13 +777,13 @@ def test_am_eod_confirmation_reject_reopen_and_route_guards():
              ):
             r_neg = client.post(
                 "/api/v1/co/cashbook/eod-adjustments",
-                json={"date": POST_DATE_STR, "bank_deposit": 1000.0},
+                json={"date": POST_DATE_STR, "bank_deposit": 1000.0, "idempotency_key": "test-neg-1"},
             )
             assert r_neg.status_code == 400
 
             r_exp = client.post(
                 "/api/v1/co/cashbook/eod-adjustments",
-                json={"date": POST_DATE_STR, "office_expenses": 2000.0},
+                json={"date": POST_DATE_STR, "office_expenses": 2000.0, "idempotency_key": "test-exp-1"},
             )
             assert r_exp.status_code == 403
     finally:

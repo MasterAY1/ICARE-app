@@ -13,10 +13,14 @@ import '../../../core/offline/offline_sync_manager.dart';
 import '../data/datasources/co_api_service.dart';
 import '../../../core/widgets/icare_card.dart';
 import '../../../core/widgets/icare_data_table.dart';
+import '../../../core/widgets/icare_fintech_mobile_widgets.dart';
+import '../../../core/widgets/icare_grouped_list_card.dart';
 import '../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../core/widgets/icare_status_badge.dart';
+import '../../../core/theme/icare_motion.dart';
 import '../../../core/theme/icare_spacing.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
+import '../../../core/theme/icare_typography.dart';
 import 'widgets/co_shared_widgets.dart';
 import 'widgets/co_withdrawal_charts.dart';
 import 'co_dashboard_screen.dart';
@@ -30,7 +34,7 @@ import '../../bm/presentation/master_cashbook_screen.dart';
 
 final withdrawalTabProvider = StateProvider<String>((ref) => 'Individual Savings');
 final withdrawalBusinessDateProvider = FutureProvider<DateTime?>((ref) async {
-  ref.watch(authControllerProvider);
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(coApiServiceProvider);
   try {
     final res = await api.getOriginationBusinessDate();
@@ -56,25 +60,25 @@ final dwSearchProvider = StateProvider<String>((ref) => '');
 // ==========================================
 
 final individualOptionsProvider = FutureProvider<Map<String, dynamic>>((ref) async {
-  ref.watch(authControllerProvider);
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(coApiServiceProvider);
   return api.getIndividualWithdrawalOptions();
 });
 
 final groupOptionsProvider = FutureProvider<Map<String, dynamic>>((ref) async {
-  ref.watch(authControllerProvider);
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(coApiServiceProvider);
   return api.getGroupWithdrawalOptions();
 });
 
 final miscBalanceProvider = FutureProvider<Map<String, dynamic>>((ref) async {
-  ref.watch(authControllerProvider);
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(coApiServiceProvider);
   return api.getMiscWithdrawalBalance();
 });
 
 final lapsOptionsProvider = FutureProvider<Map<String, dynamic>>((ref) async {
-  ref.watch(authControllerProvider);
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(coApiServiceProvider);
   return api.getLapsWithdrawalOptions();
 });
@@ -2305,6 +2309,15 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
             [];
 
         if (pendingList.isEmpty) {
+          if (IcareSpacing.isMobile(context)) {
+            return const IcareGroupedListCard(
+              emptyState: IcareCompactEmptyState(
+                icon: Icons.check_circle_outline_rounded,
+                title: 'No pending withdrawals',
+              ),
+              children: [],
+            );
+          }
           return Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24),
@@ -2341,9 +2354,7 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  IcareSpacing.isMobile(context)
-                      ? 'No pending withdrawal requests.'
-                      : 'There are no withdrawal requests pending Branch Manager review or authorization.',
+                  'There are no withdrawal requests pending Branch Manager review or authorization.',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 13, color: tokens.textMuted),
                 ),
@@ -2352,6 +2363,7 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
           );
         }
 
+        final isMobile = IcareSpacing.isMobile(context);
         final actorLow = _currentUsername.toLowerCase();
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -2362,8 +2374,8 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
                   padding: const EdgeInsets.all(6),
                   decoration: BoxDecoration(
                     color: tokens.dangerBg,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: tokens.dangerBorder),
+                    borderRadius: BorderRadius.circular(isMobile ? 8 : 6),
+                    border: isMobile ? null : Border.all(color: tokens.dangerBorder),
                   ),
                   child: Icon(
                     Icons.gavel_rounded,
@@ -2385,12 +2397,14 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
                         ),
                         softWrap: true,
                       ),
-                      const SizedBox(height: 1),
-                      Text(
-                        'Review submitted withdrawal requests for approval or rejection.',
-                        style: TextStyle(fontSize: 11, color: tokens.textMuted),
-                        softWrap: true,
-                      ),
+                      if (!isMobile) ...[
+                        const SizedBox(height: 1),
+                        Text(
+                          'Review submitted withdrawal requests for approval or rejection.',
+                          style: TextStyle(fontSize: 11, color: tokens.textMuted),
+                          softWrap: true,
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -2417,18 +2431,24 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
 
               return Container(
                 margin: const EdgeInsets.only(bottom: 10),
-                padding: const EdgeInsets.all(12),
+                padding: EdgeInsets.all(isMobile ? 14 : 12),
                 decoration: BoxDecoration(
                   color: tokens.surface,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(
+                    isMobile ? IcareSpacing.radiusCardMobile : 10,
+                  ),
                   border: Border.all(
-                    color: isRejecting ? tokens.dangerBorder : tokens.borderSubtle,
-                    width: isRejecting ? 1.5 : 1,
+                    color: isRejecting
+                        ? tokens.dangerBorder
+                        : (isMobile
+                            ? tokens.borderSubtle.withValues(alpha: 0.7)
+                            : tokens.borderSubtle),
+                    width: isRejecting ? 1.5 : (isMobile ? 0.75 : 1),
                   ),
                   boxShadow: [
                     BoxShadow(
                       color: Colors.black.withValues(alpha: tokens.isDark ? 0.18 : 0.02),
-                      blurRadius: 4,
+                      blurRadius: isMobile ? 8 : 4,
                       offset: const Offset(0, 1),
                     ),
                   ],
@@ -2535,28 +2555,17 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
                             Text(
                               CurrencyFormatter.formatNaira(amt),
                               style: TextStyle(
-                                fontSize: 16,
+                                fontSize: isNarrow ? 18 : 16,
                                 fontWeight: FontWeight.w800,
                                 color: tokens.dangerText,
                                 fontFeatures: const [FontFeature.tabularFigures()],
                               ),
                             ),
                             const SizedBox(height: 2),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: tokens.dangerBg,
-                                borderRadius: BorderRadius.circular(4),
-                                border: Border.all(color: tokens.dangerBorder),
-                              ),
-                              child: Text(
-                                'Awaiting Approval',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  color: tokens.dangerText,
-                                ),
-                              ),
+                            const IcareStatusBadge(
+                              label: 'Awaiting Approval',
+                              variant: IcareBadgeVariant.danger,
+                              showDot: false,
                             ),
                           ],
                         );
@@ -2586,8 +2595,10 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
                     Container(
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
-                        color: tokens.surfaceSubtle,
-                        borderRadius: BorderRadius.circular(6),
+                        color: isMobile ? tokens.surfaceHover : tokens.surfaceSubtle,
+                        borderRadius: BorderRadius.circular(
+                          isMobile ? IcareSpacing.radiusInputMobile : 6,
+                        ),
                       ),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2613,8 +2624,8 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                         decoration: BoxDecoration(
                           color: tokens.warningBg,
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: tokens.warningBorder),
+                          borderRadius: BorderRadius.circular(isMobile ? 10 : 6),
+                          border: isMobile ? null : Border.all(color: tokens.warningBorder),
                         ),
                         child: Row(
                           children: [
@@ -2635,8 +2646,8 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
                           color: tokens.dangerBg,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: tokens.dangerBorder),
+                          borderRadius: BorderRadius.circular(isMobile ? 12 : 8),
+                          border: isMobile ? null : Border.all(color: tokens.dangerBorder),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -2665,39 +2676,136 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
                               maxLines: 2,
                             ),
                             const SizedBox(height: 8),
-                            Wrap(
-                              alignment: WrapAlignment.end,
-                              spacing: 8,
-                              runSpacing: 6,
-                              children: [
-                                OutlinedButton(
-                                  onPressed: () => setState(() {
-                                    _rejectingRequestId = null;
-                                    _rejectReasonCtrl.clear();
-                                  }),
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: tokens.textSecondary,
-                                    side: BorderSide(color: tokens.borderStrong),
-                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                    visualDensity: VisualDensity.compact,
+                            if (isMobile)
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: OutlinedButton(
+                                      onPressed: () => setState(() {
+                                        _rejectingRequestId = null;
+                                        _rejectReasonCtrl.clear();
+                                      }),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: tokens.textSecondary,
+                                        side: BorderSide(color: tokens.borderStrong),
+                                        minimumSize: const Size.fromHeight(44),
+                                      ),
+                                      child: const Text('Cancel', style: TextStyle(fontSize: 12.5)),
+                                    ),
                                   ),
-                                  child: const Text('Cancel', style: TextStyle(fontSize: 12)),
-                                ),
-                                ElevatedButton.icon(
-                                  onPressed: (_isSubmitting || !isOnline) ? null : () => _confirmRejectRequest(reqId),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFFDC2626),
-                                    foregroundColor: Colors.white,
-                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                    visualDensity: VisualDensity.compact,
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: ElevatedButton.icon(
+                                      onPressed: (_isSubmitting || !isOnline)
+                                          ? null
+                                          : () {
+                                              IcareFluidMotion.lightImpactHaptic(
+                                                !IcareFluidMotion.isReduced(context),
+                                              );
+                                              _confirmRejectRequest(reqId);
+                                            },
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: const Color(0xFFDC2626),
+                                        foregroundColor: Colors.white,
+                                        minimumSize: const Size.fromHeight(44),
+                                      ),
+                                      icon: const Icon(Icons.close_rounded, size: 15),
+                                      label: const Text('Confirm Reject', style: TextStyle(fontSize: 12.5)),
+                                    ),
                                   ),
-                                  icon: const Icon(Icons.close_rounded, size: 14),
-                                  label: const Text('Confirm Rejection', style: TextStyle(fontSize: 12)),
-                                ),
-                              ],
-                            ),
+                                ],
+                              )
+                            else
+                              Wrap(
+                                alignment: WrapAlignment.end,
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: [
+                                  OutlinedButton(
+                                    onPressed: () => setState(() {
+                                      _rejectingRequestId = null;
+                                      _rejectReasonCtrl.clear();
+                                    }),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: tokens.textSecondary,
+                                      side: BorderSide(color: tokens.borderStrong),
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                    child: const Text('Cancel', style: TextStyle(fontSize: 12)),
+                                  ),
+                                  ElevatedButton.icon(
+                                    onPressed: (_isSubmitting || !isOnline) ? null : () => _confirmRejectRequest(reqId),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFFDC2626),
+                                      foregroundColor: Colors.white,
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                    icon: const Icon(Icons.close_rounded, size: 14),
+                                    label: const Text('Confirm Rejection', style: TextStyle(fontSize: 12)),
+                                  ),
+                                ],
+                              ),
                           ],
                         ),
+                      ),
+                    ] else if (isMobile) ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: (_isSubmitting || !isOnline)
+                                  ? null
+                                  : () {
+                                      IcareFluidMotion.lightImpactHaptic(
+                                        !IcareFluidMotion.isReduced(context),
+                                      );
+                                      setState(() {
+                                        _rejectingRequestId = reqId;
+                                        _rejectReasonCtrl.clear();
+                                      });
+                                    },
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: tokens.dangerText,
+                                side: BorderSide(color: tokens.dangerBorder),
+                                minimumSize: const Size.fromHeight(44),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              icon: const Icon(Icons.close_rounded, size: 15),
+                              label: const Text('Reject', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: ElevatedButton.icon(
+                              onPressed: (_isSubmitting || !isOnline)
+                                  ? null
+                                  : () {
+                                      IcareFluidMotion.lightImpactHaptic(
+                                        !IcareFluidMotion.isReduced(context),
+                                      );
+                                      _approveRequest(reqId);
+                                    },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF15803D),
+                                foregroundColor: Colors.white,
+                                minimumSize: const Size.fromHeight(44),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                elevation: 0,
+                              ),
+                              icon: const Icon(Icons.check_circle_outline_rounded, size: 15),
+                              label: const Text(
+                                'Approve',
+                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ] else ...[
                       Wrap(
@@ -3021,6 +3129,15 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
   Widget _buildAllWithdrawalsTable(List<Map<String, dynamic>> records) {
     final tokens = IcareSurfaceTokens.of(context);
     if (records.isEmpty) {
+      if (IcareSpacing.isMobile(context)) {
+        return const IcareGroupedListCard(
+          emptyState: IcareCompactEmptyState(
+            icon: Icons.receipt_long_outlined,
+            title: 'No withdrawals found',
+          ),
+          children: [],
+        );
+      }
       return const CoEmptyStateCard(
         title: 'No Withdrawals Found',
         message: 'No withdrawals found for the selected criteria.',
@@ -3031,7 +3148,7 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
     return LayoutBuilder(
       builder: (context, constraints) {
         if (IcareSpacing.isMobile(context)) {
-          return Column(
+          return IcareGroupedListCard(
             children: records.map((r) {
               final amt = (r['amount'] as num?)?.toDouble() ?? 0.0;
               final recStatus = (r['status']?.toString() ?? 'UNRECORDED').toUpperCase();
@@ -3040,77 +3157,47 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
                   ? '-${CurrencyFormatter.formatNaira(amt.abs())}'
                   : CurrencyFormatter.formatNaira(amt);
               final details = _cleanRemarks(r['details']);
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: IcareCard(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              r['client_name']?.toString() ?? 'Client',
-                              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: tokens.textPrimary),
-                              softWrap: true,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          _buildStatusPill(recStatus),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 4,
-                        children: [
-                          if ((r['client_code']?.toString() ?? '').isNotEmpty)
-                            Text(
-                              r['client_code'].toString(),
-                              style: coTabularStyle(fontSize: 11, color: tokens.textSecondary),
-                            ),
-                          if ((r['group']?.toString() ?? '').isNotEmpty)
-                            Text(r['group'].toString(), style: TextStyle(fontSize: 11, color: tokens.textSecondary)),
-                          if ((r['date']?.toString() ?? '').isNotEmpty)
-                            Text(r['date'].toString(), style: coTabularStyle(fontSize: 11, fontWeight: FontWeight.w500, color: tokens.textMuted)),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Flexible(
-                            child: Text(
-                              r['category']?.toString() ?? 'Withdrawal',
-                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: tokens.textSecondary),
-                              softWrap: true,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            formattedAmt,
-                            style: coTabularStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 14,
-                              color: isNeg ? tokens.dangerText : tokens.textPrimary,
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (details.isNotEmpty || (r['reference']?.toString() ?? '').isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          [
-                            if (details.isNotEmpty) details,
-                            if ((r['reference']?.toString() ?? '').isNotEmpty) 'Ref: ${r['reference']}',
-                          ].join(' • '),
-                          style: coTabularStyle(fontSize: 10.5, fontWeight: FontWeight.w500, color: tokens.textMuted),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
+              final refStr = r['reference']?.toString() ?? '';
+              final clientName = r['client_name']?.toString() ?? 'Client';
+              final subtitleParts = [
+                if ((r['category']?.toString() ?? '').isNotEmpty) r['category'].toString(),
+                if ((r['group']?.toString() ?? '').isNotEmpty) r['group'].toString(),
+                if ((r['date']?.toString() ?? '').isNotEmpty) r['date'].toString(),
+              ];
+              return IcareGroupedListTile(
+                leadingIcon: isNeg ? Icons.undo_rounded : Icons.payments_outlined,
+                leadingColor: isNeg ? tokens.dangerDot : tokens.brandPrimary,
+                leadingBg: isNeg ? tokens.dangerBg : tokens.brandSoftBg,
+                title: clientName,
+                subtitle: subtitleParts.join(' · '),
+                trailingAmount: formattedAmt,
+                trailingAmountColor: isNeg ? tokens.dangerText : tokens.textPrimary,
+                trailingBadge: _buildStatusPill(recStatus),
+                onTap: (details.isNotEmpty || refStr.isNotEmpty)
+                    ? () {
+                        IcareFluidMotion.lightImpactHaptic(
+                          !IcareFluidMotion.isReduced(context),
+                        );
+                        _showWithdrawalRowDetailSheet(
+                          title: clientName,
+                          amount: formattedAmt,
+                          amountColor: isNeg ? tokens.dangerText : tokens.textPrimary,
+                          status: recStatus,
+                          rows: [
+                            if ((r['client_code']?.toString() ?? '').isNotEmpty)
+                              MapEntry('Client Code', r['client_code'].toString()),
+                            if ((r['group']?.toString() ?? '').isNotEmpty)
+                              MapEntry('Group', r['group'].toString()),
+                            if ((r['category']?.toString() ?? '').isNotEmpty)
+                              MapEntry('Type', r['category'].toString()),
+                            if ((r['date']?.toString() ?? '').isNotEmpty)
+                              MapEntry('Date', r['date'].toString()),
+                            if (refStr.isNotEmpty) MapEntry('Reference', refStr),
+                            if (details.isNotEmpty) MapEntry('Details', details),
+                          ],
+                        );
+                      }
+                    : null,
               );
             }).toList(),
           );
@@ -3190,6 +3277,15 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
   Widget _buildLoanFeeDeductionsTable(List<Map<String, dynamic>> records) {
     final tokens = IcareSurfaceTokens.of(context);
     if (records.isEmpty) {
+      if (IcareSpacing.isMobile(context)) {
+        return const IcareGroupedListCard(
+          emptyState: IcareCompactEmptyState(
+            icon: Icons.percent_rounded,
+            title: 'No fee deductions found',
+          ),
+          children: [],
+        );
+      }
       return const CoEmptyStateCard(
         title: 'No Fee Deductions Found',
         message: 'No loan fee deductions found for the selected criteria.',
@@ -3207,47 +3303,43 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
         LayoutBuilder(
           builder: (context, constraints) {
             if (IcareSpacing.isMobile(context)) {
-              return Column(
+              return IcareGroupedListCard(
                 children: records.map((r) {
                   final uInt = (r['interest_deducted'] as num?)?.toDouble() ?? 0.0;
                   final uGap = (r['gap_fee_deducted'] as num?)?.toDouble() ?? 0.0;
                   final tot = (r['total_deducted'] as num?)?.toDouble() ?? 0.0;
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: IcareCard(
-                      padding: const EdgeInsets.all(12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  r['client_name']?.toString() ?? 'Client',
-                                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: tokens.textPrimary),
-                                ),
-                              ),
-                              _buildStatusPill(r['status']?.toString() ?? 'SETTLED'),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            '${r['client_code'] ?? ''} • Loan ${r['loan_ref'] ?? '-'} • ${r['date'] ?? ''}',
-                            style: coTabularStyle(fontSize: 11, fontWeight: FontWeight.w500, color: tokens.textMuted),
-                          ),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 10,
-                            runSpacing: 4,
-                            children: [
-                              Text('Interest: ${CurrencyFormatter.formatNaira(uInt)}', style: coTabularStyle(fontSize: 11, fontWeight: FontWeight.w500, color: tokens.textSecondary)),
-                              Text('Gap: ${CurrencyFormatter.formatNaira(uGap)}', style: coTabularStyle(fontSize: 11, fontWeight: FontWeight.w500, color: tokens.textSecondary)),
-                              Text('Total: ${CurrencyFormatter.formatNaira(tot)}', style: coTabularStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: tokens.textPrimary)),
-                            ],
-                          ),
+                  final clientName = r['client_name']?.toString() ?? 'Client';
+                  final statusStr = r['status']?.toString() ?? 'SETTLED';
+                  final loanRef = r['loan_ref']?.toString() ?? '-';
+                  final dateStr = r['date']?.toString() ?? '';
+                  return IcareGroupedListTile(
+                    leadingIcon: Icons.percent_rounded,
+                    leadingColor: tokens.brandPrimary,
+                    leadingBg: tokens.brandSoftBg,
+                    title: clientName,
+                    subtitle: '${r['client_code'] ?? ''} · Loan $loanRef · Int ${CurrencyFormatter.formatNaira(uInt)} · Gap ${CurrencyFormatter.formatNaira(uGap)}',
+                    trailingAmount: CurrencyFormatter.formatNaira(tot),
+                    trailingBadge: _buildStatusPill(statusStr),
+                    onTap: () {
+                      IcareFluidMotion.lightImpactHaptic(
+                        !IcareFluidMotion.isReduced(context),
+                      );
+                      _showWithdrawalRowDetailSheet(
+                        title: clientName,
+                        amount: CurrencyFormatter.formatNaira(tot),
+                        amountColor: tokens.textPrimary,
+                        status: statusStr,
+                        rows: [
+                          if ((r['client_code']?.toString() ?? '').isNotEmpty)
+                            MapEntry('Client Code', r['client_code'].toString()),
+                          MapEntry('Loan Ref', loanRef),
+                          if (dateStr.isNotEmpty) MapEntry('Date', dateStr),
+                          MapEntry('Interest Deducted', CurrencyFormatter.formatNaira(uInt)),
+                          MapEntry('Gap Fee Deducted', CurrencyFormatter.formatNaira(uGap)),
+                          MapEntry('Total Deducted', CurrencyFormatter.formatNaira(tot)),
                         ],
-                      ),
-                    ),
+                      );
+                    },
                   );
                 }).toList(),
               );
@@ -3300,6 +3392,15 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
   Widget _buildCashBankPayoutsTable(List<Map<String, dynamic>> records) {
     final tokens = IcareSurfaceTokens.of(context);
     if (records.isEmpty) {
+      if (IcareSpacing.isMobile(context)) {
+        return const IcareGroupedListCard(
+          emptyState: IcareCompactEmptyState(
+            icon: Icons.account_balance_outlined,
+            title: 'No cash or bank payouts',
+          ),
+          children: [],
+        );
+      }
       return const CoEmptyStateCard(
         title: 'No Cash or Bank Payouts',
         message: 'No cash or bank payouts found for the selected criteria.',
@@ -3310,50 +3411,43 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
     return LayoutBuilder(
       builder: (context, constraints) {
         if (IcareSpacing.isMobile(context)) {
-          return Column(
+          return IcareGroupedListCard(
             children: records.map((r) {
               final amt = (r['amount'] as num?)?.toDouble() ?? 0.0;
               final notes = _cleanRemarks(r['approval_notes']);
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: IcareCard(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              r['client_name']?.toString() ?? 'Client',
-                              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: tokens.textPrimary),
-                            ),
-                          ),
-                          Text(
-                            CurrencyFormatter.formatNaira(amt),
-                            style: coTabularStyle(fontSize: 14, fontWeight: FontWeight.w800, color: tokens.successText),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '${r['payment_type'] ?? 'Payout'} • ${r['group'] ?? '-'} • ${r['date'] ?? ''}',
-                        style: TextStyle(fontSize: 11, color: tokens.textSecondary),
-                      ),
-                      if (notes.isNotEmpty || (r['reference']?.toString() ?? '').isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          [
-                            if (notes.isNotEmpty) notes,
-                            if ((r['reference']?.toString() ?? '').isNotEmpty) 'Ref: ${r['reference']}',
-                          ].join(' • '),
-                          style: coTabularStyle(fontSize: 10.5, fontWeight: FontWeight.w500, color: tokens.textMuted),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
+              final refStr = r['reference']?.toString() ?? '';
+              final clientName = r['client_name']?.toString() ?? 'Client';
+              final payType = r['payment_type']?.toString() ?? 'Payout';
+              return IcareGroupedListTile(
+                leadingIcon: Icons.account_balance_outlined,
+                leadingColor: tokens.successDot,
+                leadingBg: tokens.successBg,
+                title: clientName,
+                subtitle: '$payType · ${r['group'] ?? '-'} · ${r['date'] ?? ''}',
+                trailingAmount: CurrencyFormatter.formatNaira(amt),
+                trailingAmountColor: tokens.successText,
+                onTap: (notes.isNotEmpty || refStr.isNotEmpty)
+                    ? () {
+                        IcareFluidMotion.lightImpactHaptic(
+                          !IcareFluidMotion.isReduced(context),
+                        );
+                        _showWithdrawalRowDetailSheet(
+                          title: clientName,
+                          amount: CurrencyFormatter.formatNaira(amt),
+                          amountColor: tokens.successText,
+                          status: payType,
+                          rows: [
+                            if ((r['group']?.toString() ?? '').isNotEmpty)
+                              MapEntry('Group', r['group'].toString()),
+                            MapEntry('Payment Type', payType),
+                            if ((r['date']?.toString() ?? '').isNotEmpty)
+                              MapEntry('Date', r['date'].toString()),
+                            if (refStr.isNotEmpty) MapEntry('Reference', refStr),
+                            if (notes.isNotEmpty) MapEntry('Approval Notes', notes),
+                          ],
+                        );
+                      }
+                    : null,
               );
             }).toList(),
           );
@@ -3404,6 +3498,128 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
           }).toList(),
         );
       },
+    );
+  }
+
+  Future<void> _showWithdrawalRowDetailSheet({
+    required String title,
+    required String amount,
+    required Color amountColor,
+    required String status,
+    required List<MapEntry<String, String>> rows,
+  }) {
+    final tokens = IcareSurfaceTokens.of(context);
+    return showIcareAdaptiveSheet<void>(
+      context: context,
+      mobileHeightFactor: 0.65,
+      peekHeightFactor: 0.5,
+      fitContent: true,
+      builder: (sheetCtx, isDialog) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            isDialog ? 24 : 16,
+            isDialog ? 20 : 10,
+            isDialog ? 24 : 16,
+            MediaQuery.of(sheetCtx).viewInsets.bottom + 16,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!isDialog)
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 14),
+                      decoration: BoxDecoration(
+                        color: tokens.borderSubtle,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                  ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: IcareTypography.sheetTitleMobile
+                            .copyWith(color: tokens.textPrimary),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    _buildStatusPill(status),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  amount,
+                  style: coTabularStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    color: amountColor,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: tokens.surfaceHover,
+                    borderRadius: BorderRadius.circular(IcareSpacing.radiusInputMobile),
+                  ),
+                  child: Column(
+                    children: rows
+                        .map(
+                          (entry) => Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                SizedBox(
+                                  width: 108,
+                                  child: Text(
+                                    entry.key,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: tokens.textMuted,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Text(
+                                    entry.value,
+                                    textAlign: TextAlign.right,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: tokens.textPrimary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                OutlinedButton(
+                  onPressed: () => Navigator.of(sheetCtx).pop(),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(44),
+                  ),
+                  child: const Text('Close'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -3540,18 +3756,29 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
     required VoidCallback onChangeDate,
   }) {
     final tokens = IcareSurfaceTokens.of(context);
+    final isMobile = IcareSpacing.isMobile(context);
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: EdgeInsets.symmetric(
+        horizontal: isMobile ? 12 : 12,
+        vertical: isMobile ? 10 : 8,
+      ),
       decoration: BoxDecoration(
         color: tokens.surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: tokens.borderSubtle),
+        borderRadius: BorderRadius.circular(
+          isMobile ? IcareSpacing.radiusCardMobile : 10,
+        ),
+        border: Border.all(
+          color: isMobile
+              ? tokens.borderSubtle.withValues(alpha: 0.7)
+              : tokens.borderSubtle,
+          width: isMobile ? 0.75 : 1,
+        ),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: tokens.isDark ? 0.16 : 0.02),
-            blurRadius: 4,
+            blurRadius: isMobile ? 8 : 4,
             offset: const Offset(0, 1),
           ),
         ],
@@ -3560,14 +3787,14 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
         builder: (context, constraints) {
           final isNarrow = IcareSpacing.isMobile(context);
           final titleRow = Row(
-            mainAxisSize: MainAxisSize.min,
+            mainAxisSize: isNarrow ? MainAxisSize.max : MainAxisSize.min,
             children: [
               Container(
-                width: 32,
-                height: 32,
+                width: isNarrow ? 34 : 32,
+                height: isNarrow ? 34 : 32,
                 decoration: BoxDecoration(
                   color: tokens.brandPrimaryDark,
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: BorderRadius.circular(isNarrow ? 10 : 6),
                 ),
                 alignment: Alignment.center,
                 child: const Icon(Icons.account_balance_wallet_rounded, size: 16, color: Colors.white),
@@ -3579,22 +3806,26 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      'Withdrawal Operations',
+                      isNarrow ? 'Withdrawals' : 'Withdrawal Operations',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
+                        fontSize: isNarrow ? 14.5 : 15,
+                        fontWeight: FontWeight.w800,
                         color: tokens.textPrimary,
                       ),
-                      softWrap: true,
                     ),
                     Text(
-                      isManager ? 'Branch Manager Mode' : 'Credit Officer Request Mode',
+                      isNarrow
+                          ? (isManager ? 'BM Mode' : 'CO Request')
+                          : (isManager ? 'Branch Manager Mode' : 'Credit Officer Request Mode'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 11,
                         color: isManager ? tokens.successText : tokens.infoText,
                         fontWeight: FontWeight.w600,
                       ),
-                      softWrap: true,
                     ),
                   ],
                 ),
@@ -3603,14 +3834,24 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
           );
 
           final dateCapsule = InkWell(
-            onTap: onChangeDate,
-            borderRadius: BorderRadius.circular(6),
+            onTap: () {
+              if (isNarrow) {
+                IcareFluidMotion.lightImpactHaptic(
+                  !IcareFluidMotion.isReduced(context),
+                );
+              }
+              onChangeDate();
+            },
+            borderRadius: BorderRadius.circular(isNarrow ? 999 : 6),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              padding: EdgeInsets.symmetric(
+                horizontal: isNarrow ? 10 : 8,
+                vertical: isNarrow ? 6 : 4,
+              ),
               decoration: BoxDecoration(
-                color: tokens.surfaceSubtle,
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: tokens.borderStrong),
+                color: isNarrow ? tokens.surfaceHover : tokens.surfaceSubtle,
+                borderRadius: BorderRadius.circular(isNarrow ? 999 : 6),
+                border: isNarrow ? null : Border.all(color: tokens.borderStrong),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -3618,10 +3859,10 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
                   Icon(Icons.calendar_today_rounded, size: 12, color: tokens.textSecondary),
                   const SizedBox(width: 5),
                   Text(
-                    DateFormat('dd MMM yyyy').format(opDate),
+                    DateFormat(isNarrow ? 'dd MMM' : 'dd MMM yyyy').format(opDate),
                     style: coTabularStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
                       color: tokens.textSecondary,
                     ),
                   ),
@@ -3631,6 +3872,29 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
               ),
             ),
           );
+
+          if (isNarrow) {
+            return Row(
+              children: [
+                Expanded(child: titleRow),
+                const SizedBox(width: 6),
+                dateCapsule,
+                IconButton(
+                  tooltip: 'Refresh',
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                  padding: EdgeInsets.zero,
+                  onPressed: () {
+                    IcareFluidMotion.lightImpactHaptic(
+                      !IcareFluidMotion.isReduced(context),
+                    );
+                    _invalidateAfterWithdrawalMutation();
+                  },
+                  icon: Icon(Icons.refresh_rounded, size: 19, color: tokens.textSecondary),
+                ),
+              ],
+            );
+          }
 
           final actionBar = Wrap(
             spacing: 8,
@@ -3663,17 +3927,6 @@ class _WithdrawalOperationsScreenState extends ConsumerState<WithdrawalOperation
               ),
             ],
           );
-
-          if (isNarrow) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                titleRow,
-                const SizedBox(height: 6),
-                actionBar,
-              ],
-            );
-          }
 
           return Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,

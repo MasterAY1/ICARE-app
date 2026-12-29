@@ -204,6 +204,7 @@ class BankFundingInCreateRequest(BaseModel):
     reason: str
     reference: Optional[str] = None
     bank_account_code: Optional[str] = None
+    idempotency_key: Optional[str] = None
 
 
 class BranchBankWithdrawalCreateRequest(BaseModel):
@@ -215,11 +216,13 @@ class BranchBankWithdrawalCreateRequest(BaseModel):
     reference: Optional[str] = None
     sub_account_code: Optional[str] = None
     bank_account_code: Optional[str] = None
+    idempotency_key: Optional[str] = None
 
 
 class TreasuryRequestReviewRequest(BaseModel):
     request_id: str
     notes: Optional[str] = None
+    idempotency_key: Optional[str] = None
 
 
 class MasterCashbookManualInputsRequest(BaseModel):
@@ -261,6 +264,7 @@ class EodCloseRequest(BaseModel):
     branch_id: Optional[str] = None
     reason_tag: Optional[str] = None
     notes: Optional[str] = None
+    idempotency_key: Optional[str] = None
 
 
 class MonthlyLedgerRow(BaseModel):
@@ -328,8 +332,10 @@ class MonthlyLedgerResponse(BaseModel):
 
 class ReversalActionRequest(BaseModel):
     request_id: str
+    idempotency_key: Optional[str] = None
 
 
 class TreasuryReversalRequestInput(BaseModel):
     transaction_id: str
     reason: str
+    idempotency_key: Optional[str] = None

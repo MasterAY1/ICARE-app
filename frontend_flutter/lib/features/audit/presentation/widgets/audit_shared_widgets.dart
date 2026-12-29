@@ -4,10 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/errors/app_error_formatter.dart';
 import '../../../../core/theme/icare_motion.dart';
+import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
+import '../../../../core/theme/icare_typography.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_data_table.dart';
+import '../../../../core/widgets/icare_fintech_mobile_widgets.dart';
+import '../../../../core/widgets/icare_grouped_list_card.dart';
 import '../../../../core/widgets/icare_metric_card.dart';
 import '../../../../core/widgets/icare_status_badge.dart';
 import '../../../shared/utils/file_download_helper.dart';
@@ -113,6 +117,15 @@ Widget buildAuditErrorCard(
 }
 
 Widget buildAuditEmptyCard(BuildContext context, String message) {
+  if (IcareSpacing.isMobile(context)) {
+    return IcareGroupedListCard(
+      emptyState: IcareCompactEmptyState(
+        icon: Icons.inbox_outlined,
+        title: message,
+      ),
+      children: const [],
+    );
+  }
   final tokens = IcareSurfaceTokens.of(context);
   return IcareCard(
     padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 20),
@@ -135,7 +148,8 @@ Widget buildAuditKpiGrid(List<AuditKpiItem> items) {
   return LayoutBuilder(
     builder: (context, constraints) {
       final width = constraints.maxWidth;
-      if (width >= 960 && items.length <= 5) {
+      final isMobile = IcareSpacing.isMobile(context);
+      if (!isMobile && width >= 960 && items.length <= 5) {
         return Row(
           children: [
             for (var i = 0; i < items.length; i++) ...[
@@ -155,14 +169,15 @@ Widget buildAuditKpiGrid(List<AuditKpiItem> items) {
           ],
         );
       }
-      final cols = width >= 660 ? 3 : (width >= 420 ? 2 : 1);
-      final cardW = (width - (10 * (cols - 1))) / cols;
+      final cols = isMobile ? 2 : (width >= 660 ? 3 : 2);
+      final gap = isMobile ? 8.0 : 10.0;
+      final cardW = (width - (gap * (cols - 1))) / cols;
       return Wrap(
-        spacing: 10,
-        runSpacing: 10,
+        spacing: gap,
+        runSpacing: gap,
         children: items.map((item) {
           return SizedBox(
-            width: cardW,
+            width: cardW > 0 ? cardW : width,
             child: IcareMetricCard(
               label: item.label,
               value: item.value,
@@ -187,6 +202,16 @@ InputDecoration auditInputDecoration(
   Widget? suffixIcon,
 }) {
   final tokens = IcareSurfaceTokens.of(context);
+  final isMobile = IcareSpacing.isMobile(context);
+  final radius = isMobile
+      ? IcareSpacing.roundedInputMobile
+      : BorderRadius.circular(8);
+  final restingBorder = BorderSide(
+    color: isMobile
+        ? tokens.borderSubtle.withValues(alpha: 0.9)
+        : tokens.borderStrong,
+    width: isMobile ? 0.8 : 1.0,
+  );
   return InputDecoration(
     labelText: label,
     hintText: hint,
@@ -195,18 +220,21 @@ InputDecoration auditInputDecoration(
     isDense: true,
     hintStyle: TextStyle(fontSize: 12.5, color: tokens.textLight),
     filled: true,
-    fillColor: tokens.surfaceSubtle,
-    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+    fillColor: isMobile ? tokens.surfaceHover : tokens.surfaceSubtle,
+    contentPadding: EdgeInsets.symmetric(
+      horizontal: isMobile ? 14 : 10,
+      vertical: isMobile ? 13 : 11,
+    ),
     border: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(8),
-      borderSide: BorderSide(color: tokens.borderStrong),
+      borderRadius: radius,
+      borderSide: restingBorder,
     ),
     enabledBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(8),
-      borderSide: BorderSide(color: tokens.borderStrong),
+      borderRadius: radius,
+      borderSide: restingBorder,
     ),
     focusedBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: radius,
       borderSide: BorderSide(color: tokens.brandPrimary, width: 1.5),
     ),
   );
@@ -219,6 +247,7 @@ Widget buildAuditDatePicker(
   required ValueChanged<DateTime> onChanged,
 }) {
   final tokens = IcareSurfaceTokens.of(context);
+  final isMobile = IcareSpacing.isMobile(context);
   return InkWell(
     onTap: () async {
       final picked = await showDatePicker(
@@ -229,7 +258,9 @@ Widget buildAuditDatePicker(
       );
       if (picked != null) onChanged(picked);
     },
-    borderRadius: BorderRadius.circular(8),
+    borderRadius: isMobile
+        ? IcareSpacing.roundedInputMobile
+        : BorderRadius.circular(8),
     child: InputDecorator(
       decoration: auditInputDecoration(
         context,
@@ -265,7 +296,11 @@ Widget buildAuditDropdown(
         .map(
           (i) => DropdownMenuItem(
             value: i,
-            child: Text(i, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+            child: Text(
+              i,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12.5),
+            ),
           ),
         )
         .toList(),
@@ -312,75 +347,244 @@ Widget buildAuditFilterCard(
   required bool showCardView,
   required ValueChanged<bool> onToggleView,
 }) {
-  final tokens = IcareSurfaceTokens.of(context);
-  final now = DateTime.now();
+  return _AuditFilterCard(
+    onDateQuickSelect: onDateQuickSelect,
+    showCardView: showCardView,
+    onToggleView: onToggleView,
+    child: child,
+  );
+}
 
-  Widget presetChip(String label, VoidCallback onTap) {
-    return ActionChip(
-      label: Text(label),
-      onPressed: onTap,
-      backgroundColor: tokens.surfaceSubtle,
-      side: BorderSide(color: tokens.borderSubtle),
-      labelStyle: TextStyle(
-        fontSize: 11.5,
-        fontWeight: FontWeight.w600,
-        color: tokens.textSecondary,
+class _AuditFilterCard extends StatefulWidget {
+  final Widget child;
+  final void Function(DateTime from, DateTime to)? onDateQuickSelect;
+  final bool showCardView;
+  final ValueChanged<bool> onToggleView;
+
+  const _AuditFilterCard({
+    required this.child,
+    required this.onDateQuickSelect,
+    required this.showCardView,
+    required this.onToggleView,
+  });
+
+  @override
+  State<_AuditFilterCard> createState() => _AuditFilterCardState();
+}
+
+class _AuditFilterCardState extends State<_AuditFilterCard> {
+  bool _expandedOnMobile = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = IcareSurfaceTokens.of(context);
+    final isMobile = IcareSpacing.isMobile(context);
+    final now = DateTime.now();
+
+    Widget presetChip(String label, VoidCallback onTap) {
+      return ActionChip(
+        label: Text(label),
+        onPressed: () {
+          IcareFluidMotion.lightImpactHaptic(!IcareFluidMotion.isReduced(context));
+          onTap();
+        },
+        backgroundColor: isMobile ? tokens.surfaceHover : tokens.surfaceSubtle,
+        side: BorderSide(
+          color: isMobile
+              ? tokens.borderSubtle.withValues(alpha: 0.65)
+              : tokens.borderSubtle,
+        ),
+        shape: isMobile
+            ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(999))
+            : null,
+        labelStyle: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w600,
+          color: tokens.textSecondary,
+        ),
+      );
+    }
+
+    if (isMobile) {
+      return IcareCard(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                if (widget.onDateQuickSelect != null)
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          presetChip(
+                            'Today',
+                            () => widget.onDateQuickSelect!(now, now),
+                          ),
+                          const SizedBox(width: 6),
+                          presetChip(
+                            '7 Days',
+                            () => widget.onDateQuickSelect!(
+                              now.subtract(const Duration(days: 7)),
+                              now,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          presetChip(
+                            'This Month',
+                            () => widget.onDateQuickSelect!(
+                              DateTime(now.year, now.month, 1),
+                              now,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          presetChip(
+                            '90 Days',
+                            () => widget.onDateQuickSelect!(
+                              now.subtract(const Duration(days: 90)),
+                              now,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else
+                  const Spacer(),
+                const SizedBox(width: 8),
+                InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () {
+                    IcareFluidMotion.lightImpactHaptic(
+                      !IcareFluidMotion.isReduced(context),
+                    );
+                    setState(() => _expandedOnMobile = !_expandedOnMobile);
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _expandedOnMobile
+                          ? tokens.brandSoftBg
+                          : tokens.surfaceHover,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: _expandedOnMobile
+                            ? tokens.brandPrimary.withValues(alpha: 0.45)
+                            : tokens.borderSubtle.withValues(alpha: 0.7),
+                        width: 0.8,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _expandedOnMobile
+                              ? Icons.expand_less_rounded
+                              : Icons.tune_rounded,
+                          size: 15,
+                          color: _expandedOnMobile
+                              ? tokens.brandPrimary
+                              : tokens.textSecondary,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          'Filters',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: _expandedOnMobile
+                                ? tokens.brandPrimary
+                                : tokens.textPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (_expandedOnMobile) ...[
+              const SizedBox(height: 12),
+              Divider(
+                height: 0.5,
+                thickness: 0.5,
+                color: tokens.borderSubtle.withValues(alpha: 0.75),
+              ),
+              const SizedBox(height: 12),
+              widget.child,
+            ],
+          ],
+        ),
+      );
+    }
+
+    return IcareCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          widget.child,
+          if (widget.onDateQuickSelect != null) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  'Presets:',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.textMuted,
+                  ),
+                ),
+                presetChip('Today', () => widget.onDateQuickSelect!(now, now)),
+                presetChip(
+                  '7 Days',
+                  () => widget.onDateQuickSelect!(
+                    now.subtract(const Duration(days: 7)),
+                    now,
+                  ),
+                ),
+                presetChip(
+                  'This Month',
+                  () => widget.onDateQuickSelect!(
+                    DateTime(now.year, now.month, 1),
+                    now,
+                  ),
+                ),
+                presetChip(
+                  '90 Days',
+                  () => widget.onDateQuickSelect!(
+                    now.subtract(const Duration(days: 90)),
+                    now,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  label: Text(widget.showCardView ? 'Card View' : 'Table View'),
+                  avatar: Icon(
+                    widget.showCardView
+                        ? Icons.view_agenda_outlined
+                        : Icons.table_chart_outlined,
+                    size: 14,
+                  ),
+                  selected: widget.showCardView,
+                  onSelected: (v) => widget.onToggleView(!widget.showCardView),
+                ),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }
-
-  return IcareCard(
-    padding: const EdgeInsets.all(14),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        child,
-        if (onDateQuickSelect != null) ...[
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                'Presets:',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: tokens.textMuted,
-                ),
-              ),
-              presetChip('Today', () => onDateQuickSelect(now, now)),
-              presetChip(
-                '7 Days',
-                () => onDateQuickSelect(now.subtract(const Duration(days: 7)), now),
-              ),
-              presetChip(
-                'This Month',
-                () => onDateQuickSelect(DateTime(now.year, now.month, 1), now),
-              ),
-              presetChip(
-                '90 Days',
-                () => onDateQuickSelect(now.subtract(const Duration(days: 90)), now),
-              ),
-              const SizedBox(width: 8),
-              ChoiceChip(
-                label: Text(showCardView ? 'Card View' : 'Table View'),
-                avatar: Icon(
-                  showCardView
-                      ? Icons.view_agenda_outlined
-                      : Icons.table_chart_outlined,
-                  size: 14,
-                ),
-                selected: showCardView,
-                onSelected: (v) => onToggleView(!showCardView),
-              ),
-            ],
-          ),
-        ],
-      ],
-    ),
-  );
 }
 
 bool _isCurrencyColumn(String col) {
@@ -423,12 +627,13 @@ Widget buildAuditDataDisplay(
 
   return LayoutBuilder(
     builder: (context, constraints) {
-      final isMobile = constraints.maxWidth < 740;
+      final isMobile = IcareSpacing.isMobile(context);
       final useCards = forceCardView || isMobile;
       final tokens = IcareSurfaceTokens.of(context);
 
       if (useCards) {
-        return Column(
+        return IcareGroupedListCard(
+          dividerIndent: 64,
           children: records.map((r) {
             final primaryCol = columns.isNotEmpty ? columns.first : 'Record';
             final secondCol = columns.length > 1 ? columns[1] : '';
@@ -437,102 +642,53 @@ Widget buildAuditDataDisplay(
               (c) => _isCurrencyColumn(c) && r[c] != null,
               orElse: () => '',
             );
+            final primaryStr = formatAuditCellValue(primaryCol, r[primaryCol]);
+            final secondStr = secondCol.isNotEmpty
+                ? formatAuditCellValue(secondCol, r[secondCol])
+                : '';
+            final title = secondStr.isNotEmpty && secondStr != '-'
+                ? (primaryCol.toLowerCase().contains('date') ||
+                        primaryCol.toLowerCase().contains('timestamp')
+                    ? secondStr
+                    : '$primaryStr · $secondStr')
+                : primaryStr;
 
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: IcareCard(
-                padding: const EdgeInsets.all(14),
-                onTap: () => showAuditRowInspectorSheet(context, r, columns),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            '${formatAuditCellValue(primaryCol, r[primaryCol])}${secondCol.isNotEmpty ? ' • ${formatAuditCellValue(secondCol, r[secondCol])}' : ''}',
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: tokens.textPrimary,
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        if (statusVal != null && statusVal.isNotEmpty) ...[
-                          const SizedBox(width: 8),
-                          IcareStatusBadge.fromStatus(statusVal),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 6,
-                      children: columns
-                          .where((c) =>
-                              c != primaryCol &&
-                              c != secondCol &&
-                              c != 'Status' &&
-                              c != 'status')
-                          .take(5)
-                          .map((c) {
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              c.toUpperCase(),
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w600,
-                                color: tokens.textMuted,
-                              ),
-                            ),
-                            Text(
-                              formatAuditCellValue(c, r[c]),
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: c == amountKey
-                                    ? FontWeight.w800
-                                    : FontWeight.w600,
-                                color: c == amountKey
-                                    ? tokens.brandPrimary
-                                    : tokens.textSecondary,
-                                fontFeatures: _isCurrencyColumn(c)
-                                    ? const [FontFeature.tabularFigures()]
-                                    : null,
-                              ),
-                            ),
-                          ],
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        Text(
-                          'Tap to inspect',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: tokens.brandPrimary,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Icon(
-                          Icons.arrow_forward_ios_rounded,
-                          size: 11,
-                          color: tokens.brandPrimary,
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
+            final metaParts = <String>[];
+            for (final c in columns) {
+              if (c == primaryCol ||
+                  c == secondCol ||
+                  c == amountKey ||
+                  c == 'Status' ||
+                  c == 'status') {
+                continue;
+              }
+              final v = formatAuditCellValue(c, r[c]);
+              if (v != '-') metaParts.add(v);
+              if (metaParts.length >= 3) break;
+            }
+            if (primaryCol.toLowerCase().contains('date') ||
+                primaryCol.toLowerCase().contains('timestamp')) {
+              if (primaryStr != '-') metaParts.insert(0, primaryStr);
+            }
+
+            return IcareGroupedListTile(
+              leadingIcon: Icons.receipt_long_outlined,
+              leadingColor: tokens.brandPrimary,
+              leadingBg: tokens.brandSoftBg,
+              title: title,
+              subtitle: metaParts.isNotEmpty ? metaParts.join(' · ') : null,
+              trailingAmount: amountKey.isNotEmpty
+                  ? formatAuditCellValue(amountKey, r[amountKey])
+                  : null,
+              trailingBadge: statusVal != null && statusVal.isNotEmpty
+                  ? IcareStatusBadge.fromStatus(statusVal)
+                  : null,
+              onTap: () {
+                IcareFluidMotion.lightImpactHaptic(
+                  !IcareFluidMotion.isReduced(context),
+                );
+                showAuditRowInspectorSheet(context, r, columns);
+              },
             );
           }).toList(),
         );
@@ -583,7 +739,8 @@ Widget buildAuditDataDisplay(
                     size: 18,
                     color: tokens.brandPrimary,
                   ),
-                  onPressed: () => showAuditRowInspectorSheet(context, r, columns),
+                  onPressed: () =>
+                      showAuditRowInspectorSheet(context, r, columns),
                 ),
               ),
             ],
@@ -602,6 +759,7 @@ Future<void> showAuditRowInspectorSheet(
   bool showRaw = false;
   await showIcareAdaptiveSheet<void>(
     context: context,
+    mobileBreakpoint: IcareSpacing.breakpointMobile,
     builder: (sheetCtx, isDialog) {
       return StatefulBuilder(
         builder: (sheetCtx, setSheetState) {
@@ -623,115 +781,196 @@ Future<void> showAuditRowInspectorSheet(
           }
 
           return Material(
-            color: Colors.transparent,
-            child: Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: tokens.surfaceElevated,
-                borderRadius: isDialog
-                    ? BorderRadius.circular(16)
-                    : const BorderRadius.vertical(top: Radius.circular(18)),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              child: SingleChildScrollView(
+            color: tokens.surfaceElevated,
+            borderRadius: isDialog
+                ? BorderRadius.circular(16)
+                : const BorderRadius.vertical(top: Radius.circular(20)),
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: EdgeInsets.only(
+                  bottom: MediaQuery.of(sheetCtx).viewInsets.bottom,
+                ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Row(
-                      children: [
-                        Icon(Icons.fact_check_outlined,
-                            size: 20, color: tokens.brandPrimary),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Transaction Record Inspector',
-                            style: TextStyle(
-                              fontSize: 16.5,
-                              fontWeight: FontWeight.w800,
-                              color: tokens.textPrimary,
-                            ),
+                    if (!isDialog) ...[
+                      const SizedBox(height: 10),
+                      Center(
+                        child: Container(
+                          width: 36,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: tokens.borderStrong.withValues(alpha: 0.6),
+                            borderRadius: BorderRadius.circular(999),
                           ),
                         ),
-                        IconButton(
-                          icon: const Icon(Icons.close),
-                          onPressed: () => Navigator.of(sheetCtx).pop(),
-                        ),
-                      ],
+                      ),
+                    ],
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        isDialog ? 20 : 16,
+                        isDialog ? 16 : 12,
+                        8,
+                        8,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.fact_check_outlined,
+                            size: 20,
+                            color: tokens.brandPrimary,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              isDialog
+                                  ? 'Transaction Record Inspector'
+                                  : 'Record Inspector',
+                              style: (isDialog
+                                      ? const TextStyle(
+                                          fontSize: 16.5,
+                                          fontWeight: FontWeight.w800,
+                                        )
+                                      : IcareTypography.sheetTitleMobile)
+                                  .copyWith(color: tokens.textPrimary),
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.close),
+                            onPressed: () => Navigator.of(sheetCtx).pop(),
+                          ),
+                        ],
+                      ),
                     ),
-                    Divider(color: tokens.borderSubtle, height: 22),
-                    ...displayEntries.map((entry) {
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 5),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                    Divider(color: tokens.borderSubtle, height: 1),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        padding: EdgeInsets.fromLTRB(
+                          isDialog ? 20 : 16,
+                          14,
+                          isDialog ? 20 : 16,
+                          12,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            SizedBox(
-                              width: 140,
-                              child: Text(
-                                entry.key,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: tokens.textMuted,
-                                ),
-                              ),
-                            ),
-                            Expanded(
-                              child: entry.key.toLowerCase() == 'status'
-                                  ? Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: IcareStatusBadge.fromStatus(
-                                          entry.value),
-                                    )
-                                  : Text(
-                                      entry.value,
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                        color: tokens.textPrimary,
+                            IcareGroupedListCard(
+                              children: displayEntries.map((entry) {
+                                final isCurrency = _isCurrencyColumn(entry.key);
+                                return Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 11,
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Expanded(
+                                        flex: 4,
+                                        child: Text(
+                                          entry.key,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: tokens.textMuted,
+                                          ),
+                                        ),
                                       ),
-                                    ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        flex: 6,
+                                        child: entry.key.toLowerCase() ==
+                                                'status'
+                                            ? Align(
+                                                alignment:
+                                                    Alignment.centerRight,
+                                                child:
+                                                    IcareStatusBadge.fromStatus(
+                                                  entry.value,
+                                                ),
+                                              )
+                                            : Text(
+                                                entry.value,
+                                                textAlign: TextAlign.right,
+                                                style: TextStyle(
+                                                  fontSize: 13,
+                                                  fontWeight: isCurrency
+                                                      ? FontWeight.w800
+                                                      : FontWeight.w600,
+                                                  color: tokens.textPrimary,
+                                                  fontFeatures: isCurrency
+                                                      ? const [
+                                                          FontFeature
+                                                              .tabularFigures()
+                                                        ]
+                                                      : null,
+                                                ),
+                                              ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }).toList(),
                             ),
+                            if (row['_raw_record'] is Map) ...[
+                              const SizedBox(height: 12),
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: Text(
+                                  'Show Underlying Record Snapshot',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: tokens.textSecondary,
+                                  ),
+                                ),
+                                value: showRaw,
+                                onChanged: (v) =>
+                                    setSheetState(() => showRaw = v),
+                              ),
+                              if (showRaw)
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: tokens.surfaceSubtle,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border:
+                                        Border.all(color: tokens.borderSubtle),
+                                  ),
+                                  child: SelectableText(
+                                    const JsonEncoder.withIndent('  ')
+                                        .convert(row['_raw_record']),
+                                    style: TextStyle(
+                                      fontFamily: 'JetBrains Mono',
+                                      fontSize: 11,
+                                      color: tokens.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ],
                         ),
-                      );
-                    }),
-                    if (row['_raw_record'] is Map) ...[
-                      const SizedBox(height: 12),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(
-                          'Show Underlying Record Snapshot',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: tokens.textSecondary,
-                          ),
-                        ),
-                        value: showRaw,
-                        onChanged: (v) => setSheetState(() => showRaw = v),
                       ),
-                      if (showRaw)
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: tokens.surfaceSubtle,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: tokens.borderSubtle),
-                          ),
-                          child: SelectableText(
-                            const JsonEncoder.withIndent('  ')
-                                .convert(row['_raw_record']),
-                            style: TextStyle(
-                              fontFamily: 'JetBrains Mono',
-                              fontSize: 11,
-                              color: tokens.textSecondary,
+                    ),
+                    if (!isDialog)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                        child: SizedBox(
+                          height: 46,
+                          child: FilledButton(
+                            onPressed: () => Navigator.of(sheetCtx).pop(),
+                            child: const Text(
+                              'Close',
+                              style: TextStyle(fontWeight: FontWeight.w700),
                             ),
                           ),
                         ),
-                    ],
+                      ),
                   ],
                 ),
               ),

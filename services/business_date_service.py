@@ -12,9 +12,10 @@ import holidays
 def get_nigerian_holidays(years=None):
     """
     Authoritative Nigerian public holiday provider with operational calendar overrides.
-    Purges unobserved estimated lunar dates where MFI business operations are active.
+    Disables automatic observed substitute holidays (Admin locks branches manually when needed)
+    and purges unobserved estimated lunar dates where MFI business operations are active.
     """
-    h = holidays.NG(years=years) if years else holidays.Nigeria()
+    h = holidays.NG(years=years, observed=False) if years else holidays.Nigeria(observed=False)
     unobserved_estimated_holidays = [
         date(2026, 8, 26),  # Id el Maulud (estimated) - Active business day per MFI operations
     ]
@@ -252,6 +253,46 @@ class BusinessDateService:
         cls._operational_cache[cache_key] = res
         return res
 
+    @classmethod
+    def can_execute_eod_close(cls, uow: UnitOfWork, branch_name_or_id: str, target_date: date) -> tuple[bool, str, bool]:
+        """
+        Determines whether Branch Manager EOD Day Close (or Catch-Up Day Close) may execute
+        for target_date. Returns (allowed: bool, reason: str, already_closed: bool).
+
+        Unlike is_operational_open(), past working days (target_date < today_wat) remain
+        eligible for Catch-Up Day Close even if today_wat is a weekend, public holiday, or
+        branch closure.
+        """
+        if not target_date:
+            return (False, "Invalid target date", False)
+
+        target_d = target_date.date() if hasattr(target_date, "date") and not isinstance(target_date, date) else target_date
+        today_wat = cls.get_nigeria_today()
+
+        if target_d > today_wat:
+            return (False, f"Future operational date ({target_d.isoformat()}) cannot be closed before {today_wat.isoformat()}", False)
+
+        closures = cls.get_branch_closures(uow, branch_name_or_id) if (uow and branch_name_or_id) else []
+        is_work, work_reason = cls.is_working_day(target_d, custom_closures=closures)
+        if not is_work:
+            return (False, work_reason, False)
+
+        if branch_name_or_id:
+            if cls.is_date_closed(uow, branch_name_or_id, target_d):
+                return (False, f"Business day {target_d.isoformat()} has already been closed by Branch Manager", True)
+
+            try:
+                target_str = target_d.isoformat()
+                b_id = cls._resolve_branch_id(uow, branch_name_or_id)
+                if b_id:
+                    res_al = uow.client.table("area_eod_confirmations").select("status").eq("branch_id", b_id).eq("closure_date", target_str).execute()
+                    if res_al.data and res_al.data[0].get("status") == "AREA_LOCKED":
+                        return (False, f"Operations for {target_str} are sealed and locked under Area Manager regional lock.", True)
+            except Exception:
+                pass
+
+        return (True, "Eligible for EOD Day Close", False)
+
     @staticmethod
     def get_next_working_day(target_date: date, custom_closures: Optional[list] = None) -> date:
         """
@@ -398,7 +439,8 @@ class BusinessDateService:
                 inf = float(row.get("total_inflows") or 0.0)
                 out = float(row.get("total_outflows") or 0.0)
                 cls_bal = float(row.get("closing_balance") or 0.0)
-                if abs(op) < 0.01 and abs(inf) < 0.01 and abs(out) < 0.01 and abs(cls_bal) < 0.01:
+                day_inflows = inf - op
+                if abs(day_inflows) < 0.01 and abs(out) < 0.01:
                     continue
 
                 unclosed.append({
@@ -584,7 +626,7 @@ class BusinessDateService:
                 else None
             )
 
-            if not next_row:
+            if not next_row and next_date >= today_wat:
                 uow.client.table("master_cashbook").upsert({
                     "date": next_date_str,
                     "branch_id": branch_id,
@@ -595,7 +637,7 @@ class BusinessDateService:
                     "status": "Open",
                     "version": 1
                 }, on_conflict="date,branch_id").execute()
-            elif posting_date >= today_wat and str(next_row.get("status") or "") not in ("Closed", "Verified"):
+            elif next_row and posting_date >= today_wat and str(next_row.get("status") or "") not in ("Closed", "Verified"):
                 from services.master_cashbook_projection_builder import MasterCashbookProjectionBuilder
                 MasterCashbookProjectionBuilder.rebuild_master_projection(uow, branch_id, next_date)
 

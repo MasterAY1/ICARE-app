@@ -22,6 +22,7 @@ import '../../../core/utils/par_health_utils.dart';
 import '../../../core/offline/connectivity_service.dart';
 import '../../../core/offline/offline_database_service.dart';
 import '../../../core/offline/offline_sync_manager.dart';
+import '../../../core/auth/auth_controller.dart';
 import '../data/datasources/co_api_service.dart';
 import '../data/models/co_dashboard_models.dart';
 import '../../shared/presentation/co_app_scaffold.dart';
@@ -35,16 +36,22 @@ CoDashboardData _markOfflineSnapshot(Map<String, dynamic> cached) {
 }
 
 final coDashboardProvider = FutureProvider.autoDispose<CoDashboardData>((ref) async {
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(coApiServiceProvider);
   final isOnline = ref.watch(isOnlineProvider);
   final dbService = ref.watch(offlineDatabaseServiceProvider);
   final syncMgr = ref.watch(offlineSyncManagerProvider);
+  final todayIso = DateFormat('yyyy-MM-dd').format(DateTime.now());
 
-  // 1. If currently offline, attempt to load cached dashboard immediately
+  // 1. If currently offline, load cached dashboard only if snapshot matches today
   if (!isOnline) {
     final cached = await dbService.getCachedDashboardData(role: 'co');
     if (cached != null) {
-      return _markOfflineSnapshot(cached);
+      final wel = cached['welcome'];
+      final cachedDate = (wel is Map ? wel['date_iso'] : null)?.toString().trim() ?? '';
+      if (cachedDate == todayIso) {
+        return _markOfflineSnapshot(cached);
+      }
     }
   }
 

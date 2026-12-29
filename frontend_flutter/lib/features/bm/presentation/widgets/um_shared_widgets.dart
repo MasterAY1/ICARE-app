@@ -4,10 +4,32 @@ import '../../../../core/errors/app_error_formatter.dart';
 import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/widgets/icare_card.dart';
+import '../../../../core/widgets/icare_fintech_mobile_widgets.dart';
+import '../../../../core/widgets/icare_grouped_list_card.dart';
 import '../../../../core/widgets/icare_status_badge.dart';
 import '../../data/models/user_management_models.dart';
 
 typedef UmFlashCallback = void Function(String message, {bool isError});
+
+Widget buildUmEmptyState(
+  BuildContext context, {
+  required String mobileTitle,
+  required String desktopMessage,
+  IconData icon = Icons.inbox_outlined,
+  Widget? action,
+}) {
+  if (IcareSpacing.isMobile(context)) {
+    return IcareGroupedListCard(
+      emptyState: IcareCompactEmptyState(
+        icon: icon,
+        title: mobileTitle,
+        action: action,
+      ),
+      children: const [],
+    );
+  }
+  return buildUmInfoCard(context, desktopMessage);
+}
 
 Widget buildUmInfoCard(BuildContext context, String text) {
   final tokens = IcareSurfaceTokens.of(context);
@@ -145,17 +167,25 @@ Color umRoleBadgeColor(String role, {required bool isDark}) {
 
 Widget umRoleBadge(BuildContext context, String role) {
   final tokens = IcareSurfaceTokens.of(context);
+  final isMobile = IcareSpacing.isMobile(context);
   final color = umRoleBadgeColor(role, isDark: tokens.isDark);
   return Container(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+    padding: EdgeInsets.symmetric(
+      horizontal: isMobile ? 7 : 8,
+      vertical: isMobile ? 2.5 : 3,
+    ),
     decoration: BoxDecoration(
       color: color.withValues(alpha: tokens.isDark ? 0.16 : 0.1),
       borderRadius: BorderRadius.circular(999),
-      border: Border.all(color: color.withValues(alpha: 0.35)),
+      border: isMobile ? null : Border.all(color: color.withValues(alpha: 0.35)),
     ),
     child: Text(
       IcareRoleUtils.displayLabel(role),
-      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color),
+      style: TextStyle(
+        fontSize: isMobile ? 10.5 : 11,
+        fontWeight: FontWeight.w700,
+        color: color,
+      ),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     ),

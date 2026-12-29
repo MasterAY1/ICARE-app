@@ -4,6 +4,7 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/auth_state.dart';
 import '../../../core/auth/role_utils.dart';
 import '../../../core/errors/app_error_formatter.dart';
+import '../../../core/theme/icare_motion.dart';
 import '../../../core/theme/icare_spacing.dart';
 import '../../../core/theme/icare_theme_tokens.dart';
 import '../../../core/widgets/icare_card.dart';
@@ -144,90 +145,197 @@ class _BranchStockScreenState extends ConsumerState<BranchStockScreen> {
       children: [
         IcareCard(
           padding: EdgeInsets.all(isMobile ? 12 : 16),
-          child: Wrap(
-            spacing: 12,
-            runSpacing: isMobile ? 8 : 12,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        isMobile ? 'Branch Stock' : 'Branch Stock Inventory Control',
-                        style: TextStyle(fontSize: isMobile ? 17 : 19, fontWeight: FontWeight.w800, color: tokens.textPrimary),
-                      ),
-                      if (isReadOnly)
-                        const IcareStatusBadge(label: 'Read-Only Oversight', variant: IcareBadgeVariant.info),
-                    ],
-                  ),
-                  if (!isMobile) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      isReadOnly
-                          ? 'Inspect branch physical inventory, incoming waybills, transfer approvals, write-offs, and monthly stock reports.'
-                          : 'Confirm incoming dispatches, track reorder alerts, request restocks and transfers, submit write-offs, and certify monthly stock reports.',
-                      style: TextStyle(fontSize: 12.5, color: tokens.textMuted),
+          child: isMobile
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                'Branch Stock',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                  color: tokens.textPrimary,
+                                ),
+                              ),
+                              if (isReadOnly)
+                                const IcareStatusBadge(
+                                  label: 'Read-Only Oversight',
+                                  variant: IcareBadgeVariant.info,
+                                ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Export CSV',
+                          onPressed: _isExporting
+                              ? null
+                              : () => _exportDataset(
+                                    _activeTab == 1
+                                        ? 'dispatches'
+                                        : (_activeTab == 4
+                                            ? 'monthly_report'
+                                            : (_activeTab == 5
+                                                ? 'movements'
+                                                : 'stock')),
+                                    'csv',
+                                  ),
+                          icon: _isExporting
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.download_outlined, size: 20),
+                        ),
+                        IconButton(
+                          tooltip: 'Refresh Branch Stock',
+                          onPressed: _refreshAll,
+                          icon: const Icon(Icons.refresh, size: 20),
+                        ),
+                      ],
                     ),
-                  ],
-                ],
-              ),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if (showBranchSelector && effectiveDropdownValue != null)
-                    SizedBox(
-                      width: isMobile ? double.infinity : 230,
-                      child: DropdownButtonFormField<String>(
+                    if (showBranchSelector && effectiveDropdownValue != null) ...[
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String>(
                         key: ValueKey('bs_br_$effectiveDropdownValue'),
                         initialValue: effectiveDropdownValue,
                         isExpanded: true,
                         dropdownColor: tokens.surfaceElevated,
-                        decoration: umInputDecoration(context, label: 'Operational Scope'),
+                        decoration: umInputDecoration(
+                          context,
+                          label: 'Operational Scope',
+                        ),
                         items: [
                           if (isHoOrAm)
                             const DropdownMenuItem(
                               value: 'ALL_HO',
                               child: Text('All Branches + Head Office'),
                             ),
-                          ...branches.map((b) => DropdownMenuItem(value: b.branchId, child: Text(b.name))),
+                          ...branches.map(
+                            (b) => DropdownMenuItem(
+                              value: b.branchId,
+                              child: Text(b.name),
+                            ),
+                          ),
                         ],
                         onChanged: (v) {
                           ref.read(bsSelectedBranchProvider.notifier).state = v;
                           _refreshAll();
                         },
                       ),
-                    ),
-                  OutlinedButton.icon(
-                    onPressed: _isExporting
-                        ? null
-                        : () => _exportDataset(
-                              _activeTab == 1
-                                  ? 'dispatches'
-                                  : (_activeTab == 4
-                                      ? 'monthly_report'
-                                      : (_activeTab == 5 ? 'movements' : 'stock')),
-                              'csv',
+                    ],
+                  ],
+                )
+              : Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              'Branch Stock Inventory Control',
+                              style: TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w800,
+                                color: tokens.textPrimary,
+                              ),
                             ),
-                    icon: const Icon(Icons.download_outlined, size: 16),
-                    label: Text(_isExporting ? 'Exporting...' : 'Export CSV'),
-                  ),
-                  IconButton(
-                    tooltip: 'Refresh Branch Stock',
-                    onPressed: _refreshAll,
-                    icon: const Icon(Icons.refresh),
-                  ),
-                ],
-              ),
-            ],
-          ),
+                            if (isReadOnly)
+                              const IcareStatusBadge(
+                                label: 'Read-Only Oversight',
+                                variant: IcareBadgeVariant.info,
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          isReadOnly
+                              ? 'Inspect branch physical inventory, incoming waybills, transfer approvals, write-offs, and monthly stock reports.'
+                              : 'Confirm incoming dispatches, track reorder alerts, request restocks and transfers, submit write-offs, and certify monthly stock reports.',
+                          style: TextStyle(fontSize: 12.5, color: tokens.textMuted),
+                        ),
+                      ],
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (showBranchSelector && effectiveDropdownValue != null)
+                          SizedBox(
+                            width: 230,
+                            child: DropdownButtonFormField<String>(
+                              key: ValueKey('bs_br_$effectiveDropdownValue'),
+                              initialValue: effectiveDropdownValue,
+                              isExpanded: true,
+                              dropdownColor: tokens.surfaceElevated,
+                              decoration: umInputDecoration(
+                                context,
+                                label: 'Operational Scope',
+                              ),
+                              items: [
+                                if (isHoOrAm)
+                                  const DropdownMenuItem(
+                                    value: 'ALL_HO',
+                                    child: Text('All Branches + Head Office'),
+                                  ),
+                                ...branches.map(
+                                  (b) => DropdownMenuItem(
+                                    value: b.branchId,
+                                    child: Text(b.name),
+                                  ),
+                                ),
+                              ],
+                              onChanged: (v) {
+                                ref.read(bsSelectedBranchProvider.notifier).state =
+                                    v;
+                                _refreshAll();
+                              },
+                            ),
+                          ),
+                        OutlinedButton.icon(
+                          onPressed: _isExporting
+                              ? null
+                              : () => _exportDataset(
+                                    _activeTab == 1
+                                        ? 'dispatches'
+                                        : (_activeTab == 4
+                                            ? 'monthly_report'
+                                            : (_activeTab == 5
+                                                ? 'movements'
+                                                : 'stock')),
+                                    'csv',
+                                  ),
+                          icon: const Icon(Icons.download_outlined, size: 16),
+                          label: Text(_isExporting ? 'Exporting...' : 'Export CSV'),
+                        ),
+                        IconButton(
+                          tooltip: 'Refresh Branch Stock',
+                          onPressed: _refreshAll,
+                          icon: const Icon(Icons.refresh),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
         ),
         const SizedBox(height: 12),
 
@@ -236,8 +344,12 @@ class _BranchStockScreenState extends ConsumerState<BranchStockScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
               color: _bannerErr ? tokens.dangerBg : tokens.successBg,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: _bannerErr ? tokens.dangerBorder : tokens.successBorder),
+              borderRadius: BorderRadius.circular(
+                isMobile ? IcareSpacing.radiusInputMobile : 8,
+              ),
+              border: Border.all(
+                color: _bannerErr ? tokens.dangerBorder : tokens.successBorder,
+              ),
             ),
             child: Row(
               children: [
@@ -308,27 +420,43 @@ class _BranchStockScreenState extends ConsumerState<BranchStockScreen> {
     int badgeCount = 0,
   }) {
     final active = _activeTab == idx;
+    final isMobile = IcareSpacing.isMobile(context);
+    final radius = BorderRadius.circular(isMobile ? 999 : 8);
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: () => setState(() => _activeTab = idx),
+        borderRadius: radius,
+        onTap: () {
+          if (isMobile) {
+            IcareFluidMotion.lightImpactHaptic(
+              !IcareFluidMotion.isReduced(context),
+            );
+          }
+          setState(() => _activeTab = idx);
+        },
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          padding: EdgeInsets.symmetric(
+            horizontal: isMobile ? 12 : 14,
+            vertical: isMobile ? 8.5 : 10,
+          ),
           decoration: BoxDecoration(
             color: active ? tokens.brandPrimary : tokens.surface,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: active ? tokens.brandPrimary : tokens.borderSubtle),
+            borderRadius: radius,
+            border: Border.all(
+              color: active
+                  ? tokens.brandPrimary
+                  : tokens.borderSubtle.withValues(alpha: isMobile ? 0.7 : 1),
+            ),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 16, color: active ? Colors.white : tokens.textSecondary),
-              const SizedBox(width: 7),
+              Icon(icon, size: 15, color: active ? Colors.white : tokens.textSecondary),
+              const SizedBox(width: 6),
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: isMobile ? 12.5 : 13,
                   fontWeight: FontWeight.w700,
                   color: active ? Colors.white : tokens.textPrimary,
                 ),

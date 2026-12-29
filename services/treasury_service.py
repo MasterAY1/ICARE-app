@@ -56,6 +56,7 @@ class TreasuryService:
         extra_payload: Optional[dict] = None,
         sub_account_code: Optional[str] = None,
         bank_account_code: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
     ) -> str:
         if amount <= 0:
             raise ValueError("Amount must be greater than zero.")
@@ -190,6 +191,7 @@ class TreasuryService:
                 "category": tx_type_u,
                 "sub_account_code": validated_sub,
                 "bank_account_code": eff_bank_code,
+                **({"idempotency_key": str(idempotency_key).strip()} if idempotency_key and str(idempotency_key).strip() else {}),
             }
         })
 

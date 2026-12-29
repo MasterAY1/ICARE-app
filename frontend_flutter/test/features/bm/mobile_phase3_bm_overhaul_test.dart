@@ -1042,18 +1042,17 @@ void main() {
           expect(find.text('Master Cashbook'), findsOneWidget);
           expect(find.byType(BarChart), findsNothing);
           expect(find.byType(PieChart), findsNothing);
-          expect(find.text('Bank Deposit'), findsWidgets);
-          expect(find.text('Cash Expense'), findsOneWidget);
+          expect(find.text('Cash Expense'), findsNothing);
           expect(find.text('Bank Withdrawal'), findsOneWidget);
           expect(find.text('Bank Funding'), findsOneWidget);
 
-          // Open Bank Deposit adaptive bottom sheet
-          final depositBtn = find.text('Bank Deposit').first;
-          await tester.ensureVisible(depositBtn);
-          await tester.tap(depositBtn);
+          // Open Bank Funding adaptive bottom sheet
+          final fundingBtn = find.text('Bank Funding').first;
+          await tester.ensureVisible(fundingBtn);
+          await tester.tap(fundingBtn);
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
-          final submitBtn = find.widgetWithText(ElevatedButton, 'Record Bank Deposit');
+          final submitBtn = find.widgetWithText(ElevatedButton, 'Record Funding');
           expect(submitBtn, findsOneWidget);
           expect(tester.getSize(submitBtn).height, greaterThanOrEqualTo(46));
           await tester.tap(find.byIcon(Icons.close).first);
@@ -1091,7 +1090,10 @@ void main() {
       await tester.ensureVisible(opsTab);
       await tester.tap(opsTab);
       await tester.pumpAndSettle();
-      expect(find.text('Record Branch Treasury Movement'), findsOneWidget);
+      expect(find.text('Branch Bank Operations'), findsOneWidget);
+      expect(find.text('Request Bank Withdrawal'), findsOneWidget);
+      expect(find.text('Bank Funding In'), findsOneWidget);
+      expect(find.text('Local Cash Expense'), findsNothing);
       _assertGovernance(tester);
     });
 

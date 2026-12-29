@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 
 import '../../../../core/errors/app_error_formatter.dart';
 import '../../../../core/theme/icare_motion.dart';
+import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_sheet_container.dart';
@@ -51,6 +52,8 @@ class _BankReconciliationFormWidgetState
   String _formatNgn(double value) => '₦${_currencyFormat.format(value)}';
 
   bool _isSaving = false;
+  final Map<String, String> _attemptIdemKeys = {};
+  int _attemptSeq = 0;
   late bool _showSecondaryBank;
 
   // Primary Commercial Bank
@@ -226,6 +229,23 @@ class _BankReconciliationFormWidgetState
     final postDate =
         '${widget.year.toString().padLeft(4, '0')}-${widget.month.toString().padLeft(2, '0')}-${lastDay.toString().padLeft(2, '0')}';
 
+    final formTag = 'bank_rec_item_${entryType}_$postDate';
+    String attemptKey = _attemptIdemKeys.putIfAbsent(
+      formTag,
+      () => '$formTag-${DateTime.now().microsecondsSinceEpoch}-${_attemptSeq++}',
+    );
+    void resetKey() {
+      _attemptIdemKeys.remove(formTag);
+      attemptKey = _attemptIdemKeys.putIfAbsent(
+        formTag,
+        () => '$formTag-${DateTime.now().microsecondsSinceEpoch}-${_attemptSeq++}',
+      );
+    }
+
+    amtCtrl.addListener(resetKey);
+    refCtrl.addListener(resetKey);
+    reasonCtrl.addListener(resetKey);
+
     final confirmed = await showIcareAdaptiveSheet<bool>(
       context: context,
       fitContent: true,
@@ -258,7 +278,10 @@ class _BankReconciliationFormWidgetState
                     DropdownMenuItem(value: '1052', child: Text('Secondary Commercial Bank')),
                   ],
                   onChanged: (v) {
-                    if (v != null) setDlgState(() => selectedBank = v);
+                    if (v != null) {
+                      resetKey();
+                      setDlgState(() => selectedBank = v);
+                    }
                   },
                 ),
                 const SizedBox(height: 12),
@@ -336,10 +359,12 @@ class _BankReconciliationFormWidgetState
         date: postDate,
         entryType: entryType,
         amount: amt,
+        idempotencyKey: attemptKey,
         bankAccountCode: selectedBank,
         reason: reason,
         reference: refCtrl.text.trim().isEmpty ? null : refCtrl.text.trim(),
       );
+      _attemptIdemKeys.remove(formTag);
       if (mounted) {
         final tokens = IcareSurfaceTokens.of(context);
         ScaffoldMessenger.of(context).showSnackBar(
@@ -503,7 +528,9 @@ class _BankReconciliationFormWidgetState
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Commercial Bank Statement Reconciliation — ${widget.branchName ?? 'Branch'}',
+                        IcareSpacing.isMobile(context)
+                            ? 'Bank Reconciliation'
+                            : 'Commercial Bank Statement Reconciliation — ${widget.branchName ?? 'Branch'}',
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w800,
@@ -512,7 +539,9 @@ class _BankReconciliationFormWidgetState
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '$periodTitle  •  Automated treasury balances pulled directly from the General Ledger',
+                        IcareSpacing.isMobile(context)
+                            ? periodTitle
+                            : '$periodTitle  •  Automated treasury balances pulled directly from the General Ledger',
                         style: TextStyle(fontSize: 12, color: tokens.textSecondary),
                       ),
                     ],
@@ -531,7 +560,7 @@ class _BankReconciliationFormWidgetState
               const SizedBox(height: 14),
               LayoutBuilder(
                 builder: (context, constraints) {
-                  final wide = constraints.maxWidth >= 640;
+                  final wide = !IcareSpacing.isMobile(context);
                   final tiles = [
                     _summaryMetric(
                       tokens,
@@ -586,7 +615,7 @@ class _BankReconciliationFormWidgetState
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   decoration: BoxDecoration(
                     color: tokens.surfaceSubtle,
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: BorderRadius.circular(10),
                     border: Border.all(color: tokens.borderSubtle),
                   ),
                   child: Row(
@@ -595,9 +624,11 @@ class _BankReconciliationFormWidgetState
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          widget.isBmRole
-                              ? 'This monthly return is currently submitted or locked. Return to draft for commercial bank statement edits.'
-                              : 'Read-only oversight view of branch bank reconciliation.',
+                          IcareSpacing.isMobile(context)
+                              ? (widget.isBmRole ? 'Submitted · Read-only' : 'Read-only view')
+                              : (widget.isBmRole
+                                  ? 'This monthly return is currently submitted or locked. Return to draft for commercial bank statement edits.'
+                                  : 'Read-only oversight view of branch bank reconciliation.'),
                           style: TextStyle(fontSize: 12, color: tokens.textSecondary),
                         ),
                       ),
@@ -668,7 +699,9 @@ class _BankReconciliationFormWidgetState
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'Unified bank view: Primary and Secondary bank balances are combined for month-end reconciliation.',
+                          IcareSpacing.isMobile(context)
+                              ? 'Combined primary + secondary banks'
+                              : 'Unified bank view: Primary and Secondary bank balances are combined for month-end reconciliation.',
                           softWrap: true,
                           style: TextStyle(fontSize: 11.5, color: tokens.infoText, fontWeight: FontWeight.w500),
                         ),
@@ -702,7 +735,9 @@ class _BankReconciliationFormWidgetState
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'Entered statement bank charges or interest differ from posted ledger entries. Use Post Bank Charges or Post Bank Interest below if not yet recorded.',
+                          IcareSpacing.isMobile(context)
+                              ? 'Charges/interest differ from ledger'
+                              : 'Entered statement bank charges or interest differ from posted ledger entries. Use Post Bank Charges or Post Bank Interest below if not yet recorded.',
                           softWrap: true,
                           style: TextStyle(fontSize: 11.5, color: tokens.warningText, fontWeight: FontWeight.w600),
                         ),

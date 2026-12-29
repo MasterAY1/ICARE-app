@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/auth/auth_controller.dart';
 import '../../data/datasources/branch_stock_api_service.dart';
 import '../../data/models/branch_stock_models.dart';
 
@@ -22,6 +23,7 @@ final bsMovementSaleTypeFilterProvider = StateProvider<String>((ref) => 'ALL');
 final bsMovementSearchProvider = StateProvider<String>((ref) => '');
 
 final branchStockOverviewProvider = FutureProvider<BranchStockOverviewModel>((ref) async {
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(branchStockApiServiceProvider);
   return api.getOverview(
     branchId: ref.watch(bsSelectedBranchProvider),
@@ -32,6 +34,7 @@ final branchStockOverviewProvider = FutureProvider<BranchStockOverviewModel>((re
 });
 
 final branchStockDispatchesProvider = FutureProvider<List<StockDispatchModel>>((ref) async {
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(branchStockApiServiceProvider);
   return api.listDispatches(
     branchId: ref.watch(bsSelectedBranchProvider),
@@ -41,6 +44,7 @@ final branchStockDispatchesProvider = FutureProvider<List<StockDispatchModel>>((
 });
 
 final branchStockRequisitionsProvider = FutureProvider<List<StockRequisitionModel>>((ref) async {
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(branchStockApiServiceProvider);
   return api.listRequisitions(
     branchId: ref.watch(bsSelectedBranchProvider),
@@ -49,6 +53,7 @@ final branchStockRequisitionsProvider = FutureProvider<List<StockRequisitionMode
 });
 
 final branchStockAdjustmentsProvider = FutureProvider<List<StockAdjustmentRequestModel>>((ref) async {
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(branchStockApiServiceProvider);
   return api.listAdjustments(
     branchId: ref.watch(bsSelectedBranchProvider),
@@ -57,6 +62,7 @@ final branchStockAdjustmentsProvider = FutureProvider<List<StockAdjustmentReques
 });
 
 final branchMonthlyStockReportProvider = FutureProvider<MonthlyStockReportModel>((ref) async {
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(branchStockApiServiceProvider);
   return api.getMonthlyReport(
     branchId: ref.watch(bsSelectedBranchProvider),
@@ -66,6 +72,7 @@ final branchMonthlyStockReportProvider = FutureProvider<MonthlyStockReportModel>
 });
 
 final branchStockMovementsProvider = FutureProvider<List<StockMovementModel>>((ref) async {
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(branchStockApiServiceProvider);
   return api.listMovements(
     branchId: ref.watch(bsSelectedBranchProvider),
@@ -77,6 +84,7 @@ final branchStockMovementsProvider = FutureProvider<List<StockMovementModel>>((r
 
 final consolidatedStockOverviewProvider =
     FutureProvider<ConsolidatedStockOverviewModel>((ref) async {
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(branchStockApiServiceProvider);
   return api.getConsolidatedOverview(
     category: ref.watch(bsCategoryFilterProvider),
@@ -86,6 +94,7 @@ final consolidatedStockOverviewProvider =
 
 final institutionMonthlyStockSummaryProvider =
     FutureProvider<InstitutionMonthlyStockSummaryModel>((ref) async {
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(branchStockApiServiceProvider);
   return api.getInstitutionMonthlySummary(
     year: ref.watch(bsReportYearProvider),

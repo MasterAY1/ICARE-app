@@ -5,8 +5,10 @@ import 'package:flutter/material.dart';
 import '../../../../core/auth/auth_state.dart';
 import '../../../../core/errors/app_error_formatter.dart';
 import 'package:frontend_flutter/core/theme/icare_motion.dart';
+import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
 import '../../../../core/widgets/icare_card.dart';
+import '../../../../core/widgets/icare_sheet_container.dart';
 import '../../data/models/profile_models.dart';
 
 class EmailRecoveryCard extends StatelessWidget {
@@ -34,9 +36,12 @@ class EmailRecoveryCard extends StatelessWidget {
   }
 
   Future<void> _openVerificationModal(BuildContext context) async {
-    final resultMsg = await showIcareDialog<String>(
+    final resultMsg = await showIcareAdaptiveSheet<String>(
       context: context,
-      builder: (_) => _EmailOtpVerificationDialog(
+      fitContent: true,
+      desktopConstraints: const BoxConstraints(maxWidth: 440),
+      builder: (_, isDialog) => _EmailOtpVerificationDialog(
+        isDialog: isDialog,
         initialEmail: user.email,
         onRequestVerification: onRequestVerification,
         onConfirmVerification: onConfirmVerification,
@@ -89,9 +94,11 @@ class EmailRecoveryCard extends StatelessWidget {
                 ? tokens.warningText
                 : tokens.textMuted;
 
+    final isMobile = IcareSpacing.isMobile(context);
+
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isCompact = constraints.maxWidth < 520;
+        final isCompact = isMobile || constraints.maxWidth < 520;
         return IcareCard(
           padding: EdgeInsets.all(isCompact ? 14 : 18),
           child: Column(
@@ -115,7 +122,7 @@ class EmailRecoveryCard extends StatelessWidget {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Email & Account Recovery',
+                      isMobile ? 'Email Recovery' : 'Email & Account Recovery',
                       softWrap: true,
                       style: TextStyle(
                         fontSize: 15,
@@ -130,7 +137,7 @@ class EmailRecoveryCard extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: badgeBg,
                       borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: badgeBorder),
+                      border: isMobile ? null : Border.all(color: badgeBorder),
                     ),
                     child: Text(
                       statusLabel,
@@ -164,7 +171,9 @@ class EmailRecoveryCard extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Supervisor-Managed Recovery Policy',
+                              isMobile
+                                  ? 'Supervisor-Managed Recovery'
+                                  : 'Supervisor-Managed Recovery Policy',
                               style: TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w700,
@@ -173,7 +182,9 @@ class EmailRecoveryCard extends StatelessWidget {
                             ),
                             const SizedBox(height: 3),
                             Text(
-                              'Credit Officer sign-in recovery is managed directly by your Branch Manager or Area Manager. You can still update a contact email in Account & Profile.',
+                              isMobile
+                                  ? 'Managed by your BM or Area Manager.'
+                                  : 'Credit Officer sign-in recovery is managed directly by your Branch Manager or Area Manager. You can still update a contact email in Account & Profile.',
                               softWrap: true,
                               style: TextStyle(
                                 fontSize: 12,
@@ -198,7 +209,7 @@ class EmailRecoveryCard extends StatelessWidget {
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
                     color: tokens.surfaceSubtle,
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: tokens.borderSubtle),
                   ),
                   child: Wrap(
@@ -237,9 +248,15 @@ class EmailRecoveryCard extends StatelessWidget {
                             Text(
                               verified
                                   ? (verifiedDate.isNotEmpty
-                                      ? 'Confirmed on $verifiedDate for OTP sign-in and password resets.'
-                                      : 'Confirmed for two-factor verification and password recovery.')
-                                  : 'Confirm your email address with a 6-digit code to enable password recovery and Email 2FA.',
+                                      ? (isMobile
+                                          ? 'Verified $verifiedDate · Resets & 2FA active'
+                                          : 'Confirmed on $verifiedDate for OTP sign-in and password resets.')
+                                      : (isMobile
+                                          ? 'Verified · Resets & 2FA active'
+                                          : 'Confirmed for two-factor verification and password recovery.'))
+                                  : (isMobile
+                                      ? 'Verify with a 6-digit code.'
+                                      : 'Confirm your email address with a 6-digit code to enable password recovery and Email 2FA.'),
                               softWrap: true,
                               style: TextStyle(
                                 fontSize: 11.5,
@@ -253,7 +270,7 @@ class EmailRecoveryCard extends StatelessWidget {
                       ElevatedButton.icon(
                         onPressed: () => _openVerificationModal(context),
                         style: ElevatedButton.styleFrom(
-                          minimumSize: const Size(0, 40),
+                          minimumSize: Size(isMobile ? double.infinity : 0, isMobile ? 44 : 40),
                         ),
                         icon: Icon(
                           verified
@@ -263,57 +280,59 @@ class EmailRecoveryCard extends StatelessWidget {
                         ),
                         label: Text(
                           verified
-                              ? 'Change & Verify Email'
-                              : 'Verify Email Address',
+                              ? (isMobile ? 'Change Email' : 'Change & Verify Email')
+                              : (isMobile ? 'Verify Email' : 'Verify Email Address'),
                         ),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 12),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: verified ? tokens.successBg : tokens.surfaceSubtle,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: verified
-                          ? tokens.successBorder
-                          : tokens.borderSubtle,
-                    ),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        verified
-                            ? Icons.lock_reset_rounded
-                            : Icons.info_outline_rounded,
-                        size: 17,
+                if (!isMobile) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: verified ? tokens.successBg : tokens.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
                         color: verified
-                            ? tokens.successText
-                            : tokens.textMuted,
+                            ? tokens.successBorder
+                            : tokens.borderSubtle,
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
                           verified
-                              ? 'Self-service password recovery via Forgot Password and optional Email Two-Factor Authentication are unlocked for this account.'
-                              : 'Once confirmed, this address receives single-use 6-digit verification codes and security alerts.',
-                          softWrap: true,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: verified
-                                ? tokens.successText
-                                : tokens.textSecondary,
-                            height: 1.4,
+                              ? Icons.lock_reset_rounded
+                              : Icons.info_outline_rounded,
+                          size: 17,
+                          color: verified
+                              ? tokens.successText
+                              : tokens.textMuted,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            verified
+                                ? 'Self-service password recovery via Forgot Password and optional Email Two-Factor Authentication are unlocked for this account.'
+                                : 'Once confirmed, this address receives single-use 6-digit verification codes and security alerts.',
+                            softWrap: true,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: verified
+                                  ? tokens.successText
+                                  : tokens.textSecondary,
+                              height: 1.4,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
+                ],
               ],
             ],
           ),
@@ -370,6 +389,7 @@ class _EmailSummaryRow extends StatelessWidget {
 }
 
 class _EmailOtpVerificationDialog extends StatefulWidget {
+  final bool isDialog;
   final String initialEmail;
   final Future<EmailVerificationRequestResult> Function(String email)
       onRequestVerification;
@@ -379,6 +399,7 @@ class _EmailOtpVerificationDialog extends StatefulWidget {
   }) onConfirmVerification;
 
   const _EmailOtpVerificationDialog({
+    required this.isDialog,
     required this.initialEmail,
     required this.onRequestVerification,
     required this.onConfirmVerification,
@@ -495,112 +516,118 @@ class _EmailOtpVerificationDialogState
   @override
   Widget build(BuildContext context) {
     final tokens = IcareSurfaceTokens.of(context);
-    return AlertDialog(
-      title: Text(
-        _step == 0 ? 'Verify Recovery Email' : 'Enter 6-Digit Email Code',
-      ),
-      content: SizedBox(
-        width: 400,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              _step == 0
-                  ? 'Enter your email address to receive a single-use 6-digit verification code.'
-                  : 'We sent a 6-digit verification code to ${_maskedEmail ?? _emailCtrl.text.trim()}.',
-              softWrap: true,
-              style: TextStyle(fontSize: 12.5, color: tokens.textSecondary),
-            ),
-            const SizedBox(height: 14),
-            if (_step == 0)
-              TextField(
-                controller: _emailCtrl,
-                enabled: !_busy,
-                keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(
-                  labelText: 'Email Address',
-                  hintText: 'name@gmail.com',
-                  prefixIcon: Icon(Icons.mail_outline_rounded, size: 18),
-                ),
-              )
-            else ...[
-              TextField(
-                controller: _codeCtrl,
-                enabled: !_busy,
-                keyboardType: TextInputType.number,
-                maxLength: 6,
-                decoration: const InputDecoration(
-                  labelText: '6-Digit Verification Code',
-                  hintText: '123456',
-                  counterText: '',
-                  prefixIcon: Icon(Icons.pin_outlined, size: 18),
-                ),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                children: [
-                  TextButton(
-                    onPressed: _busy
-                        ? null
-                        : () {
-                            setState(() {
-                              _step = 0;
-                              _error = null;
-                            });
-                          },
-                    child: const Text('Change Email'),
-                  ),
-                  TextButton(
-                    onPressed:
-                        (_busy || _cooldownSeconds > 0) ? null : _sendCode,
-                    child: Text(
-                      _cooldownSeconds > 0
-                          ? 'Resend (${_cooldownSeconds}s)'
-                          : 'Resend Code',
-                    ),
-                  ),
-                ],
-              ),
-            ],
-            if (_error != null) ...[
-              const SizedBox(height: 10),
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: tokens.dangerBg,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: tokens.dangerBorder),
-                ),
-                child: Text(
-                  _error!,
-                  softWrap: true,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: tokens.dangerText,
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _busy ? null : () => Navigator.of(context).pop(null),
-          child: const Text('Cancel'),
-        ),
-        ElevatedButton(
-          onPressed: _busy ? null : (_step == 0 ? _sendCode : _confirmCode),
-          child: Text(
-            _busy
-                ? 'Please Wait...'
-                : (_step == 0 ? 'Send Verification Code' : 'Confirm & Verify'),
+    return IcareSheetContainer(
+      isDialog: widget.isDialog,
+      title: _step == 0 ? 'Verify Email' : 'Enter 6-Digit Code',
+      metaLabel: _step == 1 ? (_maskedEmail ?? _emailCtrl.text.trim()) : null,
+      icon: _step == 0 ? Icons.mail_outline_rounded : Icons.pin_outlined,
+      onClose: _busy ? null : () => Navigator.of(context).pop(null),
+      showCloseButton: !_busy,
+      body: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            _step == 0
+                ? 'We will send a 6-digit code to this email.'
+                : 'Code sent to ${_maskedEmail ?? _emailCtrl.text.trim()}.',
+            softWrap: true,
+            style: TextStyle(fontSize: 12.5, color: tokens.textSecondary),
           ),
+          const SizedBox(height: 14),
+          if (_step == 0)
+            TextField(
+              controller: _emailCtrl,
+              enabled: !_busy,
+              keyboardType: TextInputType.emailAddress,
+              decoration: const InputDecoration(
+                labelText: 'Email Address',
+                hintText: 'name@gmail.com',
+                prefixIcon: Icon(Icons.mail_outline_rounded, size: 18),
+              ),
+            )
+          else ...[
+            TextField(
+              controller: _codeCtrl,
+              enabled: !_busy,
+              keyboardType: TextInputType.number,
+              maxLength: 6,
+              decoration: const InputDecoration(
+                labelText: '6-Digit Verification Code',
+                hintText: '123456',
+                counterText: '',
+                prefixIcon: Icon(Icons.pin_outlined, size: 18),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              children: [
+                TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () {
+                          setState(() {
+                            _step = 0;
+                            _error = null;
+                          });
+                        },
+                  child: const Text('Change Email'),
+                ),
+                TextButton(
+                  onPressed:
+                      (_busy || _cooldownSeconds > 0) ? null : _sendCode,
+                  child: Text(
+                    _cooldownSeconds > 0
+                        ? 'Resend (${_cooldownSeconds}s)'
+                        : 'Resend Code',
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (_error != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: tokens.dangerBg,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: tokens.dangerBorder),
+              ),
+              child: Text(
+                _error!,
+                softWrap: true,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: tokens.dangerText,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+      secondaryAction: OutlinedButton(
+        onPressed: _busy ? null : () => Navigator.of(context).pop(null),
+        style: IcareSheetContainer.secondaryButtonStyle(
+          tokens,
+          isDialog: widget.isDialog,
         ),
-      ],
+        child: const Text('Cancel'),
+      ),
+      primaryAction: ElevatedButton(
+        onPressed: _busy ? null : (_step == 0 ? _sendCode : _confirmCode),
+        style: IcareSheetContainer.primaryButtonStyle(
+          tokens,
+          isDialog: widget.isDialog,
+        ),
+        child: Text(
+          _busy
+              ? 'Please Wait...'
+              : (_step == 0 ? 'Send Code' : 'Confirm'),
+        ),
+      ),
     );
   }
 }

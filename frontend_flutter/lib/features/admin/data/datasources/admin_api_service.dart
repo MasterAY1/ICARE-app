@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/auth/auth_controller.dart';
 import '../../../../core/network/api_client.dart';
 import '../models/admin_dashboard_models.dart';
 
@@ -9,6 +10,7 @@ final adminApiServiceProvider = Provider<AdminApiService>((ref) {
 
 final adminOperationsProvider =
     FutureProvider.family<AdminOperationsSnapshotModel, AdminOpsQuery>((ref, query) async {
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(adminApiServiceProvider);
   return api.getOperations(
     period: query.period,
@@ -20,6 +22,7 @@ final adminOperationsProvider =
 
 final institutionPerformanceProvider =
     FutureProvider.family<InstitutionPerformanceModel, AdminPerfQuery>((ref, query) async {
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(adminApiServiceProvider);
   return api.getPerformance(
     period: query.period,
@@ -32,6 +35,7 @@ final institutionPerformanceProvider =
 
 final adminRiskHealthProvider =
     FutureProvider.family<AdminRiskHealthModel, AdminRiskQuery>((ref, query) async {
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(adminApiServiceProvider);
   return api.getRiskHealth(
     period: query.period,
@@ -43,6 +47,7 @@ final adminRiskHealthProvider =
 
 final adminBranchDetailProvider =
     FutureProvider.family<AdminBranchDetailModel, String>((ref, branchId) async {
+  ref.watch(authSessionScopeProvider);
   final api = ref.watch(adminApiServiceProvider);
   return api.getBranchDetail(branchId);
 });

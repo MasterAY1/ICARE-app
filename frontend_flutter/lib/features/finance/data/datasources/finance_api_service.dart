@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/auth/auth_controller.dart';
 import '../../../../core/network/api_client.dart';
 import '../models/finance_dashboard_models.dart';
 
@@ -10,6 +11,7 @@ final financeApiServiceProvider = Provider<FinanceApiService>((ref) {
 final financeDashboardProvider =
     FutureProvider.family<FinanceDashboardModel, FinanceDashboardQuery>(
   (ref, query) async {
+    ref.watch(authSessionScopeProvider);
     final api = ref.watch(financeApiServiceProvider);
     return api.fetchDashboard(query);
   },

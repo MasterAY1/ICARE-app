@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/theme/icare_motion.dart';
 import '../../../../core/theme/icare_spacing.dart';
 import '../../../../core/theme/icare_theme_tokens.dart';
+import '../../../../core/theme/icare_typography.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/icare_card.dart';
 import '../../../../core/widgets/icare_data_table.dart';
+import '../../../../core/widgets/icare_grouped_list_card.dart';
 import '../../../../core/widgets/icare_metric_card.dart';
 import '../../../../core/widgets/icare_skeleton_loader.dart';
 import '../../../../core/widgets/icare_status_badge.dart';
@@ -37,6 +40,7 @@ class GdGroupsTab extends ConsumerStatefulWidget {
 
 class _GdGroupsTabState extends ConsumerState<GdGroupsTab> {
   final _searchCtrl = TextEditingController();
+  bool _showMobileFilters = false;
 
   @override
   void dispose() {
@@ -70,6 +74,74 @@ class _GdGroupsTabState extends ConsumerState<GdGroupsTab> {
         final isMobile = IcareSpacing.isMobile(context);
         final officers = data.availableOfficers;
         final meetingDays = data.meetingDays.isNotEmpty ? data.meetingDays : gdMeetingDays;
+        final hasActiveFilters = officerFilter != null ||
+            dayFilter != null ||
+            statusFilter != null;
+
+        final officerDropdown = DropdownButtonFormField<String>(
+          key: ValueKey('g_off_$officerFilter'),
+          initialValue: officerFilter ?? 'ALL',
+          isExpanded: true,
+          dropdownColor: tokens.surfaceElevated,
+          decoration: umInputDecoration(context, label: 'Credit Officer'),
+          items: [
+            const DropdownMenuItem(value: 'ALL', child: Text('All Officers')),
+            const DropdownMenuItem(
+              value: 'UNASSIGNED',
+              child: Text('Unassigned'),
+            ),
+            ...officers.map(
+              (o) => DropdownMenuItem(
+                value: o.officerId,
+                child: Text(o.displayLabel, overflow: TextOverflow.ellipsis),
+              ),
+            ),
+          ],
+          onChanged: (v) {
+            ref.read(gdGroupOffsetProvider.notifier).state = 0;
+            ref.read(gdGroupOfficerFilterProvider.notifier).state =
+                (v == null || v == 'ALL') ? null : v;
+          },
+        );
+        final dayDropdown = DropdownButtonFormField<String>(
+          key: ValueKey('g_day_$dayFilter'),
+          initialValue: dayFilter ?? 'ALL',
+          isExpanded: true,
+          dropdownColor: tokens.surfaceElevated,
+          decoration: umInputDecoration(context, label: 'Meeting Day'),
+          items: [
+            const DropdownMenuItem(value: 'ALL', child: Text('All Days')),
+            ...meetingDays.map(
+              (d) => DropdownMenuItem(value: d, child: Text(d)),
+            ),
+          ],
+          onChanged: (v) {
+            ref.read(gdGroupOffsetProvider.notifier).state = 0;
+            ref.read(gdGroupMeetingDayFilterProvider.notifier).state =
+                (v == null || v == 'ALL') ? null : v;
+          },
+        );
+        final statusDropdown = DropdownButtonFormField<String>(
+          key: ValueKey('g_st_$statusFilter'),
+          initialValue: statusFilter ?? 'ALL',
+          isExpanded: true,
+          dropdownColor: tokens.surfaceElevated,
+          decoration: umInputDecoration(context, label: 'Status'),
+          items: const [
+            DropdownMenuItem(value: 'ALL', child: Text('All Groups')),
+            DropdownMenuItem(value: 'Active', child: Text('Active')),
+            DropdownMenuItem(value: 'Inactive', child: Text('Inactive')),
+            DropdownMenuItem(
+              value: 'EMPTY',
+              child: Text('Empty Groups Only'),
+            ),
+          ],
+          onChanged: (v) {
+            ref.read(gdGroupOffsetProvider.notifier).state = 0;
+            ref.read(gdGroupStatusFilterProvider.notifier).state =
+                (v == null || v == 'ALL') ? null : v;
+          },
+        );
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -77,11 +149,14 @@ class _GdGroupsTabState extends ConsumerState<GdGroupsTab> {
             // Summary KPI Row
             LayoutBuilder(
               builder: (ctx, box) {
-                final cols = box.maxWidth >= 980 ? 4 : (box.maxWidth >= 560 ? 2 : 1);
-                final cardWidth = (box.maxWidth - (cols - 1) * 12) / cols;
+                final cols = isMobile
+                    ? 2
+                    : (box.maxWidth >= 980 ? 4 : (box.maxWidth >= 560 ? 2 : 1));
+                final gap = isMobile ? 8.0 : 12.0;
+                final cardWidth = (box.maxWidth - (cols - 1) * gap) / cols;
                 return Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
+                  spacing: gap,
+                  runSpacing: gap,
                   children: [
                     SizedBox(
                       width: cardWidth,
@@ -112,7 +187,9 @@ class _GdGroupsTabState extends ConsumerState<GdGroupsTab> {
                       child: IcareMetricCard(
                         label: 'Active Loans',
                         value: '${data.summaryActiveLoans}',
-                        delta: CurrencyFormatter.formatNaira(data.summaryOutstandingBalance),
+                        delta: CurrencyFormatter.formatNaira(
+                          data.summaryOutstandingBalance,
+                        ),
                         icon: Icons.account_balance_wallet_outlined,
                         topBorderColor: tokens.warningDot,
                       ),
@@ -121,7 +198,9 @@ class _GdGroupsTabState extends ConsumerState<GdGroupsTab> {
                       width: cardWidth,
                       child: IcareMetricCard(
                         label: 'Group Savings Pool',
-                        value: CurrencyFormatter.formatNaira(data.summaryGroupSavings),
+                        value: CurrencyFormatter.formatNaira(
+                          data.summaryGroupSavings,
+                        ),
                         delta: 'Communal branch reserves',
                         icon: Icons.savings_outlined,
                         topBorderColor: tokens.brandPrimary,
@@ -135,108 +214,107 @@ class _GdGroupsTabState extends ConsumerState<GdGroupsTab> {
 
             // Filter Bar
             IcareCard(
-              padding: const EdgeInsets.all(14),
-              child: Wrap(
-                spacing: 12,
-                runSpacing: 10,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  SizedBox(
-                    width: isMobile ? double.infinity : 250,
-                    child: TextField(
-                      controller: _searchCtrl,
-                      decoration: umInputDecoration(
-                        context,
-                        label: 'Search groups, number, leader, location',
-                        prefixIcon: const Icon(Icons.search, size: 18),
-                      ),
-                      onChanged: (v) {
-                        ref.read(gdGroupOffsetProvider.notifier).state = 0;
-                        ref.read(gdGroupSearchProvider.notifier).state = v;
-                      },
-                    ),
-                  ),
-                  SizedBox(
-                    width: isMobile ? double.infinity : 200,
-                    child: DropdownButtonFormField<String>(
-                      key: ValueKey('g_off_$officerFilter'),
-                      initialValue: officerFilter ?? 'ALL',
-                      isExpanded: true,
-                      dropdownColor: tokens.surfaceElevated,
-                      decoration: umInputDecoration(context, label: 'Credit Officer'),
-                      items: [
-                        const DropdownMenuItem(value: 'ALL', child: Text('All Officers')),
-                        const DropdownMenuItem(value: 'UNASSIGNED', child: Text('Unassigned')),
-                        ...officers.map(
-                          (o) => DropdownMenuItem(
-                            value: o.officerId,
-                            child: Text(o.displayLabel, overflow: TextOverflow.ellipsis),
+              padding: EdgeInsets.all(isMobile ? 12 : 14),
+              child: isMobile
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _searchCtrl,
+                                decoration: umInputDecoration(
+                                  context,
+                                  hint: 'Search groups or leader...',
+                                  prefixIcon: const Icon(
+                                    Icons.search,
+                                    size: 18,
+                                  ),
+                                ),
+                                onChanged: (v) {
+                                  ref
+                                      .read(gdGroupOffsetProvider.notifier)
+                                      .state = 0;
+                                  ref
+                                      .read(gdGroupSearchProvider.notifier)
+                                      .state = v;
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            FilterChip(
+                              selected: _showMobileFilters || hasActiveFilters,
+                              avatar: Icon(
+                                Icons.tune_rounded,
+                                size: 15,
+                                color: (_showMobileFilters || hasActiveFilters)
+                                    ? tokens.brandPrimary
+                                    : tokens.textSecondary,
+                              ),
+                              label: const Text('Filters'),
+                              onSelected: (v) {
+                                IcareFluidMotion.lightImpactHaptic(
+                                  !IcareFluidMotion.isReduced(context),
+                                );
+                                setState(
+                                  () => _showMobileFilters = !_showMobileFilters,
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                        if (_showMobileFilters) ...[
+                          const SizedBox(height: 10),
+                          officerDropdown,
+                          const SizedBox(height: 10),
+                          dayDropdown,
+                          const SizedBox(height: 10),
+                          statusDropdown,
+                        ],
+                      ],
+                    )
+                  : Wrap(
+                      spacing: 12,
+                      runSpacing: 10,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        SizedBox(
+                          width: 250,
+                          child: TextField(
+                            controller: _searchCtrl,
+                            decoration: umInputDecoration(
+                              context,
+                              label:
+                                  'Search groups, number, leader, location',
+                              prefixIcon: const Icon(Icons.search, size: 18),
+                            ),
+                            onChanged: (v) {
+                              ref.read(gdGroupOffsetProvider.notifier).state =
+                                  0;
+                              ref.read(gdGroupSearchProvider.notifier).state =
+                                  v;
+                            },
                           ),
                         ),
+                        SizedBox(width: 200, child: officerDropdown),
+                        SizedBox(width: 165, child: dayDropdown),
+                        SizedBox(width: 160, child: statusDropdown),
                       ],
-                      onChanged: (v) {
-                        ref.read(gdGroupOffsetProvider.notifier).state = 0;
-                        ref.read(gdGroupOfficerFilterProvider.notifier).state =
-                            (v == null || v == 'ALL') ? null : v;
-                      },
                     ),
-                  ),
-                  SizedBox(
-                    width: isMobile ? double.infinity : 165,
-                    child: DropdownButtonFormField<String>(
-                      key: ValueKey('g_day_$dayFilter'),
-                      initialValue: dayFilter ?? 'ALL',
-                      isExpanded: true,
-                      dropdownColor: tokens.surfaceElevated,
-                      decoration: umInputDecoration(context, label: 'Meeting Day'),
-                      items: [
-                        const DropdownMenuItem(value: 'ALL', child: Text('All Days')),
-                        ...meetingDays.map(
-                          (d) => DropdownMenuItem(value: d, child: Text(d)),
-                        ),
-                      ],
-                      onChanged: (v) {
-                        ref.read(gdGroupOffsetProvider.notifier).state = 0;
-                        ref.read(gdGroupMeetingDayFilterProvider.notifier).state =
-                            (v == null || v == 'ALL') ? null : v;
-                      },
-                    ),
-                  ),
-                  SizedBox(
-                    width: isMobile ? double.infinity : 160,
-                    child: DropdownButtonFormField<String>(
-                      key: ValueKey('g_st_$statusFilter'),
-                      initialValue: statusFilter ?? 'ALL',
-                      isExpanded: true,
-                      dropdownColor: tokens.surfaceElevated,
-                      decoration: umInputDecoration(context, label: 'Status'),
-                      items: const [
-                        DropdownMenuItem(value: 'ALL', child: Text('All Groups')),
-                        DropdownMenuItem(value: 'Active', child: Text('Active')),
-                        DropdownMenuItem(value: 'Inactive', child: Text('Inactive')),
-                        DropdownMenuItem(value: 'EMPTY', child: Text('Empty Groups Only')),
-                      ],
-                      onChanged: (v) {
-                        ref.read(gdGroupOffsetProvider.notifier).state = 0;
-                        ref.read(gdGroupStatusFilterProvider.notifier).state =
-                            (v == null || v == 'ALL') ? null : v;
-                      },
-                    ),
-                  ),
-                ],
-              ),
             ),
             const SizedBox(height: 14),
 
             if (data.items.isEmpty)
-              IcareCard(
-                child: Text(
-                  'No groups match your current branch or filter selection.',
-                  style: TextStyle(color: tokens.textMuted),
-                ),
+              buildUmEmptyState(
+                context,
+                icon: Icons.groups_outlined,
+                mobileTitle: 'No matching groups',
+                desktopMessage:
+                    'No groups match your current branch or filter selection.',
               )
             else if (isMobile)
-              Column(
+              IcareGroupedListCard(
                 children: data.items
                     .map((g) => _buildMobileGroupCard(context, data, g))
                     .toList(),
@@ -450,122 +528,257 @@ class _GdGroupsTabState extends ConsumerState<GdGroupsTab> {
   ) {
     final tokens = IcareSurfaceTokens.of(context);
     final canWrite = !widget.isReadOnly && !data.isReadOnly;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: IcareCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+    final title =
+        '${g.name}${g.groupNumber.isNotEmpty ? ' (#${g.groupNumber})' : ''}';
+    final initials = g.name.trim().isEmpty
+        ? 'G'
+        : g.name
+            .trim()
+            .split(RegExp(r'\s+'))
+            .take(2)
+            .map((part) => part[0].toUpperCase())
+            .join();
+    return IcareGroupedListTile(
+      monogramText: initials,
+      leadingColor: tokens.brandPrimary,
+      leadingBg: tokens.brandSoftBg,
+      title: title,
+      subtitle:
+          '${g.branchName} · ${g.meetingDay} · ${g.officerName} · ${g.memberCount} members',
+      trailingAmount: CurrencyFormatter.formatNaira(g.outstandingBalance),
+      trailingBadge: IcareStatusBadge.fromStatus(g.status),
+      onTap: () {
+        IcareFluidMotion.lightImpactHaptic(
+          !IcareFluidMotion.isReduced(context),
+        );
+        _openGroupActionSheet(context, data, g, canWrite: canWrite);
+      },
+    );
+  }
+
+  Future<void> _openGroupActionSheet(
+    BuildContext context,
+    GroupDirectoryListResponseModel data,
+    GroupDirectoryItemModel g, {
+    required bool canWrite,
+  }) {
+    final tokens = IcareSurfaceTokens.of(context);
+    final title =
+        '${g.name}${g.groupNumber.isNotEmpty ? ' (#${g.groupNumber})' : ''}';
+    return showIcareAdaptiveSheet<void>(
+      context: context,
+      mobileHeightFactor: 0.72,
+      peekHeightFactor: 0.56,
+      fitContent: true,
+      builder: (sheetCtx, isDialog) {
+        Widget detailRow(String label, String value, {Color? valueColor}) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                SizedBox(
+                  width: 112,
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: tokens.textMuted,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
                 Expanded(
                   child: Text(
-                    '${g.name}${g.groupNumber.isNotEmpty ? ' (#${g.groupNumber})' : ''}',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: tokens.textPrimary),
-                  ),
-                ),
-                IcareStatusBadge.fromStatus(g.status),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '${g.branchName} • ${g.meetingDay}${g.meetingLocation.isNotEmpty ? ' • ${g.meetingLocation}' : ''}',
-              style: TextStyle(fontSize: 12, color: tokens.textSecondary),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Officer: ${g.officerName}',
-              style: TextStyle(fontSize: 12, color: tokens.textSecondary),
-            ),
-            Text(
-              'Leader: ${g.leaderName.isNotEmpty ? g.leaderName : 'Not assigned'} • Phone: ${g.leaderPhone ?? 'Not on file'}',
-              style: TextStyle(fontSize: 12, color: tokens.textSecondary),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 12,
-              runSpacing: 6,
-              children: [
-                Text(
-                  'Members: ${g.memberCount}',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: tokens.textPrimary),
-                ),
-                Text(
-                  'Outstanding: ${CurrencyFormatter.formatNaira(g.outstandingBalance)}',
-                  maxLines: 1,
-                  softWrap: false,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 12.5,
-                    color: tokens.textPrimary,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                Text(
-                  'Savings: ${CurrencyFormatter.formatNaira(g.groupSavingsBalance)}',
-                  maxLines: 1,
-                  softWrap: false,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: tokens.textSecondary,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                    value,
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: valueColor ?? tokens.textPrimary,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: () => showGroupRosterDialog(context: context, ref: ref, group: g),
-                  icon: const Icon(Icons.visibility_outlined, size: 16),
-                  label: const Text('Roster'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: () => widget.onInspectGroupInMembersTab(g.groupId),
-                  icon: const Icon(Icons.people_outline, size: 16),
-                  label: const Text('Members'),
-                ),
-                if (canWrite) ...[
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      final saved = await showCreateOrEditGroupDialog(
-                        context: context,
-                        ref: ref,
-                        isAdmin: widget.isAdmin,
-                        availableBranches: data.availableBranches,
-                        availableOfficers: data.availableOfficers,
-                        defaultBranchId: widget.activeBranchId,
-                        existing: g,
-                        onFlash: widget.onFlash,
-                      );
-                      if (saved == true) widget.onRefreshAll();
-                    },
-                    icon: const Icon(Icons.edit_outlined, size: 16),
-                    label: const Text('Edit'),
+          );
+        }
+
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              10,
+              16,
+              MediaQuery.of(sheetCtx).viewInsets.bottom + 16,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (!isDialog)
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 14),
+                        decoration: BoxDecoration(
+                          color: tokens.borderSubtle,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                      ),
+                    ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          title,
+                          style: IcareTypography.sheetTitleMobile
+                              .copyWith(color: tokens.textPrimary),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IcareStatusBadge.fromStatus(g.status),
+                    ],
                   ),
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      final moved = await showReassignGroupOfficerDialog(
-                        context: context,
-                        ref: ref,
-                        group: g,
-                        availableOfficers: data.availableOfficers,
-                        onFlash: widget.onFlash,
-                      );
-                      if (moved == true) widget.onRefreshAll();
-                    },
-                    icon: const Icon(Icons.swap_horiz, size: 16),
-                    label: const Text('Reassign CO'),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.surfaceHover,
+                      borderRadius:
+                          BorderRadius.circular(IcareSpacing.radiusInputMobile),
+                    ),
+                    child: Column(
+                      children: [
+                        detailRow('Branch', g.branchName),
+                        detailRow(
+                          'Meeting',
+                          g.meetingLocation.isNotEmpty
+                              ? '${g.meetingDay} · ${g.meetingLocation}'
+                              : g.meetingDay,
+                        ),
+                        detailRow('Officer', g.officerName),
+                        detailRow(
+                          'Leader',
+                          g.leaderName.isNotEmpty
+                              ? g.leaderName
+                              : 'Not assigned',
+                        ),
+                        detailRow('Phone', g.leaderPhone ?? 'Not on file'),
+                        detailRow('Members', '${g.memberCount}'),
+                        detailRow(
+                          'Outstanding',
+                          CurrencyFormatter.formatNaira(g.outstandingBalance),
+                        ),
+                        detailRow(
+                          'Savings',
+                          CurrencyFormatter.formatNaira(g.groupSavingsBalance),
+                        ),
+                      ],
+                    ),
                   ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            Navigator.of(sheetCtx).pop();
+                            showGroupRosterDialog(
+                              context: context,
+                              ref: ref,
+                              group: g,
+                            );
+                          },
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(46),
+                          ),
+                          icon: const Icon(Icons.visibility_outlined, size: 17),
+                          label: const Text('Roster'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: () {
+                            Navigator.of(sheetCtx).pop();
+                            widget.onInspectGroupInMembersTab(g.groupId);
+                          },
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(46),
+                          ),
+                          icon: const Icon(Icons.people_outline, size: 17),
+                          label: const Text('Members'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (canWrite) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () async {
+                              Navigator.of(sheetCtx).pop();
+                              final saved = await showCreateOrEditGroupDialog(
+                                context: context,
+                                ref: ref,
+                                isAdmin: widget.isAdmin,
+                                availableBranches: data.availableBranches,
+                                availableOfficers: data.availableOfficers,
+                                defaultBranchId: widget.activeBranchId,
+                                existing: g,
+                                onFlash: widget.onFlash,
+                              );
+                              if (saved == true) widget.onRefreshAll();
+                            },
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size.fromHeight(46),
+                            ),
+                            icon: const Icon(Icons.edit_outlined, size: 17),
+                            label: const Text('Edit'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () async {
+                              Navigator.of(sheetCtx).pop();
+                              final moved =
+                                  await showReassignGroupOfficerDialog(
+                                context: context,
+                                ref: ref,
+                                group: g,
+                                availableOfficers: data.availableOfficers,
+                                onFlash: widget.onFlash,
+                              );
+                              if (moved == true) widget.onRefreshAll();
+                            },
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size.fromHeight(46),
+                            ),
+                            icon: const Icon(Icons.swap_horiz, size: 17),
+                            label: const Text('Reassign CO'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }
